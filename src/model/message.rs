@@ -2,17 +2,27 @@
 
 use weivel_rust::host::Tree;
 
+use super::Session;
 use crate::runtime_client::{InstallRequest, Installed, NavigationEntry};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Open(NavigationEntry),
-    Edit { field: String, value: Tree },
+    Edit {
+        field: String,
+        value: Tree,
+    },
     Save,
     Run,
-    Install { plugin: String },
+    Install {
+        plugin: String,
+    },
     Finished(Result<Tree, String>),
-    Installed(Result<Installed, String>),
+    /// An install's answer, with the session as it stands after it, which the caller reads again from C.
+    Installed {
+        result: Result<Installed, String>,
+        session: Session,
+    },
     Back,
 }
 

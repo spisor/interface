@@ -23,7 +23,6 @@ pub fn optional_text(members: &Members, name: &str) -> Option<String> {
 pub fn number(members: &Members, name: &str) -> Result<u32, String> {
     match members.get(name) {
         Some(Value::U32(number)) => Ok(*number),
-        None => Ok(0),
         other => Err(format!("the answer's {name} is no number but {other:?}")),
     }
 }
@@ -32,17 +31,21 @@ pub fn flag(members: &Members, name: &str) -> Result<bool, String> {
     number(members, name).map(|number| number != 0)
 }
 
-pub fn elements<'a>(members: &'a Members, name: &str) -> &'a [Value] {
+/// The array at `name`, none when the answer leaves it out, as it leaves out a NULL array.
+pub fn elements<'a>(members: &'a Members, name: &str) -> Result<&'a [Value], String> {
     match members.get(name) {
-        Some(Value::Array(elements)) => elements,
-        _ => &[],
+        Some(Value::Array(elements)) => Ok(elements),
+        None => Ok(&[]),
+        Some(other) => Err(format!("the answer's {name} is no array but {other:?}")),
     }
 }
 
-pub fn texts(members: &Members, name: &str) -> Vec<String> {
+/// The texts at `name`, none when the answer leaves them out, as it leaves out a NULL array.
+pub fn texts(members: &Members, name: &str) -> Result<Vec<String>, String> {
     match members.get(name) {
-        Some(Value::Texts(texts)) => texts.iter().flatten().cloned().collect(),
-        _ => Vec::new(),
+        Some(Value::Texts(texts)) => Ok(texts.iter().flatten().cloned().collect()),
+        None => Ok(Vec::new()),
+        Some(other) => Err(format!("the answer's {name} is no texts but {other:?}")),
     }
 }
 

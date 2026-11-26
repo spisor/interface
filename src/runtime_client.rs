@@ -257,7 +257,7 @@ impl RuntimeClient {
                 ("ui", Value::Tree(ui_settings.clone())),
             ])),
         )?;
-        let entries = elements(&answer, "entries")
+        let entries = elements(&answer, "entries")?
             .iter()
             .map(|entry| self.entry_of(members(Some(entry), "a navigation entry")?))
             .collect::<Result<Vec<_>, String>>()?;
@@ -299,8 +299,8 @@ impl RuntimeClient {
                 Value::Tree(description.clone()),
             )])),
         )?;
-        let nodes = elements(&answer, "nodes");
-        let types = elements(&answer, "fields");
+        let nodes = elements(&answer, "nodes")?;
+        let types = elements(&answer, "fields")?;
         if nodes.len() != types.len() {
             return Err(format!(
                 "ui.settings_view answered {} nodes and {} field types",
@@ -351,7 +351,7 @@ impl RuntimeClient {
                     ));
                 }
             },
-            choices: texts(field_type, "choices"),
+            choices: texts(field_type, "choices")?,
             default: tree(field_type, "default_value"),
         })
     }
@@ -472,7 +472,7 @@ impl RuntimeClient {
                 ("available", trees_value(&groups.available)),
             ])),
         )?;
-        let rows = elements(&answer, "rows")
+        let rows = elements(&answer, "rows")?
             .iter()
             .map(|row| self.row_of(members(Some(row), "a plugin row")?))
             .collect::<Result<Vec<_>, String>>()?;
@@ -540,14 +540,14 @@ impl RuntimeClient {
 }
 
 fn installed_of(answer: &Members) -> Result<Installed, String> {
-    let installed = elements(answer, "installed")
+    let installed = elements(answer, "installed")?
         .iter()
         .map(|item| {
             let item = members(Some(item), "an installed item")?;
             Ok((text(item, "id")?, text(item, "version")?))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let unavailable = elements(answer, "unavailable")
+    let unavailable = elements(answer, "unavailable")?
         .iter()
         .map(|item| {
             let item = members(Some(item), "an unavailable item")?;
@@ -560,7 +560,7 @@ fn installed_of(answer: &Members) -> Result<Installed, String> {
         .collect::<Result<Vec<_>, String>>()?;
     Ok(Installed {
         installed,
-        enabled: texts(answer, "enabled"),
+        enabled: texts(answer, "enabled")?,
         unavailable,
     })
 }

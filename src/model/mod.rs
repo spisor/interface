@@ -6,12 +6,12 @@ mod screen;
 use weivel_rust::host::Tree;
 
 use crate::runtime_client::{
-    CatalogSource, ConfigPlugin, EntryKind, InstallRequest, Installed, NavigationEntry,
+    CatalogSource, ConfigPlugin, EntryKind, FieldKind, InstallRequest, Installed, NavigationEntry,
     PluginGroups, RuntimeClient,
 };
 
 pub use message::{Command, Message};
-pub use screen::{ActionResult, Field, Screen};
+pub use screen::{ActionResult, Field, FieldValue, Redacted, Screen};
 
 /// One plugin the session shows: its manifest as `ui` takes it, and the scope `config` reads and writes it in.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,13 +51,22 @@ pub enum Pending {
     Install { plugin: String },
 }
 
+impl Pending {
+    fn what(&self) -> String {
+        match self {
+            Pending::Action { plugin, action } => format!("the action {action} of {plugin}"),
+            Pending::Install { plugin } => format!("the install of {plugin}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     pub screen: Screen,
     pub navigation: Vec<NavigationEntry>,
     pub preferences: Preferences,
     pub pending: Option<Pending>,
-    /// Why the last message could not do what it asked, in C's words; none once a later one did.
+    /// Why the last message could not do what it asked; none once a later one did.
     pub failure: Option<String>,
     session: Session,
 }
@@ -65,20 +74,29 @@ pub struct Model {
 impl Model {
     /// The navigation screen of `session`, its entries as `ui.navigation` lists them.
     pub fn open(client: &RuntimeClient, session: Session) -> Result<Model, String> {
-        let descriptions: Vec<Tree> = session
+        let mut model = Model {
+            screen: Screen::Navigation,
+            navigation: Vec::new(),
+            preferences: Preferences(Tree::Record(Vec::new())),
+            pending: None,
+            failure: None,
+            session,
+        };
+        model.navigate(client)?;
+        Ok(model)
+    }
+
+    fn navigate(&mut self, client: &RuntimeClient) -> Result<(), String> {
+        let descriptions: Vec<Tree> = self
+            .session
             .plugins
             .iter()
             .map(|plugin| plugin.description.clone())
             .collect();
-        let navigation = client.navigation(&descriptions, &session.ui_settings)?;
-        Ok(Model {
-            screen: Screen::Navigation,
-            navigation: navigation.entries,
-            preferences: Preferences(navigation.preferences),
-            pending: None,
-            failure: None,
-            session,
-        })
+        let navigation = client.navigation(&descriptions, &self.session.ui_settings)?;
+        self.navigation = navigation.entries;
+        self.preferences = Preferences(navigation.preferences);
+        Ok(())
     }
 
     pub fn update(&mut self, message: Message, client: &RuntimeClient) -> Command {
@@ -89,12 +107,12 @@ impl Model {
                 Ok(Command::None)
             }
             Message::Save => self.save(client).map(|()| Command::None),
-            Message::Run => Ok(self.run()),
-            Message::Install { plugin } => Ok(self.install(&plugin)),
+            Message::Run => self.run(),
+            Message::Install { plugin } => self.install(&plugin),
             Message::Finished(result) => self.finish(result).map(|()| Command::None),
-            Message::Installed(installed) => {
-                self.installed(installed, client).map(|()| Command::None)
-            }
+            Message::Installed { result, session } => self
+                .installed(result, session, client)
+                .map(|()| Command::None),
             Message::Back => {
                 self.screen = Screen::Navigation;
                 Ok(Command::None)
@@ -155,9 +173,14 @@ impl Model {
             .fields
             .into_iter()
             .map(|declaration| {
+                let value = if declaration.kind == FieldKind::Secret {
+                    FieldValue::SecretUnread
+                } else {
+                    FieldValue::Plain(client.config_get(&session_plugin.config, &declaration.key)?)
+                };
                 Ok(Field {
-                    value: client.config_get(&session_plugin.config, &declaration.key)?,
                     declaration,
+                    value,
                     edited: false,
                 })
             })
@@ -172,7 +195,11 @@ impl Model {
     fn edit(&mut self, key: &str, value: Tree) {
         if let Screen::Settings { fields, .. } = &mut self.screen {
             if let Some(field) = fields.iter_mut().find(|field| field.declaration.key == key) {
-                field.value = Some(value);
+                field.value = if field.declaration.kind == FieldKind::Secret {
+                    FieldValue::SecretEdited(Redacted(value))
+                } else {
+                    FieldValue::Plain(Some(value))
+                };
                 field.edited = true;
             }
         }
@@ -182,21 +209,19 @@ impl Model {
         let Screen::Settings { plugin, fields, .. } = &self.screen else {
             return Ok(());
         };
-        let config = &self.plugin(plugin)?.config;
+        let config = self.plugin(plugin)?.config.clone();
         let mut saved = fields.clone();
-        for field in saved.iter_mut().filter(|field| field.edited) {
-            let value = field.value.clone().unwrap_or(Tree::Null);
-            client.config_set(config, &field.declaration.key, &value)?;
-            field.value = client.config_get(config, &field.declaration.key)?;
-            field.edited = false;
-        }
+        let outcome = saved
+            .iter_mut()
+            .filter(|field| field.edited)
+            .try_for_each(|field| save_field(client, &config, field));
         if let Screen::Settings { fields, .. } = &mut self.screen {
             *fields = saved;
         }
-        Ok(())
+        outcome
     }
 
-    fn run(&mut self) -> Command {
+    fn run(&mut self) -> Result<Command, String> {
         let Screen::Action {
             plugin,
             action,
@@ -204,36 +229,38 @@ impl Model {
             ..
         } = &mut self.screen
         else {
-            return Command::None;
+            return Err("only an action's screen runs anything".to_owned());
         };
-        if self.pending.is_some() {
-            return Command::None;
+        if let Some(pending) = &self.pending {
+            return Err(format!("{} is still running", pending.what()));
         }
         *result = None;
         self.pending = Some(Pending::Action {
             plugin: plugin.clone(),
             action: action.clone(),
         });
-        Command::RunAction {
+        Ok(Command::RunAction {
             plugin: plugin.clone(),
             action: action.clone(),
             input: Tree::Record(Vec::new()),
-        }
+        })
     }
 
-    fn install(&mut self, plugin: &str) -> Command {
+    fn install(&mut self, plugin: &str) -> Result<Command, String> {
         let Screen::Plugins { rows, .. } = &self.screen else {
-            return Command::None;
+            return Err("only the Plugins screen installs anything".to_owned());
         };
-        let installable = rows.iter().any(|row| row.id == plugin && row.install);
-        if !installable || self.pending.is_some() {
-            return Command::None;
+        if !rows.iter().any(|row| row.id == plugin && row.install) {
+            return Err(format!("{plugin} is not a row that can be installed"));
+        }
+        if let Some(pending) = &self.pending {
+            return Err(format!("{} is still running", pending.what()));
         }
         self.pending = Some(Pending::Install {
             plugin: plugin.to_owned(),
         });
         let scope = &self.session.install;
-        Command::Install(InstallRequest {
+        Ok(Command::Install(InstallRequest {
             sources: scope.sources.clone(),
             portable: scope.portable.clone(),
             state: scope.state.clone(),
@@ -241,20 +268,22 @@ impl Model {
             environment: scope.environment.clone(),
             requested: vec![plugin.to_owned()],
             platform: scope.platform.clone(),
-        })
+        }))
     }
 
     fn finish(&mut self, finished: Result<Tree, String>) -> Result<(), String> {
-        let Some(Pending::Action { plugin, action }) = self.pending.take() else {
+        let Some(Pending::Action { plugin, action }) = self.pending.as_ref() else {
             return finished.map(|_| ());
         };
+        let ran = (plugin.clone(), action.clone());
+        self.pending = None;
         match &mut self.screen {
             Screen::Action {
                 plugin: shown,
                 action: shown_action,
                 result,
                 ..
-            } if plugin == *shown && action == *shown_action => {
+            } if ran.0 == *shown && ran.1 == *shown_action => {
                 *result = Some(match finished {
                     Ok(answer) => ActionResult::Answered(answer),
                     Err(failure) => ActionResult::Failed(failure),
@@ -268,18 +297,22 @@ impl Model {
     fn installed(
         &mut self,
         installed: Result<Installed, String>,
+        session: Session,
         client: &RuntimeClient,
     ) -> Result<(), String> {
-        let Some(Pending::Install { plugin }) = self.pending.take() else {
+        let Some(Pending::Install { plugin }) = self.pending.as_ref() else {
             return installed.map(|_| ());
         };
-        let installed = installed?;
+        let plugin = plugin.clone();
+        self.pending = None;
+        self.session = session;
+        self.navigate(client)?;
         if let Screen::Plugins { title, rows } = &mut self.screen {
             let list = client.plugin_list(&self.session.plugin_groups)?;
             *title = list.title;
             *rows = list.rows;
         }
-        match installed
+        match installed?
             .unavailable
             .into_iter()
             .find(|item| item.id == plugin)
@@ -291,4 +324,29 @@ impl Model {
             None => Ok(()),
         }
     }
+}
+
+/// Writes one edited field and records what it holds now: a plain setting read back as config merges it, a secret
+/// only as saved or removed, since its value is never read back.
+fn save_field(
+    client: &RuntimeClient,
+    config: &ConfigPlugin,
+    field: &mut Field,
+) -> Result<(), String> {
+    let key = &field.declaration.key;
+    let value = match &field.value {
+        FieldValue::Plain(value) => value.clone().unwrap_or(Tree::Null),
+        FieldValue::SecretEdited(Redacted(value)) => value.clone(),
+        FieldValue::SecretUnread | FieldValue::SecretSaved | FieldValue::SecretRemoved => {
+            return Ok(());
+        }
+    };
+    client.config_set(config, key, &value)?;
+    field.value = match field.value {
+        FieldValue::Plain(_) => FieldValue::Plain(client.config_get(config, key)?),
+        _ if value == Tree::Null => FieldValue::SecretRemoved,
+        _ => FieldValue::SecretSaved,
+    };
+    field.edited = false;
+    Ok(())
 }

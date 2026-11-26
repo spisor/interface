@@ -1,5 +1,5 @@
-//! A home runtime-testing lays out under a test's own scratch folder, holding one test plugin that declares two
-//! settings and one action, and the session the model is built over in it.
+//! A home runtime-testing lays out under a test's own scratch folder, holding one test plugin that declares three
+//! settings, a secret among them, and two actions, and the sessions the model is built over in it.
 
 #![allow(dead_code)]
 
@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use serde_json::json;
 use spisor_interface::model::{InstallScope, Session, SessionPlugin};
 use spisor_interface::runtime_client::{
-    CatalogSource, CatalogSourceKind, ConfigPlugin, PluginGroups, RuntimeClient,
+    CatalogSource, CatalogSourceKind, ConfigPlugin, Places, PluginGroups, RuntimeClient,
     SettingDeclaration, SettingsLayer, WeivelLibraries,
 };
 use support::Scratch;
@@ -21,7 +21,9 @@ use weivel_rust::testing::{DescribedLibrary, DescribedLibraryOptions, described_
 
 pub const PLUGIN: &str = "fixture-plugin";
 pub const ACTION: &str = "greet";
+pub const OTHER_ACTION: &str = "wave";
 pub const AVAILABLE_PLUGIN: &str = "fixture-available";
+pub const AVAILABLE_ACTION: &str = "ping";
 
 pub fn weivel() -> WeivelLibraries {
     WeivelLibraries {
@@ -62,10 +64,24 @@ pub fn manifest() -> serde_json::Value {
         "config": {"defaults": {"greeting": "hello"}},
         "settings": {
             "greeting": {"type": "text", "label": "Greeting"},
-            "loud": {"type": "toggle", "label": "Loud", "layer": "portable"}
+            "loud": {"type": "toggle", "label": "Loud", "layer": "portable"},
+            "token": {"type": "secret", "label": "Token"}
         },
         "actions": {
-            ACTION: {"label": "Greet", "call": {"service": "fixture.greeter", "method": "greet"}}
+            ACTION: {"label": "Greet", "call": {"service": "fixture.greeter", "method": "greet"}},
+            OTHER_ACTION: {"label": "Wave", "call": {"service": "fixture.greeter", "method": "wave"}}
+        }
+    })
+}
+
+pub fn available_manifest() -> serde_json::Value {
+    json!({
+        "id": AVAILABLE_PLUGIN,
+        "version": "1.0.0",
+        "entry": "index.js",
+        "api": 1,
+        "actions": {
+            AVAILABLE_ACTION: {"label": "Ping", "call": {"service": "fixture.available", "method": "ping"}}
         }
     })
 }
@@ -82,6 +98,11 @@ fn declarations() -> Vec<SettingDeclaration> {
             key: "loud".to_owned(),
             kind: Some("toggle".to_owned()),
             layer: SettingsLayer::Portable,
+        },
+        SettingDeclaration {
+            key: "token".to_owned(),
+            kind: Some("secret".to_owned()),
+            layer: SettingsLayer::Default,
         },
     ]
 }
@@ -178,28 +199,52 @@ impl FixtureHome {
 
     /// The session over this home: the test plugin installed, one more available, the places C resolves.
     pub fn session(&self, client: &RuntimeClient) -> Session {
+        self.session_of(client, false)
+    }
+
+    /// The session as a caller reads it again once the available plugin is installed.
+    pub fn session_after_install(&self, client: &RuntimeClient) -> Session {
+        self.session_of(client, true)
+    }
+
+    fn session_plugin(
+        &self,
+        places: &Places,
+        manifest: serde_json::Value,
+        settings: Vec<SettingDeclaration>,
+    ) -> SessionPlugin {
+        SessionPlugin {
+            config: ConfigPlugin {
+                home: self.application_home.clone(),
+                names: None,
+                portable: Some(places.portable.clone()),
+                plugin: manifest["id"].as_str().expect("a manifest id").to_owned(),
+                config: manifest.get("config").map(tree),
+                settings,
+                places: Some(places.secrets.clone()),
+            },
+            description: tree(&manifest),
+        }
+    }
+
+    fn session_of(&self, client: &RuntimeClient, available_installed: bool) -> Session {
         let places = client
             .places(&self.variables)
             .expect("the home's places resolve");
-        let manifest = manifest();
+        let mut plugins = vec![self.session_plugin(&places, manifest(), declarations())];
+        let mut installed = vec![tree(&json!({"id": PLUGIN}))];
+        let mut available = vec![tree(&json!({"id": AVAILABLE_PLUGIN}))];
+        if available_installed {
+            plugins.push(self.session_plugin(&places, available_manifest(), Vec::new()));
+            installed.append(&mut available);
+        }
         Session {
-            plugins: vec![SessionPlugin {
-                description: tree(&manifest),
-                config: ConfigPlugin {
-                    home: self.application_home.clone(),
-                    names: None,
-                    portable: Some(places.portable.clone()),
-                    plugin: PLUGIN.to_owned(),
-                    config: Some(tree(&manifest["config"])),
-                    settings: declarations(),
-                    places: Some(places.secrets.clone()),
-                },
-            }],
+            plugins,
             ui_settings: Tree::Record(Vec::new()),
             plugin_groups: PluginGroups {
-                installed: vec![tree(&json!({"id": PLUGIN}))],
+                installed,
                 detected: Vec::new(),
-                available: vec![tree(&json!({"id": AVAILABLE_PLUGIN}))],
+                available,
             },
             install: InstallScope {
                 sources: vec![CatalogSource {

@@ -1,11 +1,18 @@
 mod fixture_home;
 
-use fixture_home::{ACTION, AVAILABLE_PLUGIN, FixtureHome, PLUGIN, client, real_places_snapshot};
-use spisor_interface::model::{ActionResult, Command, Message, Model, Pending, Screen};
+use std::path::PathBuf;
+
+use fixture_home::{
+    ACTION, AVAILABLE_ACTION, AVAILABLE_PLUGIN, FixtureHome, OTHER_ACTION, PLUGIN, client,
+    real_places_snapshot,
+};
+use spisor_interface::model::{ActionResult, Command, FieldValue, Message, Model, Pending, Screen};
 use spisor_interface::runtime_client::{
     EntryKind, FieldKind, ListState, NavigationEntry, RuntimeClient,
 };
 use weivel_rust::host::Tree;
+
+const SECRET_TEXT: &str = "s3cr3t-fixture-token";
 
 fn text(value: &str) -> Tree {
     Tree::Text(value.to_owned())
@@ -24,13 +31,41 @@ fn entry(model: &Model, kind: EntryKind) -> NavigationEntry {
         .clone()
 }
 
+fn action_entry(model: &Model, plugin: &str, action: &str) -> NavigationEntry {
+    model
+        .navigation
+        .iter()
+        .find(|entry| {
+            entry.kind == EntryKind::Action
+                && entry.plugin.as_deref() == Some(plugin)
+                && entry.id == action
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "navigation lists no action {action}: {:?}",
+                model.navigation
+            )
+        })
+        .clone()
+}
+
 fn open_settings(model: &mut Model, client: &RuntimeClient) {
     let settings = entry(model, EntryKind::Settings);
     assert_eq!(model.update(Message::Open(settings), client), Command::None);
     assert_eq!(model.failure, None);
 }
 
-fn field_value(model: &Model, key: &str) -> Option<Tree> {
+fn edit(model: &mut Model, client: &RuntimeClient, field: &str, value: Tree) {
+    model.update(
+        Message::Edit {
+            field: field.to_owned(),
+            value,
+        },
+        client,
+    );
+}
+
+fn field_value(model: &Model, key: &str) -> FieldValue {
     let Screen::Settings { fields, .. } = &model.screen else {
         panic!("not a settings screen: {:?}", model.screen);
     };
@@ -42,8 +77,23 @@ fn field_value(model: &Model, key: &str) -> Option<Tree> {
         .clone()
 }
 
+fn portable_settings_file(home: &FixtureHome, client: &RuntimeClient) -> PathBuf {
+    let portable = home.session(client).install.portable;
+    PathBuf::from(portable)
+        .join("plugins")
+        .join(PLUGIN)
+        .join("config.json")
+}
+
+fn action_result(model: &Model) -> Option<ActionResult> {
+    let Screen::Action { result, .. } = &model.screen else {
+        panic!("not an action screen: {:?}", model.screen);
+    };
+    result.clone()
+}
+
 #[test]
-fn navigation_lists_the_plugin_s_settings_and_its_action() {
+fn navigation_lists_the_plugin_s_settings_and_its_actions() {
     let home = FixtureHome::lay_out("model-navigation");
     let client = client();
     let model = model_in(&home, &client);
@@ -69,6 +119,10 @@ fn navigation_lists_the_plugin_s_settings_and_its_action() {
     );
     assert!(
         listed.contains(&(Some(PLUGIN), EntryKind::Action, ACTION, Some("Greet"))),
+        "{listed:?}"
+    );
+    assert!(
+        listed.contains(&(Some(PLUGIN), EntryKind::Action, OTHER_ACTION, Some("Wave"))),
         "{listed:?}"
     );
     assert_eq!(model.screen, Screen::Navigation);
@@ -111,10 +165,15 @@ fn the_settings_screen_carries_the_field_types_c_answered() {
                 Some(&text("hello"))
             ),
             ("loud", FieldKind::Toggle, Some("Loud"), None),
+            ("token", FieldKind::Secret, Some("Token"), None),
         ]
     );
-    assert_eq!(field_value(&model, "greeting"), Some(text("hello")));
-    assert_eq!(field_value(&model, "loud"), None);
+    assert_eq!(
+        field_value(&model, "greeting"),
+        FieldValue::Plain(Some(text("hello")))
+    );
+    assert_eq!(field_value(&model, "loud"), FieldValue::Plain(None));
+    assert_eq!(field_value(&model, "token"), FieldValue::SecretUnread);
 }
 
 #[test]
@@ -124,20 +183,8 @@ fn edit_then_save_writes_a_setting_that_config_get_reads_back() {
     let mut model = model_in(&home, &client);
     let config = home.session(&client).plugins[0].config.clone();
     open_settings(&mut model, &client);
-    model.update(
-        Message::Edit {
-            field: "greeting".to_owned(),
-            value: text("hi"),
-        },
-        &client,
-    );
-    model.update(
-        Message::Edit {
-            field: "loud".to_owned(),
-            value: Tree::Boolean(true),
-        },
-        &client,
-    );
+    edit(&mut model, &client, "greeting", text("hi"));
+    edit(&mut model, &client, "loud", Tree::Boolean(true));
     assert_eq!(
         client.config_get(&config, "greeting"),
         Ok(Some(text("hello")))
@@ -153,7 +200,57 @@ fn edit_then_save_writes_a_setting_that_config_get_reads_back() {
         panic!("not a settings screen: {:?}", model.screen);
     };
     assert!(fields.iter().all(|field| !field.edited), "{fields:?}");
-    assert_eq!(field_value(&model, "greeting"), Some(text("hi")));
+    assert_eq!(
+        field_value(&model, "greeting"),
+        FieldValue::Plain(Some(text("hi")))
+    );
+}
+
+#[test]
+fn save_writes_only_the_fields_the_user_edited() {
+    let home = FixtureHome::lay_out("model-save-edited");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    open_settings(&mut model, &client);
+    edit(&mut model, &client, "greeting", text("hi"));
+    model.update(Message::Save, &client);
+    assert_eq!(model.failure, None);
+    assert_eq!(field_value(&model, "loud"), FieldValue::Plain(None));
+    let file = portable_settings_file(&home, &client);
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&file)
+            .unwrap_or_else(|error| panic!("{} is not written: {error}", file.display())),
+    )
+    .expect("the settings file is JSON");
+    assert_eq!(written["greeting"], serde_json::json!("hi"), "{written}");
+    assert!(written.get("loud").is_none(), "{written}");
+    assert!(written.get("token").is_none(), "{written}");
+}
+
+#[test]
+fn a_secret_is_never_read_into_the_model_and_its_edit_never_shows_in_debug_output() {
+    let home = FixtureHome::lay_out("model-secret");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    let config = home.session(&client).plugins[0].config.clone();
+    open_settings(&mut model, &client);
+    edit(&mut model, &client, "token", text(SECRET_TEXT));
+    assert!(
+        !format!("{model:?}").contains(SECRET_TEXT),
+        "the edit shows in {model:?}"
+    );
+    model.update(Message::Save, &client);
+    assert_eq!(model.failure, None);
+    assert_eq!(field_value(&model, "token"), FieldValue::SecretSaved);
+    assert!(!format!("{model:?}").contains(SECRET_TEXT));
+    assert!(!format!("{:?}", model.screen).contains(SECRET_TEXT));
+    assert_eq!(
+        client.config_get(&config, "token"),
+        Ok(Some(text(SECRET_TEXT)))
+    );
+    open_settings(&mut model, &client);
+    assert_eq!(field_value(&model, "token"), FieldValue::SecretUnread);
+    assert!(!format!("{model:?}").contains(SECRET_TEXT));
 }
 
 #[test]
@@ -161,8 +258,7 @@ fn run_hands_the_renderer_the_declared_action_and_finished_shows_its_result() {
     let home = FixtureHome::lay_out("model-action");
     let client = client();
     let mut model = model_in(&home, &client);
-    let action = entry(&model, EntryKind::Action);
-    model.update(Message::Open(action), &client);
+    model.update(Message::Open(action_entry(&model, PLUGIN, ACTION)), &client);
     assert_eq!(
         model.update(Message::Run, &client),
         Command::RunAction {
@@ -179,35 +275,61 @@ fn run_hands_the_renderer_the_declared_action_and_finished_shows_its_result() {
         })
     );
     assert_eq!(model.update(Message::Run, &client), Command::None);
+    assert!(
+        model
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.ends_with("is still running")),
+        "{:?}",
+        model.failure
+    );
     model.update(Message::Finished(Ok(text("hello"))), &client);
     assert_eq!(model.pending, None);
-    let Screen::Action { result, .. } = &model.screen else {
-        panic!("not an action screen: {:?}", model.screen);
-    };
-    assert_eq!(result, &Some(ActionResult::Answered(text("hello"))));
+    assert_eq!(
+        action_result(&model),
+        Some(ActionResult::Answered(text("hello")))
+    );
     assert_eq!(model.update(Message::Back, &client), Command::None);
     assert_eq!(model.screen, Screen::Navigation);
 }
 
 #[test]
-fn the_plugins_screen_shows_c_s_rows_and_installs_only_a_row_c_marks_installable() {
+fn a_result_shows_only_on_the_action_that_ran() {
+    let home = FixtureHome::lay_out("model-action-moved");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    model.update(Message::Open(action_entry(&model, PLUGIN, ACTION)), &client);
+    model.update(Message::Run, &client);
+    model.update(Message::Back, &client);
+    model.update(
+        Message::Open(action_entry(&model, PLUGIN, OTHER_ACTION)),
+        &client,
+    );
+    model.update(Message::Finished(Ok(text("hello"))), &client);
+    assert_eq!(model.pending, None);
+    assert_eq!(action_result(&model), None);
+}
+
+#[test]
+fn the_plugins_screen_installs_only_a_row_c_marks_installable_and_refreshes_from_the_new_session() {
     let home = FixtureHome::lay_out("model-plugins");
     let client = client();
     let mut model = model_in(&home, &client);
     model.update(Message::Open(NavigationEntry::plugins_screen()), &client);
     assert_eq!(model.failure, None);
-    let Screen::Plugins { rows, .. } = &model.screen else {
-        panic!("not the plugins screen: {:?}", model.screen);
+    let rows_shown = |model: &Model| -> Vec<(String, ListState, bool)> {
+        let Screen::Plugins { rows, .. } = &model.screen else {
+            panic!("not the plugins screen: {:?}", model.screen);
+        };
+        rows.iter()
+            .map(|row| (row.id.clone(), row.state, row.install))
+            .collect()
     };
-    let shown: Vec<(&str, ListState, bool)> = rows
-        .iter()
-        .map(|row| (row.id.as_str(), row.state, row.install))
-        .collect();
     assert_eq!(
-        shown,
+        rows_shown(&model),
         vec![
-            (PLUGIN, ListState::Installed, false),
-            (AVAILABLE_PLUGIN, ListState::Available, true),
+            (PLUGIN.to_owned(), ListState::Installed, false),
+            (AVAILABLE_PLUGIN.to_owned(), ListState::Available, true),
         ]
     );
     assert_eq!(
@@ -218,6 +340,10 @@ fn the_plugins_screen_shows_c_s_rows_and_installs_only_a_row_c_marks_installable
             &client
         ),
         Command::None
+    );
+    assert_eq!(
+        model.failure,
+        Some(format!("{PLUGIN} is not a row that can be installed"))
     );
     let Command::Install(request) = model.update(
         Message::Install {
@@ -236,7 +362,13 @@ fn the_plugins_screen_shows_c_s_rows_and_installs_only_a_row_c_marks_installable
             .any(|item| item.id == AVAILABLE_PLUGIN),
         "{installed:?}"
     );
-    model.update(Message::Installed(Ok(installed)), &client);
+    model.update(
+        Message::Installed {
+            result: Ok(installed),
+            session: home.session_after_install(&client),
+        },
+        &client,
+    );
     assert_eq!(model.pending, None);
     assert!(
         model
@@ -248,7 +380,14 @@ fn the_plugins_screen_shows_c_s_rows_and_installs_only_a_row_c_marks_installable
         "{:?}",
         model.failure
     );
-    assert!(matches!(model.screen, Screen::Plugins { .. }));
+    assert_eq!(
+        rows_shown(&model),
+        vec![
+            (AVAILABLE_PLUGIN.to_owned(), ListState::Installed, false),
+            (PLUGIN.to_owned(), ListState::Installed, false),
+        ]
+    );
+    action_entry(&model, AVAILABLE_PLUGIN, AVAILABLE_ACTION);
 }
 
 #[test]
@@ -262,41 +401,52 @@ fn an_action_that_failed_shows_why_on_its_screen() {
         Message::Finished(Err("the action threw".to_owned())),
         &client,
     );
-    let Screen::Action { result, .. } = &model.screen else {
-        panic!("not an action screen: {:?}", model.screen);
-    };
     assert_eq!(
-        result,
-        &Some(ActionResult::Failed("the action threw".to_owned()))
+        action_result(&model),
+        Some(ActionResult::Failed("the action threw".to_owned()))
     );
 }
 
+/// The snapshot sees only files in the real places, so another spisor process writing there while this runs reads
+/// as this test's write, and the OS credential store lies outside it: which is why the session must keep secrets in
+/// the file store, its `force_file_store` held true.
 #[test]
 fn the_whole_flow_writes_nothing_outside_the_scratch_home() {
     let before = real_places_snapshot();
     let home = FixtureHome::lay_out("model-places");
     let client = client();
-    let mut model = model_in(&home, &client);
-    open_settings(&mut model, &client);
-    model.update(
-        Message::Edit {
-            field: "greeting".to_owned(),
-            value: text("hi"),
-        },
-        &client,
+    let session = home.session(&client);
+    assert!(
+        session.plugins[0]
+            .config
+            .places
+            .as_ref()
+            .is_some_and(|places| places.force_file_store),
+        "{session:?}"
     );
+    let mut model = Model::open(&client, session).expect("the model opens");
+    open_settings(&mut model, &client);
+    edit(&mut model, &client, "greeting", text("hi"));
+    edit(&mut model, &client, "token", text(SECRET_TEXT));
     model.update(Message::Save, &client);
     assert_eq!(model.failure, None);
     model.update(Message::Open(NavigationEntry::plugins_screen()), &client);
-    if let Command::Install(request) = model.update(
+    let Command::Install(request) = model.update(
         Message::Install {
             plugin: AVAILABLE_PLUGIN.to_owned(),
         },
         &client,
-    ) {
-        let installed = client.install(&request);
-        model.update(Message::Installed(installed), &client);
-    }
+    ) else {
+        panic!("an installable row asks for no install");
+    };
+    let result = client.install(&request);
+    model.update(
+        Message::Installed {
+            result,
+            session: home.session_after_install(&client),
+        },
+        &client,
+    );
     drop(client);
     assert_eq!(real_places_snapshot(), before);
 }
