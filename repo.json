@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "importName": "interface",
+  "description": "spisor's terminal and window interface: it draws runtime's ui service and decides nothing itself.",
+  "topics": [
+    "shared"
+  ],
+  "dependencies": [
+    {
+      "id": "github:1471393328",
+      "importName": "rust",
+      "commit": "9e72d3a9d3bb8e279c1ca8175761b2679218d86c"
+    },
+    {
+      "id": "github:1434914426",
+      "importName": "library",
+      "commit": "5623df33e99338904db73d809f3cc356aeac4181"
+    },
+    {
+      "id": "github:1455223370",
+      "importName": "core",
+      "commit": "15800809b3ee4fdb7aba4d43fe2e6f3015ab26a6",
+      "path": "siblings/library/siblings/core"
+    },
+    {
+      "id": "github:1456093642",
+      "importName": "standard",
+      "commit": "b8c40b7cfb994ecd80bb5cd8739245af29954190",
+      "path": "siblings/library/siblings/standard"
+    },
+    {
+      "id": "github:1457141747",
+      "importName": "c",
+      "commit": "89b98aea33e2704f7f3bcd5def7208d49ac006b9",
+      "path": "siblings/library/siblings/c"
+    },
+    {
+      "id": "github:1472199689",
+      "importName": "naula",
+      "commit": "78e7ba4e19543de2e1b0dfe873e39e0cf9f2da5b",
+      "path": "siblings/library/siblings/naula"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+[package]
+name = "spisor-interface"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "spisor's terminal and window interface: it draws runtime's ui service and decides nothing itself."
+publish = false
+
+[lib]
+name = "spisor_interface"
+path = "src/lib.rs"
+
+[[bin]]
+name = "spisor-interface"
+path = "src/main.rs"
+test = false
+doctest = false
+
+[[test]]
+name = "size"
+path = "tests/size.rs"
+harness = false
+
+[dependencies]
+weivel-rust = { git = "https://github.com/weivel/rust", rev = "9e72d3a9d3bb8e279c1ca8175761b2679218d86c" }
+
+[dev-dependencies]
+serde_json = "=1.0.154"
+
+[profile.smallest]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[workspace]
+members = ["scripts/native"]

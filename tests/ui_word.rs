@@ -1,0 +1,145 @@
+mod support;
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use support::{Scratch, program_in, runtime_library};
+use weivel_rust::host::{DescribedAnswer, Inputs, Members, Value};
+use weivel_rust::testing::{DescribedLibraryOptions, described_library};
+
+const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
+const NOTHING_TO_DRAW: &str = "spisor-interface ui: nothing to draw yet";
+
+fn text(value: &str) -> Value {
+    Value::Text(Some(value.to_owned()))
+}
+
+fn variable_of(variable: &Value) -> (String, String) {
+    let Value::Struct(members) = variable else {
+        panic!("a variable is no struct: {variable:?}");
+    };
+    let member = |name: &str| match members.get(name) {
+        Some(Value::Text(Some(text))) => text.clone(),
+        other => panic!("a variable's {name} is {other:?}"),
+    };
+    (member("name"), member("value"))
+}
+
+/// The variables of a home runtime-testing lays out at `base`, which a child started with them resolves every place
+/// from, so nothing it writes reaches the real home.
+fn home_variables(base: &Path) -> Vec<(String, String)> {
+    let options = DescribedLibraryOptions {
+        core_library: support::core_library(),
+        standard_library: support::standard_library(),
+    };
+    let testing = described_library(&support::native().join("runtime-testing"), &options)
+        .expect("runtime-testing binds");
+    let argument = Members::from([
+        ("base", text(&base.to_string_lossy())),
+        ("host_id", text("spisor-host")),
+        ("installs", Value::Array(Vec::new())),
+        ("libraries", Value::Array(Vec::new())),
+        ("holder", Value::I64(0)),
+    ]);
+    let laid_out = testing
+        .get("runtime.testing")
+        .expect("runtime.testing is described")
+        .call(
+            "lay_out_home",
+            &Inputs::from([("argument".to_owned(), Value::Struct(argument))]),
+        );
+    let Ok(DescribedAnswer::Answered(answers)) = laid_out else {
+        panic!("lay_out_home answered {laid_out:?}");
+    };
+    let Some(Value::Struct(home)) = answers.value() else {
+        panic!("lay_out_home answered no home");
+    };
+    let Some(Value::Array(variables)) = home.get("variables") else {
+        panic!("the home carries no variables");
+    };
+    variables.iter().map(variable_of).collect()
+}
+
+fn run(program: &Path, arguments: &[&str], variables: &[(String, String)]) -> Output {
+    Command::new(program)
+        .args(arguments)
+        .envs(variables.iter().map(|(name, value)| (name, value)))
+        .output()
+        .expect("the program runs")
+}
+
+fn standard_output(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned()
+}
+
+fn standard_error(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr)
+        .trim_end()
+        .to_owned()
+}
+
+#[test]
+fn the_ui_word_binds_runtime_s_ui_and_says_there_is_nothing_to_draw_yet() {
+    let scratch = Scratch::new("ui-word");
+    let home = scratch.0.join("home");
+    std::fs::create_dir_all(&home).expect("the home's base is made");
+    let variables = home_variables(&home);
+    let program = program_in(&scratch.0);
+    let runtime = runtime_library();
+    for arguments in [
+        vec!["ui", runtime.to_str().unwrap()],
+        vec![
+            "ui",
+            runtime.to_str().unwrap(),
+            "claude-code-loader",
+            "--window",
+        ],
+    ] {
+        let output = run(&program, &arguments, &variables);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{arguments:?}: {}",
+            standard_error(&output)
+        );
+        assert_eq!(standard_output(&output), NOTHING_TO_DRAW, "{arguments:?}");
+    }
+}
+
+#[test]
+fn any_word_but_ui_exits_2_with_the_usage_line() {
+    let scratch = Scratch::new("other-words");
+    let program = program_in(&scratch.0);
+    let runtime = runtime_library();
+    for arguments in [
+        vec!["host", runtime.to_str().unwrap()],
+        vec!["host"],
+        vec!["draw", runtime.to_str().unwrap()],
+        vec![],
+        vec!["ui"],
+    ] {
+        let output = run(&program, &arguments, &[]);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert_eq!(standard_error(&output), USAGE, "{arguments:?}");
+        assert_eq!(standard_output(&output), "", "{arguments:?}");
+    }
+}
+
+#[test]
+fn a_runtime_library_that_will_not_load_exits_1_saying_why() {
+    let scratch = Scratch::new("no-runtime");
+    let program = program_in(&scratch.0);
+    let missing = scratch
+        .0
+        .join("absent")
+        .join(support::shared_library_name("runtime"));
+    let output = run(&program, &["ui", missing.to_str().unwrap()], &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        standard_error(&output).starts_with("spisor-interface ui: the declaration "),
+        "{}",
+        standard_error(&output)
+    );
+}
