@@ -9,13 +9,10 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-/// One shared library the library's project builds and where it is gathered.
 struct BuiltLibrary {
     target: &'static str,
     file_stem: &'static str,
-    /// Where CMake writes it, under the build directory.
     built_under: &'static str,
-    /// Where under `build/native` it is gathered.
     gathered_under: &'static str,
     /// Its declaration in the library's checkout, copied beside it as `library.json`.
     declaration: Option<&'static str>,

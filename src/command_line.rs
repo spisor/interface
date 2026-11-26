@@ -21,7 +21,6 @@ const WINDOW_FLAG: &str = "--window";
 const DECLARATION_FILE_NAME: &str = "library.json";
 const UI_SERVICE: &str = "ui";
 
-/// What the `ui` word was asked to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiRequest {
     pub runtime_library: PathBuf,
@@ -29,28 +28,28 @@ pub struct UiRequest {
     pub window: bool,
 }
 
-fn is_flag(word: &str) -> bool {
-    word.starts_with("--")
+fn is_flag(word: &OsString) -> bool {
+    word.to_str().is_some_and(|word| word.starts_with("--"))
 }
 
-/// The command line read into a request, `None` for any command line of another form.
+/// The command line read into a request, `None` for any command line of another form. The runtime library is any
+/// path, UTF-8 or not, as the platform names it.
 pub fn request_of(command_line: Vec<OsString>) -> Option<UiRequest> {
-    let mut words = command_line.into_iter().map(OsString::into_string);
-    if words.next()?.ok()? != UI_WORD {
+    let mut words = command_line.into_iter();
+    if words.next()?.to_str()? != UI_WORD {
         return None;
     }
-    let runtime_library = words.next()?.ok().filter(|word| !is_flag(word))?;
+    let runtime_library = words.next().filter(|word| !is_flag(word))?;
     let mut request = UiRequest {
         runtime_library: PathBuf::from(runtime_library),
         loader: None,
         window: false,
     };
     for word in words {
-        let word = word.ok()?;
-        if word == WINDOW_FLAG && !request.window {
+        if word.to_str() == Some(WINDOW_FLAG) && !request.window {
             request.window = true;
         } else if !is_flag(&word) && request.loader.is_none() && !request.window {
-            request.loader = Some(word);
+            request.loader = Some(word.into_string().ok()?);
         } else {
             return None;
         }
@@ -59,16 +58,26 @@ pub fn request_of(command_line: Vec<OsString>) -> Option<UiRequest> {
 }
 
 /// A shared library named as CMake names `name`, beside the running program.
-fn beside_the_program(name: &str) -> PathBuf {
+fn beside_the_program(name: &str) -> Result<PathBuf, String> {
     let file = format!("{DLL_PREFIX}{name}{DLL_SUFFIX}");
-    std::env::current_exe()
-        .ok()
-        .and_then(|program| program.parent().map(|directory| directory.join(&file)))
-        .unwrap_or_else(|| PathBuf::from(&file))
+    let program = std::env::current_exe().map_err(|error| {
+        format!(
+            "the program's own path could not be read, so {file} cannot be found beside it: {error}"
+        )
+    })?;
+    program
+        .parent()
+        .map(|directory| directory.join(&file))
+        .ok_or_else(|| {
+            format!(
+                "the program's path {} has no folder to find {file} in",
+                program.display()
+            )
+        })
 }
 
 fn host_checked_by(standard: &Standard) -> Result<Host, String> {
-    let core_library = beside_the_program("weivel_core");
+    let core_library = beside_the_program("weivel_core")?;
     let core = CoreBinary::load(&core_library).map_err(|failure| {
         format!(
             "the core {} could not be loaded: {failure}",
@@ -122,12 +131,16 @@ fn ui_service_of(
     })
 }
 
-/// Asks `ui` for the navigation of no plugin, which proves the binding before anything is drawn.
-fn read_navigation(ui: &BoundDefinition) -> Result<(), String> {
-    let argument = Members::from([
+/// The navigation argument of no plugin under no `ui` settings.
+pub fn empty_navigation_argument() -> Members {
+    Members::from([
         ("descriptions", Value::Tree(Tree::List(Vec::new()))),
         ("ui", Value::Tree(Tree::Record(Vec::new()))),
-    ]);
+    ])
+}
+
+/// Asks `ui` for the navigation of `argument`, which proves the binding before anything is drawn.
+pub fn read_navigation(ui: &BoundDefinition, argument: Members) -> Result<(), String> {
     let inputs = Inputs::from([("argument".to_owned(), Value::Struct(argument))]);
     match ui.call("navigation", &inputs) {
         Ok(DescribedAnswer::Answered(_)) => Ok(()),
@@ -137,7 +150,7 @@ fn read_navigation(ui: &BoundDefinition) -> Result<(), String> {
 }
 
 fn draw(request: &UiRequest) -> Result<(), String> {
-    let standard_library = beside_the_program("weivel_standard");
+    let standard_library = beside_the_program("weivel_standard")?;
     let standard = Standard::load(&standard_library).map_err(|failure| {
         format!(
             "the standard {} could not be loaded: {failure}",
@@ -146,7 +159,7 @@ fn draw(request: &UiRequest) -> Result<(), String> {
     })?;
     let host = host_checked_by(&standard)?;
     let navigated = ui_service_of(&host, &standard, &request.runtime_library)
-        .and_then(|ui| read_navigation(&ui));
+        .and_then(|ui| read_navigation(&ui, empty_navigation_argument()));
     host.destroy().wait();
     navigated
 }
@@ -196,6 +209,35 @@ mod tests {
                 loader: None,
                 window: false,
             })
+        );
+    }
+
+    #[cfg(unix)]
+    fn not_utf8() -> OsString {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(vec![b'r', 0xff, b'.', b's', b'o'])
+    }
+
+    #[cfg(windows)]
+    fn not_utf8() -> OsString {
+        use std::os::windows::ffi::OsStringExt;
+        OsString::from_wide(&[u16::from(b'r'), 0xd800, u16::from(b'.')])
+    }
+
+    #[test]
+    fn a_runtime_library_path_need_not_be_utf8_but_a_loader_must() {
+        let path = not_utf8();
+        assert_eq!(
+            request_of(vec!["ui".into(), path.clone(), "--window".into()]),
+            Some(UiRequest {
+                runtime_library: PathBuf::from(&path),
+                loader: None,
+                window: true,
+            })
+        );
+        assert_eq!(
+            request_of(vec!["ui".into(), "runtime.dll".into(), path]),
+            None
         );
     }
 

@@ -3,8 +3,9 @@ mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use spisor_interface::command_line::{empty_navigation_argument, read_navigation};
 use support::{Scratch, program_in, runtime_library};
-use weivel_rust::host::{DescribedAnswer, Inputs, Members, Value};
+use weivel_rust::host::{DescribedAnswer, Inputs, Members, Tree, Value};
 use weivel_rust::testing::{DescribedLibraryOptions, described_library};
 
 const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
@@ -25,15 +26,21 @@ fn variable_of(variable: &Value) -> (String, String) {
     (member("name"), member("value"))
 }
 
+fn weivel_libraries() -> DescribedLibraryOptions {
+    DescribedLibraryOptions {
+        core_library: support::core_library(),
+        standard_library: support::standard_library(),
+    }
+}
+
 /// The variables of a home runtime-testing lays out at `base`, which a child started with them resolves every place
 /// from, so nothing it writes reaches the real home.
 fn home_variables(base: &Path) -> Vec<(String, String)> {
-    let options = DescribedLibraryOptions {
-        core_library: support::core_library(),
-        standard_library: support::standard_library(),
-    };
-    let testing = described_library(&support::native().join("runtime-testing"), &options)
-        .expect("runtime-testing binds");
+    let testing = described_library(
+        &support::native().join("runtime-testing"),
+        &weivel_libraries(),
+    )
+    .expect("runtime-testing binds");
     let argument = Members::from([
         ("base", text(&base.to_string_lossy())),
         ("host_id", text("spisor-host")),
@@ -141,5 +148,24 @@ fn a_runtime_library_that_will_not_load_exits_1_saying_why() {
         standard_error(&output).starts_with("spisor-interface ui: the declaration "),
         "{}",
         standard_error(&output)
+    );
+}
+
+#[test]
+fn reading_navigation_calls_ui_which_answers_a_well_formed_argument_and_refuses_another() {
+    let runtime = described_library(&support::native().join("runtime"), &weivel_libraries())
+        .expect("runtime binds");
+    let ui = runtime.get("ui").expect("ui is described");
+    assert_eq!(read_navigation(ui, empty_navigation_argument()), Ok(()));
+    let descriptions_not_a_list = Members::from([
+        ("descriptions", Value::Tree(Tree::Record(Vec::new()))),
+        ("ui", Value::Tree(Tree::Record(Vec::new()))),
+    ]);
+    let refused = read_navigation(ui, descriptions_not_a_list);
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|why| why.starts_with("ui.navigation refused: ")),
+        "{refused:?}"
     );
 }

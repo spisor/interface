@@ -7,7 +7,6 @@ pub fn repository_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// What `cargo run -p native` gathered, `build/native`.
 pub fn native() -> PathBuf {
     repository_root().join("build").join("native")
 }
@@ -16,7 +15,6 @@ pub fn shared_library_name(stem: &str) -> String {
     format!("{DLL_PREFIX}{stem}{DLL_SUFFIX}")
 }
 
-/// A shared library `cargo run -p native` gathered, failing with what to run when it is missing.
 pub fn gathered(relative: &Path) -> PathBuf {
     let path = native().join(relative);
     assert!(
