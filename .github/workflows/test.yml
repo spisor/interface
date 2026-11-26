@@ -1,0 +1,33 @@
+name: Test
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: intisy/workflows/.github/workflows/test.yml@main
+    with:
+      toolchains: cmake cargo
+      runners: '["ubuntu-latest","windows-latest","macos-latest","macos-15-intel"]'
+      cmake_version: '4.4.4'
+      cmake_configure: ''
+      cmake_build: ''
+      cmake_test: ''
+      cargo_pretest: 'run -p native'
+      cargo_test: 'test --workspace'
+      cargo_args: '--locked'
+
+  size:
+    uses: intisy/workflows/.github/workflows/test.yml@main
+    with:
+      toolchains: cmake cargo
+      runners: '["ubuntu-latest","windows-latest","macos-latest","macos-15-intel"]'
+      cmake_version: '4.4.4'
+      cmake_configure: ''
+      cmake_build: ''
+      cmake_test: ''
+      cargo_pretest: 'build --profile smallest'
+      cargo_test: 'test --profile smallest --test size'
+      cargo_args: '--locked'
