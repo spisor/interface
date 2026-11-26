@@ -1,0 +1,192 @@
+//! What runtime's answers mean, each fact C decides a field, and the facts a caller hands C in.
+
+use weivel_rust::host::Tree;
+
+/// What a navigation entry or a screen is, a `runtime_ui_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    View,
+    Settings,
+    Action,
+    Host,
+}
+
+/// One navigation entry as `ui.navigation` answers it; `plugin` is none only for the host's own screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NavigationEntry {
+    pub plugin: Option<String>,
+    pub kind: EntryKind,
+    pub id: String,
+    pub title: Option<String>,
+    pub pinned: bool,
+}
+
+impl NavigationEntry {
+    /// The host's own Plugins screen, which `plugin_list` answers and no plugin declares.
+    pub fn plugins_screen() -> NavigationEntry {
+        NavigationEntry {
+            plugin: None,
+            kind: EntryKind::Host,
+            id: "plugins".to_owned(),
+            title: None,
+            pinned: false,
+        }
+    }
+}
+
+/// The entries in the order every host lists them, and the user's ui preferences, a record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Navigation {
+    pub entries: Vec<NavigationEntry>,
+    pub preferences: Tree,
+}
+
+/// What a setting's field edits, a `runtime_ui_field_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Text,
+    Secret,
+    Number,
+    Toggle,
+    Choice,
+    MultiChoice,
+    Path,
+    List,
+    KeyValue,
+}
+
+/// One field of a settings view: the setting's key, its label, its type, its choices and its default.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldDeclaration {
+    pub key: String,
+    pub label: Option<String>,
+    pub kind: FieldKind,
+    pub choices: Vec<String>,
+    pub default: Option<Tree>,
+}
+
+/// The view that edits a plugin's settings, its fields in the order C lists them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsView {
+    pub title: String,
+    pub fields: Vec<FieldDeclaration>,
+}
+
+/// Which settings file a declaration writes, a `runtime_settings_layer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsLayer {
+    Default,
+    Application,
+    Portable,
+}
+
+/// One setting a plugin declares, as `runtime_setting_declaration` carries it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingDeclaration {
+    pub key: String,
+    pub kind: Option<String>,
+    pub layer: SettingsLayer,
+}
+
+/// Where secrets live, as places' resolve answers them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretPlaces {
+    pub secrets_file: String,
+    pub force_file_store: bool,
+}
+
+/// The plugin whose settings config reads and writes, as `runtime_config_plugin` carries it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigPlugin {
+    pub home: String,
+    pub names: Option<Tree>,
+    pub portable: Option<String>,
+    pub plugin: String,
+    pub config: Option<Tree>,
+    pub settings: Vec<SettingDeclaration>,
+    pub places: Option<SecretPlaces>,
+}
+
+/// Every place as places' resolve answers it for an environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Places {
+    pub home: String,
+    pub portable: String,
+    pub state: String,
+    pub cache: String,
+    pub secrets: SecretPlaces,
+}
+
+/// The three groups the host's Plugins screen lists, each a list of records with a text `id`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PluginGroups {
+    pub installed: Vec<Tree>,
+    pub detected: Vec<Tree>,
+    pub available: Vec<Tree>,
+}
+
+/// A row's group, a `runtime_list_state`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListState {
+    Installed,
+    Detected,
+    Available,
+}
+
+/// One row of the host's Plugins screen, each fact C decides a field and the caller's row as it was given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginRow {
+    pub id: String,
+    pub state: ListState,
+    pub unavailable: bool,
+    pub install: bool,
+    pub row: Tree,
+}
+
+/// The host's own Plugins screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginList {
+    pub title: String,
+    pub rows: Vec<PluginRow>,
+}
+
+/// Where a catalog source's index is read from, a `runtime_catalog_source_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogSourceKind {
+    Local,
+    Https,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogSource {
+    pub kind: CatalogSourceKind,
+    pub location: String,
+}
+
+/// An install of the ecosystem the sources describe, with the plugins `requested` beside its defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallRequest {
+    pub sources: Vec<CatalogSource>,
+    pub portable: String,
+    pub state: String,
+    pub cache: String,
+    pub environment: Vec<(String, String)>,
+    pub requested: Vec<String>,
+    pub platform: Option<String>,
+}
+
+/// An item an install could not install, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unavailable {
+    pub id: String,
+    pub detail: Option<String>,
+    pub fix: Option<String>,
+}
+
+/// What an install did: the items it installed as id and version, the plugins it enabled and what was unavailable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    pub installed: Vec<(String, String)>,
+    pub enabled: Vec<String>,
+    pub unavailable: Vec<Unavailable>,
+}

@@ -3,7 +3,7 @@ mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use spisor_interface::command_line::{empty_navigation_argument, read_navigation};
+use spisor_interface::runtime_client::{RuntimeClient, WeivelLibraries};
 use support::{Scratch, program_in, runtime_library};
 use weivel_rust::host::{DescribedAnswer, Inputs, Members, Tree, Value};
 use weivel_rust::testing::{DescribedLibraryOptions, described_library};
@@ -152,20 +152,28 @@ fn a_runtime_library_that_will_not_load_exits_1_saying_why() {
 }
 
 #[test]
-fn reading_navigation_calls_ui_which_answers_a_well_formed_argument_and_refuses_another() {
-    let runtime = described_library(&support::native().join("runtime"), &weivel_libraries())
-        .expect("runtime binds");
-    let ui = runtime.get("ui").expect("ui is described");
-    assert_eq!(read_navigation(ui, empty_navigation_argument()), Ok(()));
-    let descriptions_not_a_list = Members::from([
-        ("descriptions", Value::Tree(Tree::Record(Vec::new()))),
-        ("ui", Value::Tree(Tree::Record(Vec::new()))),
-    ]);
-    let refused = read_navigation(ui, descriptions_not_a_list);
+fn navigation_calls_ui_which_answers_well_formed_descriptions_and_refuses_others() {
+    let client = RuntimeClient::open_with(
+        &runtime_library(),
+        &WeivelLibraries {
+            core: support::core_library(),
+            standard: support::standard_library(),
+        },
+    )
+    .expect("runtime binds");
+    let navigation = client.navigation(&[], &Tree::Record(Vec::new()));
+    assert!(
+        navigation
+            .as_ref()
+            .is_ok_and(|navigation| navigation.entries.is_empty()),
+        "{navigation:?}"
+    );
+    let no_id = Tree::Record(vec![("version".to_owned(), Tree::Text("1.0.0".to_owned()))]);
+    let refused = client.navigation(&[no_id], &Tree::Record(Vec::new()));
     assert!(
         refused
             .as_ref()
-            .is_err_and(|why| why.starts_with("ui.navigation refused: ")),
+            .is_err_and(|why| why.starts_with("navigation answered ")),
         "{refused:?}"
     );
 }
