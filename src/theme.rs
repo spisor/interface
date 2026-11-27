@@ -133,11 +133,22 @@ struct RoleStep {
 
 include!(concat!(env!("OUT_DIR"), "/theme.rs"));
 
-/// The theme a renderer draws with: the scheme it shows and the scale the accent takes.
+const ROLE_COUNT: usize = Role::ALL.len();
+
+/// The theme a renderer draws with: the scheme it shows, the scale the accent takes, and each role's index of the
+/// 256 palette, chosen once since a background's choice measures every text role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub scheme: Scheme,
     accent: usize,
+    ansi256: [u8; ROLE_COUNT],
+}
+
+fn role_index(role: Role) -> usize {
+    Role::ALL
+        .iter()
+        .position(|candidate| *candidate == role)
+        .expect("Role::ALL holds every role")
 }
 
 fn preference<'a>(preferences: &'a Tree, name: &str) -> Option<&'a str> {
@@ -162,7 +173,13 @@ impl Theme {
                     .nth(position)
                     .unwrap()
             });
-        Theme { scheme, accent }
+        let mut theme = Theme {
+            scheme,
+            accent,
+            ansi256: [0; ROLE_COUNT],
+        };
+        theme.ansi256 = Role::ALL.map(|role| theme.ansi256_of(role));
+        theme
     }
 
     /// The theme the user's ui `preferences` ask for: `theme` light or dark, else `system`; `accent` a scale.
@@ -203,10 +220,33 @@ impl Theme {
         let rgb = self.role(role, self.scheme);
         match depth {
             ColourDepth::TrueColour => Some(Color::Rgb(rgb.red, rgb.green, rgb.blue)),
-            ColourDepth::Ansi256 => Some(Color::Indexed(nearest_ansi256(rgb))),
+            ColourDepth::Ansi256 => Some(Color::Indexed(self.ansi256[role_index(role)])),
             ColourDepth::Ansi16 => Some(self.ansi16(role)),
             ColourDepth::None => None,
         }
+    }
+
+    /// A text or border role's nearest index of the 256; a background's nearest that keeps every text role's index
+    /// at 4.5:1 on it, since the nearest alone measured under it for text on the dark selection.
+    fn ansi256_of(&self, role: Role) -> u8 {
+        let rgb = self.role(role, self.scheme);
+        if role.role_use() != RoleUse::Background {
+            return nearest_ansi256(rgb);
+        }
+        let texts: Vec<Rgb> = Role::ALL
+            .into_iter()
+            .filter(|text| text.role_use() == RoleUse::Text)
+            .map(|text| ansi256_colour(nearest_ansi256(self.role(text, self.scheme))))
+            .collect();
+        ansi256_by_distance(rgb)
+            .into_iter()
+            .find(|index| {
+                let background = ansi256_colour(*index);
+                texts
+                    .iter()
+                    .all(|text| contrast(*text, background) >= TEXT_CONTRAST)
+            })
+            .unwrap_or_else(|| nearest_ansi256(rgb))
     }
 
     fn ansi16(&self, role: Role) -> Color {
@@ -227,6 +267,7 @@ impl Theme {
 }
 
 const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+const TEXT_CONTRAST: f64 = 4.5;
 
 /// The xterm 256 colour palette's colour at `index`, for the indexes 16 to 255 that every terminal agrees on.
 pub fn ansi256_colour(index: u8) -> Rgb {
@@ -243,17 +284,23 @@ pub fn ansi256_colour(index: u8) -> Rgb {
     }
 }
 
-/// The index of the 256 palette nearest `rgb`, never one of the first 16, whose colours each terminal sets itself.
-pub fn nearest_ansi256(rgb: Rgb) -> u8 {
+/// The indexes 16 to 255 of the 256 palette, nearest `rgb` first; never one of the first 16, whose colours each
+/// terminal sets itself.
+fn ansi256_by_distance(rgb: Rgb) -> Vec<u8> {
     let distance = |candidate: Rgb| {
         let channel = |first: u8, second: u8| (i32::from(first) - i32::from(second)).pow(2);
         channel(rgb.red, candidate.red)
             + channel(rgb.green, candidate.green)
             + channel(rgb.blue, candidate.blue)
     };
-    (16..=255u8)
-        .min_by_key(|index| distance(ansi256_colour(*index)))
-        .expect("the palette is not empty")
+    let mut indexes: Vec<u8> = (16..=255u8).collect();
+    indexes.sort_by_key(|index| distance(ansi256_colour(*index)));
+    indexes
+}
+
+/// The index of the 256 palette nearest `rgb`.
+pub fn nearest_ansi256(rgb: Rgb) -> u8 {
+    ansi256_by_distance(rgb)[0]
 }
 
 /// The scheme a terminal shows, from `COLORFGBG`'s background where the terminal sets it, else dark.

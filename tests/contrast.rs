@@ -1,5 +1,7 @@
 use ratatui::style::Color;
-use spisor_interface::theme::{ColourDepth, Rgb, Role, RoleUse, Scheme, Theme, contrast};
+use spisor_interface::theme::{
+    ColourDepth, Rgb, Role, RoleUse, Scheme, Theme, ansi256_colour, contrast,
+};
 
 const WCAG_TEXT_CONTRAST: f64 = 4.5;
 const SIXTEEN_COLOUR_CONTRAST: f64 = 3.0;
@@ -26,6 +28,35 @@ fn xterm_default(colour: Color) -> Rgb {
         other => panic!("{other:?} is none of the 16"),
     };
     Rgb::new(red, green, blue)
+}
+
+#[test]
+fn at_256_colours_every_text_role_on_every_background_role_still_meets_4_5_to_1() {
+    let texts = roles_of(RoleUse::Text);
+    let backgrounds = roles_of(RoleUse::Background);
+    let mut failing = Vec::new();
+    for accent in Theme::accents() {
+        for scheme in Scheme::ALL {
+            let theme = Theme::new(scheme, Some(accent));
+            let colour = |role: Role| match theme.terminal_colour(role, ColourDepth::Ansi256) {
+                Some(Color::Indexed(index)) => ansi256_colour(index),
+                other => panic!("{} is {other:?} at 256 colours", role.name()),
+            };
+            for text in &texts {
+                for background in &backgrounds {
+                    let ratio = contrast(colour(*text), colour(*background));
+                    if ratio < WCAG_TEXT_CONTRAST {
+                        failing.push(format!(
+                            "{} on {} ({scheme:?}, accent {accent}): {ratio:.2}",
+                            text.name(),
+                            background.name()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failing.is_empty(), "under 4.5:1:\n{}", failing.join("\n"));
 }
 
 /// At 16 colours the selection is drawn reversed rather than painted, and a reversed pair has the contrast of the
