@@ -37,6 +37,21 @@ fn refuse(path: &str, why: &str) -> ! {
     panic!("theme/tokens.json: {path}: {why}");
 }
 
+fn child(path: &str, name: &str) -> String {
+    if path.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{path}.{name}")
+    }
+}
+
+/// Refuses the first member of `group` that `allowed` does not name, naming its path.
+fn only_members(group: &Map<String, Value>, allowed: &[&str], path: &str) {
+    if let Some(unknown) = group.keys().find(|name| !allowed.contains(&name.as_str())) {
+        refuse(&child(path, unknown), "is no member this reader knows");
+    }
+}
+
 fn object<'a>(value: &'a Value, path: &str) -> &'a Map<String, Value> {
     value
         .as_object()
@@ -59,15 +74,19 @@ fn expect_type(group: &Map<String, Value>, expected: &str, path: &str) {
     }
 }
 
-fn spisor_extension<'a>(token: &'a Map<String, Value>, path: &str) -> &'a Map<String, Value> {
-    let extensions = object(
-        member(token, "$extensions", path),
-        &format!("{path}.$extensions"),
-    );
-    object(
-        member(extensions, "spisor", path),
-        &format!("{path}.$extensions.spisor"),
-    )
+/// The `spisor` extension of a token or group, which holds only `allowed`; no other vendor's extension is read.
+fn spisor_extension<'a>(
+    token: &'a Map<String, Value>,
+    allowed: &[&str],
+    path: &str,
+) -> &'a Map<String, Value> {
+    let extensions_path = child(path, "$extensions");
+    let extensions = object(member(token, "$extensions", path), &extensions_path);
+    only_members(extensions, &["spisor"], &extensions_path);
+    let spisor_path = child(&extensions_path, "spisor");
+    let spisor = object(member(extensions, "spisor", path), &spisor_path);
+    only_members(spisor, allowed, &spisor_path);
+    spisor
 }
 
 fn ansi16_variant(name: &str, path: &str) -> &'static str {
@@ -79,10 +98,21 @@ fn ansi16_variant(name: &str, path: &str) -> &'static str {
 }
 
 fn hex_of(token: &Value, path: &str) -> [u8; 3] {
-    let value = object(
-        member(object(token, path), "$value", path),
-        &format!("{path}.$value"),
+    let token = object(token, path);
+    only_members(token, &["$value"], path);
+    let value_path = child(path, "$value");
+    let value = object(member(token, "$value", path), &value_path);
+    only_members(
+        value,
+        &["colorSpace", "components", "hex", "alpha"],
+        &value_path,
     );
+    if value
+        .get("alpha")
+        .is_some_and(|alpha| alpha.as_f64() != Some(1.0))
+    {
+        refuse(path, "is not opaque: its alpha is not 1");
+    }
     if text(member(value, "colorSpace", path), path) != "srgb" {
         refuse(path, "is not an srgb colour");
     }
@@ -138,10 +168,12 @@ fn read_scale(
     for (name, token) in scale {
         let token_path = format!("{path}.{name}");
         if name == "$extensions" {
+            let ansi_path = format!("{path}.$extensions.spisor.ansi16");
             let ansi = object(
-                member(spisor_extension(scale, path), "ansi16", path),
-                &format!("{path}.$extensions.spisor.ansi16"),
+                member(spisor_extension(scale, &["ansi16"], path), "ansi16", path),
+                &ansi_path,
             );
+            only_members(ansi, &["hue", "light-hue"], &ansi_path);
             hue = Some((
                 ansi16_variant(text(member(ansi, "hue", path), path), path),
                 ansi16_variant(text(member(ansi, "light-hue", path), path), path),
@@ -167,6 +199,7 @@ fn alias_target(group: &Map<String, Value>, scheme: &str, path: &str) -> String 
     for step in 1..=STEPS {
         let step_path = format!("{path}.{step}");
         let token = object(member(group, &step.to_string(), path), &step_path);
+        only_members(token, &["$value"], &step_path);
         let parts = alias(member(token, "$value", &step_path), &step_path);
         let [color, alias_scheme, scale, alias_step] = parts.as_slice() else {
             refuse(&step_path, "is no alias of a colour step");
@@ -192,6 +225,7 @@ struct Colours {
 
 fn read_colours(tokens: &Map<String, Value>) -> Colours {
     let colour = object(member(tokens, "color", "color"), "color");
+    only_members(colour, &["$type", "light", "dark"], "color");
     expect_type(colour, "color", "color");
     let mut scales: Vec<Scale> = Vec::new();
     let mut aliases: Vec<Vec<String>> = Vec::new();
@@ -297,6 +331,7 @@ fn read_role(
     colours: &Colours,
     path: &str,
 ) -> (&'static str, RoleStep) {
+    only_members(token, &["$value", "$description", "$extensions"], path);
     let parts = alias(member(token, "$value", path), path);
     let [color, alias_scheme, scale, step] = parts.as_slice() else {
         refuse(path, "is no alias of a colour step");
@@ -310,7 +345,7 @@ fn read_role(
     if color != "color" || alias_scheme != scheme || step.is_none() || !known {
         refuse(path, "aliases no step of a scale of its own scheme");
     }
-    let extension = spisor_extension(token, path);
+    let extension = spisor_extension(token, &["use", "ansi16"], path);
     let use_name = text(member(extension, "use", path), path);
     let use_variant = ROLE_USES
         .iter()
@@ -347,6 +382,7 @@ fn read_role(
 
 fn read_roles(tokens: &Map<String, Value>, colours: &Colours) -> Vec<Role> {
     let roles = object(member(tokens, "role", "role"), "role");
+    only_members(roles, &["$type", "light", "dark"], "role");
     expect_type(roles, "color", "role");
     let light = object(member(roles, "light", "role"), "role.light");
     let dark = object(member(roles, "dark", "role"), "role.dark");
@@ -387,10 +423,11 @@ fn dimensions(tokens: &Map<String, Value>, name: &str, keys: &[&str]) -> Vec<u16
     keys.iter()
         .map(|key| {
             let path = format!("{name}.{key}");
-            let value = object(
-                member(object(member(group, key, name), &path), "$value", &path),
-                &path,
-            );
+            let token = object(member(group, key, name), &path);
+            only_members(token, &["$value"], &path);
+            let value_path = child(&path, "$value");
+            let value = object(member(token, "$value", &path), &value_path);
+            only_members(value, &["value", "unit"], &value_path);
             if text(member(value, "unit", &path), &path) != "px" {
                 refuse(&path, "is not in px");
             }
@@ -409,17 +446,15 @@ fn families(tokens: &Map<String, Value>, name: &str) -> Vec<String> {
         refuse("font-family", "holds other families than ui and monospace");
     }
     let path = format!("font-family.{name}");
-    member(
-        object(member(group, name, "font-family"), &path),
-        "$value",
-        &path,
-    )
-    .as_array()
-    .filter(|names| !names.is_empty())
-    .unwrap_or_else(|| refuse(&path, "is no list of family names"))
-    .iter()
-    .map(|family| text(family, &path).to_owned())
-    .collect()
+    let token = object(member(group, name, "font-family"), &path);
+    only_members(token, &["$value"], &path);
+    member(token, "$value", &path)
+        .as_array()
+        .filter(|names| !names.is_empty())
+        .unwrap_or_else(|| refuse(&path, "is no list of family names"))
+        .iter()
+        .map(|family| text(family, &path).to_owned())
+        .collect()
 }
 
 fn variant_name(kebab_name: &str) -> String {
@@ -563,24 +598,31 @@ fn write_list<T: std::fmt::Debug>(
 }
 
 /// The Rust the token file at `path` turns into, for `$OUT_DIR/theme.rs`.
+#[cfg_attr(test, allow(dead_code))]
 pub fn generated(path: &Path) -> String {
     let json = std::fs::read_to_string(path)
         .unwrap_or_else(|error| panic!("{} could not be read: {error}", path.display()));
-    let tokens: Value = serde_json::from_str(&json)
-        .unwrap_or_else(|error| panic!("{} is no JSON: {error}", path.display()));
+    generated_from(&json)
+}
+
+/// The Rust a token file's text turns into.
+pub fn generated_from(json: &str) -> String {
+    let tokens: Value = serde_json::from_str(json)
+        .unwrap_or_else(|error| panic!("theme/tokens.json is no JSON: {error}"));
     let tokens = object(&tokens, "the file");
-    let known = [
-        "$description",
-        "color",
-        "role",
-        "spacing",
-        "font-size",
-        "font-family",
-        "radius",
-    ];
-    if let Some(unknown) = tokens.keys().find(|name| !known.contains(&name.as_str())) {
-        refuse(unknown, "is no group this reader knows");
-    }
+    only_members(
+        tokens,
+        &[
+            "$description",
+            "color",
+            "role",
+            "spacing",
+            "font-size",
+            "font-family",
+            "radius",
+        ],
+        "",
+    );
     let colours = read_colours(tokens);
     let roles = read_roles(tokens, &colours);
     let mut source = String::new();
@@ -622,4 +664,86 @@ pub fn generated(path: &Path) -> String {
         &families(tokens, "monospace"),
     );
     source
+}
+
+#[cfg(test)]
+mod tests {
+    use super::generated_from;
+    use serde_json::{Value, json};
+
+    fn tokens() -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/tokens.json");
+        serde_json::from_str(&std::fs::read_to_string(path).expect("the token file reads"))
+            .expect("the token file is JSON")
+    }
+
+    fn refusal_of(tokens: &Value) -> String {
+        let text = tokens.to_string();
+        let payload = std::panic::catch_unwind(|| generated_from(&text))
+            .expect_err("the reader accepted a malformed token file");
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn assert_refused(tokens: &Value, path: &str) {
+        let refusal = refusal_of(tokens);
+        assert!(
+            refusal.starts_with(&format!("theme/tokens.json: {path}")),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn the_committed_token_file_is_read() {
+        assert!(generated_from(&tokens().to_string()).contains("pub enum Role"));
+    }
+
+    #[test]
+    fn an_unknown_group_under_color_or_role_is_refused_naming_it() {
+        let mut colour = tokens();
+        colour["color"]["sepia"] = json!({});
+        assert_refused(&colour, "color.sepia");
+        let mut role = tokens();
+        role["role"]["sepia"] = json!({});
+        assert_refused(&role, "role.sepia");
+    }
+
+    #[test]
+    fn an_unknown_member_of_a_role_is_refused_naming_it() {
+        let mut tokens = tokens();
+        tokens["role"]["light"]["text"]["$deprecated"] = json!(true);
+        assert_refused(&tokens, "role.light.text.$deprecated");
+    }
+
+    #[test]
+    fn an_unknown_spisor_extension_is_refused_naming_it() {
+        let mut role = tokens();
+        role["role"]["dark"]["text"]["$extensions"]["spisor"]["weight"] = json!("bold");
+        assert_refused(&role, "role.dark.text.$extensions.spisor.weight");
+        let mut scale = tokens();
+        scale["color"]["light"]["blue"]["$extensions"]["other.vendor"] = json!({});
+        assert_refused(&scale, "color.light.blue.$extensions.other.vendor");
+    }
+
+    #[test]
+    fn a_colour_s_alpha_is_refused_unless_it_is_absent_or_exactly_1() {
+        let mut transparent = tokens();
+        transparent["color"]["light"]["slate"]["1"]["$value"]["alpha"] = json!(0.5);
+        assert_refused(&transparent, "color.light.slate.1");
+        let mut opaque = tokens();
+        opaque["color"]["light"]["slate"]["1"]["$value"]["alpha"] = json!(1);
+        generated_from(&opaque.to_string());
+    }
+
+    #[test]
+    fn an_unknown_member_of_a_colour_value_or_a_dimension_is_refused_naming_it() {
+        let mut colour = tokens();
+        colour["color"]["dark"]["red"]["9"]["$value"]["gamut"] = json!("p3");
+        assert_refused(&colour, "color.dark.red.9.$value.gamut");
+        let mut dimension = tokens();
+        dimension["spacing"]["1"]["$value"]["scale"] = json!(2);
+        assert_refused(&dimension, "spacing.1.$value.scale");
+    }
 }

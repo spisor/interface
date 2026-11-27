@@ -6,3 +6,7 @@ pub mod model;
 pub mod runtime_client;
 pub mod terminal;
 pub mod theme;
+
+#[cfg(test)]
+#[path = "../theme/generate.rs"]
+mod token_reader;
