@@ -12,7 +12,9 @@ use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier};
 use spisor_interface::model::{Command, Message, Model, Pending, Redacted, Screen};
-use spisor_interface::runtime_client::{EntryKind, NavigationEntry, Problem, RuntimeClient};
+use spisor_interface::runtime_client::{
+    EntryKind, FieldKind, NavigationEntry, Problem, RuntimeClient,
+};
 use spisor_interface::terminal::keys::{Outcome, handle};
 use spisor_interface::terminal::{Cursor, Editing, draw};
 use spisor_interface::theme::{ColourDepth, Role, Scheme, Theme};
@@ -138,10 +140,7 @@ fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
     assert!(!text_of(&buffer).contains(SECRET_TEXT));
     let typing = Cursor {
         selected: 2,
-        editing: Some(Editing {
-            key: "token".to_owned(),
-            buffer: SECRET_TEXT.to_owned(),
-        }),
+        editing: Some(Editing::new("token".to_owned(), SECRET_TEXT.to_owned())),
     };
     let typed = text_of(&buffer_of(&model, &typing, ColourDepth::TrueColour));
     assert!(!typed.contains(SECRET_TEXT), "{typed}");
@@ -151,15 +150,44 @@ fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
     );
     let typing_less = Cursor {
         selected: 2,
-        editing: Some(Editing {
-            key: "token".to_owned(),
-            buffer: "ab".to_owned(),
-        }),
+        editing: Some(Editing::new("token".to_owned(), "ab".to_owned())),
     };
     assert_eq!(
         text_of(&buffer_of(&model, &typing_less, ColourDepth::TrueColour)),
         typed,
         "the mask tells nothing of how much was typed"
+    );
+}
+
+#[test]
+fn enter_on_a_number_that_is_not_one_keeps_the_field_open_and_says_why() {
+    let home = FixtureHome::lay_out("snapshot-not-a-number");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    open(&mut model, &client, EntryKind::Settings);
+    if let Screen::Settings { fields, .. } = &mut model.screen {
+        fields[0].declaration.kind = FieldKind::Number;
+    }
+    let mut cursor = Cursor::default();
+    assert_eq!(
+        handle(key(KeyCode::Enter), &model, &mut cursor),
+        Outcome::Nothing
+    );
+    assert_eq!(
+        handle(key(KeyCode::Enter), &model, &mut cursor),
+        Outcome::Nothing
+    );
+    assert!(
+        cursor.editing.is_some(),
+        "the field closed on a value it could not take"
+    );
+    let drawn = text_of(&buffer_of(&model, &cursor, ColourDepth::TrueColour));
+    assert!(drawn.contains("hello is not a number"), "{drawn}");
+    handle(key(KeyCode::Backspace), &model, &mut cursor);
+    let drawn = text_of(&buffer_of(&model, &cursor, ColourDepth::TrueColour));
+    assert!(
+        !drawn.contains("is not a number"),
+        "a changed buffer keeps an old reason: {drawn}"
     );
 }
 
@@ -378,10 +406,7 @@ fn in_truecolour_the_selected_row_lies_on_the_selection_role_and_the_rest_on_the
 fn the_debug_output_of_the_terminal_s_state_never_shows_what_was_typed() {
     let cursor = Cursor {
         selected: 2,
-        editing: Some(Editing {
-            key: "token".to_owned(),
-            buffer: SECRET_TEXT.to_owned(),
-        }),
+        editing: Some(Editing::new("token".to_owned(), SECRET_TEXT.to_owned())),
     };
     let printed = format!("{cursor:?} {:?}", cursor.editing);
     assert!(!printed.contains(SECRET_TEXT), "{printed}");

@@ -33,6 +33,18 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub struct Editing {
     pub key: String,
     pub buffer: String,
+    /// Why the last Enter kept the field open, until the text changes.
+    pub problem: Option<String>,
+}
+
+impl Editing {
+    pub fn new(key: String, buffer: String) -> Editing {
+        Editing {
+            key,
+            buffer,
+            problem: None,
+        }
+    }
 }
 
 impl fmt::Debug for Editing {
@@ -41,6 +53,10 @@ impl fmt::Debug for Editing {
             .debug_struct("Editing")
             .field("key", &self.key)
             .field("buffer", &Redacted(Tree::Null))
+            .field(
+                "problem",
+                &self.problem.as_ref().map(|_| Redacted(Tree::Null)),
+            )
             .finish()
     }
 }

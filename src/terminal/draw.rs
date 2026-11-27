@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use weivel_rust::host::Tree;
 
-use super::{Cursor, keys, navigation_rows};
+use super::{Cursor, Editing, keys, navigation_rows};
 use crate::components::Component;
 use crate::model::{ActionResult, Field, FieldValue, Model, Pending, Redacted, Screen};
 use crate::runtime_client::{EntryKind, FieldKind, ListState, NavigationEntry, PluginRow, Problem};
@@ -285,16 +285,20 @@ fn problem_lines(painter: &Painter, problems: &[Problem]) -> Vec<Line<'static>> 
 fn field_value_spans(
     painter: &Painter,
     field: &Field,
-    editing: Option<&str>,
+    editing: Option<&Editing>,
 ) -> Vec<Span<'static>> {
     let secret = field.declaration.kind == FieldKind::Secret;
-    if let Some(buffer) = editing {
+    if let Some(editing) = editing {
         let typed = if secret {
             SECRET_MASK.to_owned()
         } else {
-            buffer.to_owned()
+            editing.buffer.clone()
         };
-        return vec![painter.span(typed + EDITING_CARET, Component::Field)];
+        let mut spans = vec![painter.span(typed + EDITING_CARET, Component::Field)];
+        if let Some(problem) = &editing.problem {
+            spans.push(painter.span(format!("  {problem}"), Component::Error));
+        }
+        return spans;
     }
     let mut spans = match &field.value {
         FieldValue::Plain(Some(value)) => vec![painter.span(shown(value), Component::Field)],
@@ -334,8 +338,7 @@ fn settings_lines(painter: &Painter, fields: &[Field], cursor: &Cursor) -> Vec<L
             let editing = cursor
                 .editing
                 .as_ref()
-                .filter(|editing| editing.key == field.declaration.key)
-                .map(|editing| editing.buffer.as_str());
+                .filter(|editing| editing.key == field.declaration.key);
             let mut spans = vec![
                 painter.span(column(label, NAME_COLUMN), Component::Form),
                 painter.span(

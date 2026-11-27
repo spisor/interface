@@ -71,20 +71,21 @@ fn split_items(buffer: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The value a typed buffer stands for in a field of `kind`, none while it is not one.
-fn typed_value(kind: FieldKind, buffer: &str) -> Option<Tree> {
+/// The value a typed buffer stands for in a field of `kind`, or why it stands for none.
+fn typed_value(kind: FieldKind, buffer: &str) -> Result<Tree, String> {
     match kind {
         FieldKind::Text | FieldKind::Secret | FieldKind::Path | FieldKind::Choice => {
-            Some(Tree::Text(buffer.to_owned()))
+            Ok(Tree::Text(buffer.to_owned()))
         }
         FieldKind::Number => buffer
             .trim()
             .parse::<f64>()
             .ok()
             .filter(|number| number.is_finite())
-            .map(Tree::Number),
-        FieldKind::Toggle => None,
-        FieldKind::List | FieldKind::MultiChoice => Some(Tree::List(
+            .map(Tree::Number)
+            .ok_or_else(|| format!("{} is not a number", buffer.trim())),
+        FieldKind::Toggle => Err("a toggle is changed by Enter, not typed".to_owned()),
+        FieldKind::List | FieldKind::MultiChoice => Ok(Tree::List(
             split_items(buffer)
                 .into_iter()
                 .map(|item| Tree::Text(item.to_owned()))
@@ -93,11 +94,13 @@ fn typed_value(kind: FieldKind, buffer: &str) -> Option<Tree> {
         FieldKind::KeyValue => split_items(buffer)
             .into_iter()
             .map(|pair| {
-                pair.split_once('=').map(|(name, value)| {
-                    (name.trim().to_owned(), Tree::Text(value.trim().to_owned()))
-                })
+                pair.split_once('=')
+                    .map(|(name, value)| {
+                        (name.trim().to_owned(), Tree::Text(value.trim().to_owned()))
+                    })
+                    .ok_or_else(|| format!("{pair} is not name=value"))
             })
-            .collect::<Option<Vec<_>>>()
+            .collect::<Result<Vec<_>, String>>()
             .map(Tree::Record),
     }
 }
@@ -121,10 +124,7 @@ fn change(field: &Field, cursor: &mut Cursor) -> Outcome {
                 (FieldKind::Secret, _) | (_, None) => String::new(),
                 (_, Some(value)) => shown(value),
             };
-            cursor.editing = Some(Editing {
-                key: field.declaration.key.clone(),
-                buffer,
-            });
+            cursor.editing = Some(Editing::new(field.declaration.key.clone(), buffer));
             Outcome::Nothing
         }
     }
@@ -138,8 +138,12 @@ fn while_editing(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
         KeyCode::Esc => cursor.editing = None,
         KeyCode::Backspace => {
             editing.buffer.pop();
+            editing.problem = None;
         }
-        KeyCode::Char(character) => editing.buffer.push(character),
+        KeyCode::Char(character) => {
+            editing.buffer.push(character);
+            editing.problem = None;
+        }
         KeyCode::Enter => {
             let Screen::Settings { fields, .. } = &model.screen else {
                 cursor.editing = None;
@@ -152,9 +156,12 @@ fn while_editing(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
                 cursor.editing = None;
                 return Outcome::Nothing;
             };
-            if let Some(value) = typed_value(field.declaration.kind, &editing.buffer) {
-                cursor.editing = None;
-                return edit(field, value);
+            match typed_value(field.declaration.kind, &editing.buffer) {
+                Ok(value) => {
+                    cursor.editing = None;
+                    return edit(field, value);
+                }
+                Err(why) => editing.problem = Some(why),
             }
         }
         _ => {}
@@ -207,12 +214,15 @@ mod tests {
     fn a_typed_buffer_becomes_the_value_its_field_type_takes() {
         assert_eq!(
             typed_value(FieldKind::Number, " 42 "),
-            Some(Tree::Number(42.0))
+            Ok(Tree::Number(42.0))
         );
-        assert_eq!(typed_value(FieldKind::Number, "forty"), None);
+        assert_eq!(
+            typed_value(FieldKind::Number, "forty"),
+            Err("forty is not a number".to_owned())
+        );
         assert_eq!(
             typed_value(FieldKind::List, "a, b,,c"),
-            Some(Tree::List(vec![
+            Ok(Tree::List(vec![
                 Tree::Text("a".to_owned()),
                 Tree::Text("b".to_owned()),
                 Tree::Text("c".to_owned())
@@ -220,15 +230,18 @@ mod tests {
         );
         assert_eq!(
             typed_value(FieldKind::KeyValue, "a=1, b = 2"),
-            Some(Tree::Record(vec![
+            Ok(Tree::Record(vec![
                 ("a".to_owned(), Tree::Text("1".to_owned())),
                 ("b".to_owned(), Tree::Text("2".to_owned()))
             ]))
         );
-        assert_eq!(typed_value(FieldKind::KeyValue, "a"), None);
+        assert_eq!(
+            typed_value(FieldKind::KeyValue, "a=1, b"),
+            Err("b is not name=value".to_owned())
+        );
         assert_eq!(
             typed_value(FieldKind::Secret, "s"),
-            Some(Tree::Text("s".to_owned()))
+            Ok(Tree::Text("s".to_owned()))
         );
     }
 }
