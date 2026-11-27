@@ -315,6 +315,20 @@ fn in_truecolour_the_selected_row_lies_on_the_selection_role_and_the_rest_on_the
 }
 
 #[test]
+fn the_debug_output_of_the_terminal_s_state_never_shows_what_was_typed() {
+    let cursor = Cursor {
+        selected: 2,
+        editing: Some(Editing {
+            key: "token".to_owned(),
+            buffer: SECRET_TEXT.to_owned(),
+        }),
+    };
+    let printed = format!("{cursor:?} {:?}", cursor.editing);
+    assert!(!printed.contains(SECRET_TEXT), "{printed}");
+    assert!(printed.contains("token"), "{printed}");
+}
+
+#[test]
 fn an_empty_home_equals_its_snapshot_and_the_selection_lies_on_its_one_row() {
     let home = FixtureHome::lay_out("snapshot-empty");
     let client = client();

@@ -4,6 +4,7 @@
 mod draw;
 pub mod keys;
 
+use std::fmt;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -11,12 +12,13 @@ use std::time::Duration;
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use weivel_rust::host::Tree;
 
 pub use draw::{draw, shown};
 use keys::Outcome;
 
 use crate::command_line::UiRequest;
-use crate::model::{Command, Message, Model, Session};
+use crate::model::{Command, Message, Model, Redacted, Session};
 use crate::runtime_client::{InstallRequest, NavigationEntry, RuntimeClient};
 use crate::theme::{ColourDepth, Theme, terminal_scheme};
 
@@ -25,11 +27,22 @@ pub const NO_TERMINAL: &str =
 pub const NO_CHILD_START: &str = "running an action needs runtime's child start, which this build of the interface does not have yet";
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// A field's text while the user types it, which only a save hands C.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A field's text while the user types it, which only a save hands C. Its Debug output never shows the text, since
+/// the field may be a secret.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Editing {
     pub key: String,
     pub buffer: String,
+}
+
+impl fmt::Debug for Editing {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Editing")
+            .field("key", &self.key)
+            .field("buffer", &Redacted(Tree::Null))
+            .finish()
+    }
 }
 
 /// What the terminal shows beyond the model: the row the cursor is on, and a field being typed.
