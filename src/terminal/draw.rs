@@ -206,7 +206,12 @@ fn field_kind_name(kind: FieldKind) -> &'static str {
     }
 }
 
-fn navigation_lines(painter: &Painter, model: &Model, cursor: &Cursor) -> Vec<Line<'static>> {
+/// The navigation's lines, and how many lines come before its first row.
+fn navigation_lines(
+    painter: &Painter,
+    model: &Model,
+    cursor: &Cursor,
+) -> (Vec<Line<'static>>, usize) {
     let rows: Vec<NavigationEntry> = navigation_rows(model);
     let mut lines: Vec<Line<'static>> = rows
         .iter()
@@ -231,14 +236,17 @@ fn navigation_lines(painter: &Painter, model: &Model, cursor: &Cursor) -> Vec<Li
             painter.row(index == cursor.selected, spans)
         })
         .collect();
-    if rows.len() == 1 {
+    let notices = if rows.len() == 1 {
         lines.insert(
             0,
             Line::from(painter.span("  No plugin is enabled here yet.", Component::Empty)),
         );
-    }
+        1
+    } else {
+        0
+    };
     lines.extend(problem_lines(painter, &model.session().problems));
-    lines
+    (lines, notices)
 }
 
 fn problem_lines(painter: &Painter, problems: &[Problem]) -> Vec<Line<'static>> {
@@ -430,10 +438,10 @@ fn content(
     cursor: &Cursor,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     match &model.screen {
-        Screen::Navigation => (
-            navigation_lines(painter, model, cursor),
-            Some(cursor.selected),
-        ),
+        Screen::Navigation => {
+            let (lines, first_row) = navigation_lines(painter, model, cursor);
+            (lines, Some(first_row + cursor.selected))
+        }
         Screen::Settings { fields, .. } => (
             settings_lines(painter, fields, cursor),
             Some(cursor.selected),

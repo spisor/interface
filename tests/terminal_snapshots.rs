@@ -313,3 +313,29 @@ fn in_truecolour_the_selected_row_lies_on_the_selection_role_and_the_rest_on_the
     }
     assert_eq!(buffer[(0, 0)].fg, colour(Role::Border));
 }
+
+#[test]
+fn an_empty_home_equals_its_snapshot_and_the_selection_lies_on_its_one_row() {
+    let home = FixtureHome::lay_out("snapshot-empty");
+    let client = client();
+    let mut session = home.session(&client);
+    session.plugins.clear();
+    let model = Model::open(&client, session).expect("the model opens");
+    let buffer = buffer_of(&model, &Cursor::default(), ColourDepth::TrueColour);
+    assert_snapshot("empty-home", &buffer);
+    let selection = Theme::new(Scheme::Dark, None)
+        .terminal_colour(Role::Selection, ColourDepth::TrueColour)
+        .unwrap();
+    let selected_rows: Vec<u16> = (0..HEIGHT)
+        .filter(|row| buffer[(1, *row)].bg == selection)
+        .collect();
+    let plugins_row = (0..HEIGHT)
+        .find(|row| {
+            (0..WIDTH)
+                .map(|column| buffer[(column, *row)].symbol())
+                .collect::<String>()
+                .contains("Plugins")
+        })
+        .expect("the Plugins row is drawn");
+    assert_eq!(selected_rows, vec![plugins_row]);
+}
