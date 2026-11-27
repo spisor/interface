@@ -10,7 +10,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 use spisor_interface::model::{Command, Message, Model, Redacted, Screen};
 use spisor_interface::runtime_client::{EntryKind, NavigationEntry, Problem, RuntimeClient};
 use spisor_interface::terminal::keys::{Outcome, handle};
@@ -207,6 +207,20 @@ fn with_no_colour_the_buffer_carries_no_colour_and_the_selected_row_still_reads(
         assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset), "{cell:?}");
     }
     assert!(text_of(&buffer).contains("\u{203a} "));
+    assert_selected_row_reversed_and_bold(&buffer, SELECTED_NAVIGATION_ROW);
+}
+
+/// The buffer row the navigation's first entry is drawn on, below the section's frame.
+const SELECTED_NAVIGATION_ROW: u16 = 1;
+
+fn assert_selected_row_reversed_and_bold(buffer: &Buffer, row: u16) {
+    for column in 1..20 {
+        let cell = &buffer[(column, row)];
+        assert!(
+            cell.modifier.contains(Modifier::REVERSED) && cell.modifier.contains(Modifier::BOLD),
+            "column {column}: {cell:?}"
+        );
+    }
 }
 
 #[test]
@@ -222,6 +236,16 @@ fn at_16_colours_every_cell_is_one_of_the_16() {
                 "{cell:?}"
             );
         }
+    }
+    assert_selected_row_reversed_and_bold(&buffer, SELECTED_NAVIGATION_ROW);
+    let background =
+        Theme::new(Scheme::Dark, None).terminal_colour(Role::Background, ColourDepth::Ansi16);
+    for column in 1..WIDTH - 1 {
+        assert_eq!(
+            Some(buffer[(column, SELECTED_NAVIGATION_ROW)].bg),
+            background,
+            "column {column}: at 16 colours the selection is reversed, never painted"
+        );
     }
 }
 

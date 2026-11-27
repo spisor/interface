@@ -1,7 +1,65 @@
 use ratatui::style::Color;
-use spisor_interface::theme::{ColourDepth, Role, RoleUse, Scheme, Theme, contrast};
+use spisor_interface::theme::{ColourDepth, Rgb, Role, RoleUse, Scheme, Theme, contrast};
 
 const WCAG_TEXT_CONTRAST: f64 = 4.5;
+const SIXTEEN_COLOUR_CONTRAST: f64 = 3.0;
+
+/// xterm's default colour for each of the 16, the palette a terminal that sets none of its own shows.
+fn xterm_default(colour: Color) -> Rgb {
+    let (red, green, blue) = match colour {
+        Color::Black => (0x00, 0x00, 0x00),
+        Color::Red => (0xcd, 0x00, 0x00),
+        Color::Green => (0x00, 0xcd, 0x00),
+        Color::Yellow => (0xcd, 0xcd, 0x00),
+        Color::Blue => (0x00, 0x00, 0xee),
+        Color::Magenta => (0xcd, 0x00, 0xcd),
+        Color::Cyan => (0x00, 0xcd, 0xcd),
+        Color::Gray => (0xe5, 0xe5, 0xe5),
+        Color::DarkGray => (0x7f, 0x7f, 0x7f),
+        Color::LightRed => (0xff, 0x00, 0x00),
+        Color::LightGreen => (0x00, 0xff, 0x00),
+        Color::LightYellow => (0xff, 0xff, 0x00),
+        Color::LightBlue => (0x5c, 0x5c, 0xff),
+        Color::LightMagenta => (0xff, 0x00, 0xff),
+        Color::LightCyan => (0x00, 0xff, 0xff),
+        Color::White => (0xff, 0xff, 0xff),
+        other => panic!("{other:?} is none of the 16"),
+    };
+    Rgb::new(red, green, blue)
+}
+
+/// At 16 colours the selection is drawn reversed rather than painted, and a reversed pair has the contrast of the
+/// pair itself, so every background role but the selection is one text is drawn on.
+#[test]
+fn at_16_colours_every_text_role_on_every_painted_background_reads_at_3_to_1_in_xterm_s_palette() {
+    let texts = roles_of(RoleUse::Text);
+    let backgrounds: Vec<Role> = roles_of(RoleUse::Background)
+        .into_iter()
+        .filter(|role| *role != Role::Selection)
+        .collect();
+    let mut failing = Vec::new();
+    for accent in Theme::accents() {
+        for scheme in Scheme::ALL {
+            let theme = Theme::new(scheme, Some(accent));
+            let colour = |role: Role| {
+                xterm_default(theme.terminal_colour(role, ColourDepth::Ansi16).unwrap())
+            };
+            for text in &texts {
+                for background in &backgrounds {
+                    let ratio = contrast(colour(*text), colour(*background));
+                    if ratio < SIXTEEN_COLOUR_CONTRAST {
+                        failing.push(format!(
+                            "{} on {} ({scheme:?}, accent {accent}): {ratio:.2}",
+                            text.name(),
+                            background.name()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failing.is_empty(), "under 3:1:\n{}", failing.join("\n"));
+}
 
 fn roles_of(role_use: RoleUse) -> Vec<Role> {
     Role::ALL

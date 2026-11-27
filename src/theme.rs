@@ -98,11 +98,18 @@ impl ColourDepth {
     }
 }
 
+/// A scale's own terminal colours of the 16: its hue, its light form, and the one that reads on white.
+struct Hues {
+    hue: Color,
+    light_hue: Color,
+    on_light: Color,
+}
+
 struct ScaleColours {
     name: &'static str,
     steps: [[Rgb; 12]; 2],
-    /// The scale's terminal colour of the 16, and its light form; none for the neutral.
-    hue: Option<(Color, Color)>,
+    /// None for the neutral.
+    hues: Option<Hues>,
 }
 
 enum ScaleOf {
@@ -115,6 +122,7 @@ enum Ansi16Of {
     Fixed(Color),
     Hue,
     LightHue,
+    OnLight,
 }
 
 struct RoleStep {
@@ -203,15 +211,17 @@ impl Theme {
 
     fn ansi16(&self, role: Role) -> Color {
         let step = &role.steps()[self.scheme.index()];
-        let hue = || {
+        let hues = || {
             self.scale(&step.scale)
-                .hue
+                .hues
+                .as_ref()
                 .expect("the token reader refuses a hue fallback on the neutral")
         };
         match step.ansi16 {
             Ansi16Of::Fixed(colour) => colour,
-            Ansi16Of::Hue => hue().0,
-            Ansi16Of::LightHue => hue().1,
+            Ansi16Of::Hue => hues().hue,
+            Ansi16Of::LightHue => hues().light_hue,
+            Ansi16Of::OnLight => hues().on_light,
         }
     }
 }

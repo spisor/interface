@@ -123,8 +123,14 @@ impl Painter {
         Span::styled(text.into(), self.style(Role::TextMuted, background))
     }
 
-    /// A row of a list, table or form, bold when the cursor is on it and reversed where the terminal shows no
-    /// colour, so the row still reads; `draw` lays the selection's background under the whole row.
+    /// Whether the selection is shown by its own background; at 16 colours or none it is shown reversed instead,
+    /// since no one of the 16 keeps every text role readable on it.
+    fn paints_selection(&self) -> bool {
+        matches!(self.depth, ColourDepth::TrueColour | ColourDepth::Ansi256)
+    }
+
+    /// A row of a list, table or form, bold when the cursor is on it and reversed where the selection is not
+    /// painted, so the row still reads; `draw` lays the selection's background under the whole row where it is.
     fn row(&self, selected: bool, spans: Vec<Span<'static>>) -> Line<'static> {
         let marker = if selected {
             SELECTED_MARKER
@@ -137,7 +143,7 @@ impl Painter {
             return Line::from(parts);
         }
         let mut selection = Style::new().add_modifier(Modifier::BOLD);
-        if self.depth == ColourDepth::None {
+        if !self.paints_selection() {
             selection = selection.add_modifier(Modifier::REVERSED);
         }
         for part in &mut parts {
@@ -502,8 +508,9 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
     let first = first_shown(selected_line, usize::from(rows_area.height));
     let shown_lines: Vec<Line<'static>> = lines.into_iter().skip(first).collect();
     frame.render_widget(Paragraph::new(shown_lines), rows_area);
-    if let Some(line) =
-        selected_line.filter(|line| *line >= first && *line - first < usize::from(rows_area.height))
+    if let Some(line) = selected_line
+        .filter(|_| painter.paints_selection())
+        .filter(|line| *line >= first && *line - first < usize::from(rows_area.height))
     {
         let row = Rect {
             y: rows_area.y + u16::try_from(line - first).unwrap_or(0),

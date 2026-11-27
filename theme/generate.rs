@@ -148,10 +148,20 @@ fn alias(value: &Value, path: &str) -> Vec<String> {
     reference.split('.').map(str::to_owned).collect()
 }
 
+/// A scale's own terminal colours of the 16: its hue, its light form, and the one that reads on white.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Hues {
+    hue: &'static str,
+    light_hue: &'static str,
+    on_light: &'static str,
+}
+
+const HUE_KEYWORDS: [&str; 3] = ["hue", "light-hue", "on-light"];
+
 struct Scale {
     name: String,
     steps: [[[u8; 3]; STEPS]; 2],
-    hue: Option<(&'static str, &'static str)>,
+    hues: Option<Hues>,
 }
 
 fn is_step(name: &str) -> bool {
@@ -159,12 +169,9 @@ fn is_step(name: &str) -> bool {
         .is_ok_and(|step| (1..=STEPS).contains(&step))
 }
 
-fn read_scale(
-    scale: &Map<String, Value>,
-    path: &str,
-) -> ([[u8; 3]; STEPS], Option<(&'static str, &'static str)>) {
+fn read_scale(scale: &Map<String, Value>, path: &str) -> ([[u8; 3]; STEPS], Option<Hues>) {
     let mut steps = [[0u8; 3]; STEPS];
-    let mut hue = None;
+    let mut hues = None;
     for (name, token) in scale {
         let token_path = format!("{path}.{name}");
         if name == "$extensions" {
@@ -173,14 +180,15 @@ fn read_scale(
                 member(spisor_extension(scale, &["ansi16"], path), "ansi16", path),
                 &ansi_path,
             );
-            only_members(ansi, &["hue", "light-hue"], &ansi_path);
-            hue = Some((
-                ansi16_variant(text(member(ansi, "hue", path), path), path),
-                ansi16_variant(text(member(ansi, "light-hue", path), path), path),
-            ));
-            if ansi.len() != 2 {
-                refuse(path, "its ansi16 names more than hue and light-hue");
-            }
+            only_members(ansi, &HUE_KEYWORDS, &ansi_path);
+            let named = |key: &str| {
+                ansi16_variant(text(member(ansi, key, &ansi_path), &ansi_path), &ansi_path)
+            };
+            hues = Some(Hues {
+                hue: named("hue"),
+                light_hue: named("light-hue"),
+                on_light: named("on-light"),
+            });
         } else if is_step(name) {
             steps[name.parse::<usize>().unwrap() - 1] = hex_of(token, &token_path);
         } else {
@@ -190,7 +198,7 @@ fn read_scale(
     if scale.keys().filter(|name| is_step(name)).count() != STEPS {
         refuse(path, "does not hold all 12 steps");
     }
-    (steps, hue)
+    (steps, hues)
 }
 
 /// The raw scale an alias group points every step at, which every step must point at alike.
@@ -247,16 +255,16 @@ fn read_colours(tokens: &Map<String, Value>) -> Colours {
         }
         for name in names {
             let scale_path = format!("{path}.{name}");
-            let (steps, hue) = read_scale(object(&group[name], &scale_path), &scale_path);
+            let (steps, hues) = read_scale(object(&group[name], &scale_path), &scale_path);
             if scheme_index == 0 {
                 scales.push(Scale {
                     name: name.clone(),
                     steps: [steps, [[0; 3]; STEPS]],
-                    hue,
+                    hues,
                 });
             } else {
                 let scale = scales.iter_mut().find(|scale| scale.name == *name).unwrap();
-                if scale.hue != hue {
+                if scale.hues != hues {
                     refuse(
                         &scale_path,
                         "falls back to other terminal colours than its light scale",
@@ -298,11 +306,11 @@ fn read_colours(tokens: &Map<String, Value>) -> Colours {
     };
     let neutral = index_of(&aliases[0][0]);
     let accent = index_of(&aliases[0][1]);
-    if scales[neutral].hue.is_some()
+    if scales[neutral].hues.is_some()
         || scales
             .iter()
             .enumerate()
-            .any(|(index, scale)| index != neutral && scale.hue.is_none())
+            .any(|(index, scale)| index != neutral && scale.hues.is_none())
     {
         refuse("color", "only the neutral scale may lack terminal hues");
     }
@@ -358,7 +366,7 @@ fn read_role(
             )
         });
     let ansi16 = text(member(extension, "ansi16", path), path).to_owned();
-    let names_a_hue = ansi16 == "hue" || ansi16 == "light-hue";
+    let names_a_hue = HUE_KEYWORDS.contains(&ansi16.as_str());
     if names_a_hue && scale == "neutral" {
         refuse(
             path,
@@ -488,6 +496,7 @@ fn ansi16_of(ansi16: &str) -> String {
     match ansi16 {
         "hue" => "Ansi16Of::Hue".to_owned(),
         "light-hue" => "Ansi16Of::LightHue".to_owned(),
+        "on-light" => "Ansi16Of::OnLight".to_owned(),
         named => format!("Ansi16Of::Fixed(Color::{})", ansi16_variant(named, "role")),
     }
 }
@@ -511,11 +520,16 @@ fn write_scales(source: &mut String, colours: &Colours) {
             }
             source.push_str("],\n");
         }
-        let hue = scale.hue.map_or_else(
+        let hues = scale.hues.map_or_else(
             || "None".to_owned(),
-            |(hue, light)| format!("Some((Color::{hue}, Color::{light}))"),
+            |hues| {
+                format!(
+                    "Some(Hues {{ hue: Color::{}, light_hue: Color::{}, on_light: Color::{} }})",
+                    hues.hue, hues.light_hue, hues.on_light
+                )
+            },
         );
-        let _ = writeln!(source, "        ],\n        hue: {hue},\n    }},");
+        let _ = writeln!(source, "        ],\n        hues: {hues},\n    }},");
     }
     let _ = writeln!(
         source,
