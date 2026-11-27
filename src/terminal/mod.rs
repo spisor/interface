@@ -144,8 +144,16 @@ fn event_loop(
     let depth = ColourDepth::from_environment(|name| std::env::var_os(name));
     let system = terminal_scheme(|name| std::env::var_os(name));
     let mut cursor = Cursor::default();
+    let mut themed: Option<(Tree, Theme)> = None;
     loop {
-        let theme = Theme::of_preferences(&model.preferences.0, system);
+        if themed
+            .as_ref()
+            .is_none_or(|(preferences, _)| *preferences != model.preferences.0)
+        {
+            let theme = Theme::of_preferences(&model.preferences.0, system);
+            themed = Some((model.preferences.0.clone(), theme));
+        }
+        let theme = themed.as_ref().expect("the theme was just chosen").1;
         terminal
             .draw(|frame| draw(frame, model, &cursor, &theme, depth))
             .map_err(|error| format!("the terminal could not be drawn: {error}"))?;
@@ -189,8 +197,10 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
         environment,
         sender,
     };
-    let mut terminal = ratatui::try_init()
-        .map_err(|error| format!("the terminal could not be set up: {error}"))?;
+    let mut terminal = ratatui::try_init().map_err(|error| {
+        ratatui::restore();
+        format!("the terminal could not be set up: {error}")
+    })?;
     let outcome = event_loop(&mut terminal, &mut model, &client, &context, &receiver);
     ratatui::restore();
     outcome
