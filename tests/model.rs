@@ -394,17 +394,15 @@ fn the_plugins_screen_installs_only_a_row_c_marks_installable_and_refreshes_from
         panic!("an installable row asks for no install");
     };
     assert_eq!(request.requested, vec![AVAILABLE_PLUGIN.to_owned()]);
-    let installed = client.install(&request).expect("install answers");
+    let installed = client.install(&request);
     assert!(
-        installed
-            .unavailable
-            .iter()
-            .any(|item| item.id == AVAILABLE_PLUGIN),
+        installed.as_ref().is_err_and(|refused| refused
+            .starts_with("ecosystem answered Returned(3): no catalog source yields a catalog")),
         "{installed:?}"
     );
     model.update(
         Message::Installed {
-            result: Ok(installed),
+            result: installed,
             session: home.session_after_install(&client),
         },
         &client,
@@ -414,9 +412,7 @@ fn the_plugins_screen_installs_only_a_row_c_marks_installable_and_refreshes_from
         model
             .failure
             .as_deref()
-            .is_some_and(|failure| failure.starts_with(&format!(
-                "{AVAILABLE_PLUGIN} was not installed: no catalog source lists"
-            ))),
+            .is_some_and(|failure| failure.contains("no catalog source yields a catalog")),
         "{:?}",
         model.failure
     );

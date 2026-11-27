@@ -22,7 +22,11 @@ path = "tests/size.rs"
 harness = false
 
 [dependencies]
-weivel-rust = { git = "https://github.com/weivel/rust", rev = "9e72d3a9d3bb8e279c1ca8175761b2679218d86c" }
+weivel-rust = { git = "https://github.com/weivel/rust", rev = "b8d3538f63cf1f30973a593305bfcd160563c481" }
+ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
+
+[build-dependencies]
+serde_json = "=1.0.154"
 
 [dev-dependencies]
 serde_json = "=1.0.154"

@@ -239,7 +239,9 @@ impl FixtureHome {
             installed.append(&mut available);
         }
         Session {
+            host: "spisor-host".to_owned(),
             plugins,
+            problems: Vec::new(),
             ui_settings: Tree::Record(Vec::new()),
             plugin_groups: PluginGroups {
                 installed,

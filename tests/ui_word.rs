@@ -9,7 +9,9 @@ use weivel_rust::host::{DescribedAnswer, Inputs, Members, Tree, Value};
 use weivel_rust::testing::{DescribedLibraryOptions, described_library};
 
 const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
-const NOTHING_TO_DRAW: &str = "spisor-interface ui: nothing to draw yet";
+const NO_TERMINAL: &str =
+    "spisor-interface ui: the terminal interface needs a terminal, and standard output is not one";
+const NO_WINDOW_YET: &str = "spisor-interface ui: the window is not built yet";
 
 fn text(value: &str) -> Value {
     Value::Text(Some(value.to_owned()))
@@ -87,32 +89,60 @@ fn standard_error(output: &Output) -> String {
         .to_owned()
 }
 
+/// Run with its output piped, the program has read the session C answers by the time it finds no terminal, so the
+/// refusal it ends on is the terminal's and not the session's.
 #[test]
-fn the_ui_word_binds_runtime_s_ui_and_says_there_is_nothing_to_draw_yet() {
+fn the_ui_word_reads_the_session_then_refuses_an_output_that_is_no_terminal() {
     let scratch = Scratch::new("ui-word");
     let home = scratch.0.join("home");
     std::fs::create_dir_all(&home).expect("the home's base is made");
     let variables = home_variables(&home);
     let program = program_in(&scratch.0);
     let runtime = runtime_library();
-    for arguments in [
-        vec!["ui", runtime.to_str().unwrap()],
-        vec![
+    let output = run(&program, &["ui", runtime.to_str().unwrap()], &variables);
+    assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
+    assert_eq!(standard_error(&output), NO_TERMINAL);
+    assert_eq!(standard_output(&output), "");
+}
+
+#[test]
+fn a_loader_c_does_not_know_exits_1_with_the_session_s_refusal() {
+    let scratch = Scratch::new("ui-word-loader");
+    let home = scratch.0.join("home");
+    std::fs::create_dir_all(&home).expect("the home's base is made");
+    let variables = home_variables(&home);
+    let program = program_in(&scratch.0);
+    let runtime = runtime_library();
+    let output = run(
+        &program,
+        &["ui", runtime.to_str().unwrap(), "claude-code-loader"],
+        &variables,
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
+    assert!(
+        standard_error(&output).starts_with("spisor-interface ui: session answered "),
+        "{}",
+        standard_error(&output)
+    );
+}
+
+#[test]
+fn the_window_flag_exits_2_until_the_window_is_built() {
+    let scratch = Scratch::new("ui-word-window");
+    let program = program_in(&scratch.0);
+    let runtime = runtime_library();
+    let output = run(
+        &program,
+        &[
             "ui",
             runtime.to_str().unwrap(),
             "claude-code-loader",
             "--window",
         ],
-    ] {
-        let output = run(&program, &arguments, &variables);
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{arguments:?}: {}",
-            standard_error(&output)
-        );
-        assert_eq!(standard_output(&output), NOTHING_TO_DRAW, "{arguments:?}");
-    }
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(standard_error(&output), NO_WINDOW_YET);
 }
 
 #[test]

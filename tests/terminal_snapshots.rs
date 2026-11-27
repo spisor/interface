@@ -1,0 +1,315 @@
+//! Each screen drawn at 80x24 on ratatui's test backend equals its committed snapshot, the text of every cell; and
+//! what the colours are at each depth. `SPISOR_WRITE_SNAPSHOTS=1` writes the snapshots from the run instead.
+
+mod fixture_home;
+
+use std::path::PathBuf;
+
+use fixture_home::{ACTION, FixtureHome, PLUGIN, client, support};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Color;
+use spisor_interface::model::{Command, Message, Model, Redacted, Screen};
+use spisor_interface::runtime_client::{EntryKind, NavigationEntry, Problem, RuntimeClient};
+use spisor_interface::terminal::keys::{Outcome, handle};
+use spisor_interface::terminal::{Cursor, Editing, draw};
+use spisor_interface::theme::{ColourDepth, Role, Scheme, Theme};
+use weivel_rust::host::Tree;
+
+const WIDTH: u16 = 80;
+const HEIGHT: u16 = 24;
+const SECRET_TEXT: &str = "s3cr3t-fixture-token";
+
+fn model_in(home: &FixtureHome, client: &RuntimeClient) -> Model {
+    let mut session = home.session(client);
+    session.problems.push(Problem {
+        id: "fixture-broken".to_owned(),
+        version: Some("2.0.0".to_owned()),
+        detail: "its manifest could not be read".to_owned(),
+        fix: Some("install the plugin again".to_owned()),
+    });
+    Model::open(client, session).expect("the model opens")
+}
+
+fn buffer_of(model: &Model, cursor: &Cursor, depth: ColourDepth) -> Buffer {
+    let mut terminal =
+        Terminal::new(TestBackend::new(WIDTH, HEIGHT)).expect("the test terminal is made");
+    let theme = Theme::new(Scheme::Dark, None);
+    terminal
+        .draw(|frame| draw(frame, model, cursor, &theme, depth))
+        .expect("the frame draws");
+    terminal.backend().buffer().clone()
+}
+
+fn text_of(buffer: &Buffer) -> String {
+    let area = buffer.area;
+    (area.top()..area.bottom())
+        .map(|row| {
+            let line: String = (area.left()..area.right())
+                .map(|column| buffer[(column, row)].symbol())
+                .collect();
+            line.trim_end().to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+fn snapshot_path(name: &str) -> PathBuf {
+    support::repository_root()
+        .join("tests")
+        .join("snapshots")
+        .join("terminal")
+        .join(format!("{name}.txt"))
+}
+
+fn assert_snapshot(name: &str, buffer: &Buffer) {
+    let drawn = text_of(buffer);
+    let path = snapshot_path(name);
+    if std::env::var_os("SPISOR_WRITE_SNAPSHOTS").is_some_and(|value| value == "1") {
+        std::fs::create_dir_all(path.parent().unwrap()).expect("the snapshot folder is made");
+        std::fs::write(&path, &drawn).expect("the snapshot is written");
+        return;
+    }
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} could not be read ({error})", path.display()))
+        .replace("\r\n", "\n");
+    assert!(
+        drawn == committed,
+        "{name} differs from {}:\n--- drawn\n{drawn}--- committed\n{committed}",
+        path.display()
+    );
+}
+
+fn open(model: &mut Model, client: &RuntimeClient, kind: EntryKind) {
+    let entry = model
+        .navigation
+        .iter()
+        .find(|entry| entry.kind == kind && entry.plugin.as_deref() == Some(PLUGIN))
+        .cloned()
+        .unwrap_or_else(|| panic!("no {kind:?} entry: {:?}", model.navigation));
+    model.update(Message::Open(entry), client);
+    assert_eq!(model.failure, None);
+}
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+#[test]
+fn the_navigation_screen_equals_its_snapshot() {
+    let home = FixtureHome::lay_out("snapshot-navigation");
+    let client = client();
+    let model = model_in(&home, &client);
+    assert_snapshot(
+        "navigation",
+        &buffer_of(&model, &Cursor::default(), ColourDepth::TrueColour),
+    );
+}
+
+#[test]
+fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
+    let home = FixtureHome::lay_out("snapshot-settings");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    open(&mut model, &client, EntryKind::Settings);
+    model.update(
+        Message::Edit {
+            field: "greeting".to_owned(),
+            value: Redacted(Tree::Text("hi".to_owned())),
+        },
+        &client,
+    );
+    model.update(
+        Message::Edit {
+            field: "token".to_owned(),
+            value: Redacted(Tree::Text(SECRET_TEXT.to_owned())),
+        },
+        &client,
+    );
+    let cursor = Cursor {
+        selected: 2,
+        editing: None,
+    };
+    let buffer = buffer_of(&model, &cursor, ColourDepth::TrueColour);
+    assert_snapshot("settings", &buffer);
+    assert!(!text_of(&buffer).contains(SECRET_TEXT));
+    let typing = Cursor {
+        selected: 2,
+        editing: Some(Editing {
+            key: "token".to_owned(),
+            buffer: SECRET_TEXT.to_owned(),
+        }),
+    };
+    let typed = text_of(&buffer_of(&model, &typing, ColourDepth::TrueColour));
+    assert!(!typed.contains(SECRET_TEXT), "{typed}");
+    assert!(
+        typed.contains("\u{2022}\u{2022}\u{2022}\u{2022}_"),
+        "{typed}"
+    );
+}
+
+#[test]
+fn the_action_screen_equals_its_snapshot() {
+    let home = FixtureHome::lay_out("snapshot-action");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    let entry = model
+        .navigation
+        .iter()
+        .find(|entry| entry.kind == EntryKind::Action && entry.id == ACTION)
+        .cloned()
+        .expect("the action is listed");
+    model.update(Message::Open(entry), &client);
+    assert!(matches!(
+        model.update(Message::Run, &client),
+        Command::RunAction { .. }
+    ));
+    model.update(
+        Message::Finished(Ok(Tree::Text("hello".to_owned()))),
+        &client,
+    );
+    assert_snapshot(
+        "action",
+        &buffer_of(&model, &Cursor::default(), ColourDepth::TrueColour),
+    );
+}
+
+#[test]
+fn the_plugins_screen_equals_its_snapshot() {
+    let home = FixtureHome::lay_out("snapshot-plugins");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    model.update(Message::Open(NavigationEntry::plugins_screen()), &client);
+    assert!(matches!(model.screen, Screen::Plugins { .. }));
+    assert_snapshot(
+        "plugins",
+        &buffer_of(
+            &model,
+            &Cursor {
+                selected: 1,
+                editing: None,
+            },
+            ColourDepth::TrueColour,
+        ),
+    );
+}
+
+#[test]
+fn with_no_colour_the_buffer_carries_no_colour_and_the_selected_row_still_reads() {
+    let home = FixtureHome::lay_out("snapshot-no-colour");
+    let client = client();
+    let model = model_in(&home, &client);
+    let buffer = buffer_of(&model, &Cursor::default(), ColourDepth::None);
+    for cell in buffer.content() {
+        assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset), "{cell:?}");
+    }
+    assert!(text_of(&buffer).contains("\u{203a} "));
+}
+
+#[test]
+fn at_16_colours_every_cell_is_one_of_the_16() {
+    let home = FixtureHome::lay_out("snapshot-16");
+    let client = client();
+    let model = model_in(&home, &client);
+    let buffer = buffer_of(&model, &Cursor::default(), ColourDepth::Ansi16);
+    for cell in buffer.content() {
+        for colour in [cell.fg, cell.bg] {
+            assert!(
+                !matches!(colour, Color::Rgb(..) | Color::Indexed(_)),
+                "{cell:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn keys_open_a_screen_type_into_a_field_and_come_back() {
+    let home = FixtureHome::lay_out("snapshot-keys");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    let mut cursor = Cursor::default();
+    let settings_row = spisor_interface::terminal::navigation_rows(&model)
+        .iter()
+        .position(|entry| entry.kind == EntryKind::Settings)
+        .expect("a settings row");
+    for _ in 0..settings_row {
+        assert_eq!(
+            handle(key(KeyCode::Down), &model, &mut cursor),
+            Outcome::Nothing
+        );
+    }
+    let Outcome::Send(open) = handle(key(KeyCode::Enter), &model, &mut cursor) else {
+        panic!("enter opens nothing");
+    };
+    model.update(open, &client);
+    cursor = Cursor::default();
+    assert!(matches!(model.screen, Screen::Settings { .. }));
+    assert_eq!(
+        handle(key(KeyCode::Enter), &model, &mut cursor),
+        Outcome::Nothing
+    );
+    assert_eq!(
+        cursor
+            .editing
+            .as_ref()
+            .map(|editing| editing.buffer.as_str()),
+        Some("hello")
+    );
+    handle(key(KeyCode::Char('!')), &model, &mut cursor);
+    let Outcome::Send(edit) = handle(key(KeyCode::Enter), &model, &mut cursor) else {
+        panic!("enter keeps nothing");
+    };
+    assert_eq!(
+        edit,
+        Message::Edit {
+            field: "greeting".to_owned(),
+            value: Redacted(Tree::Text("hello!".to_owned()))
+        }
+    );
+    assert_eq!(
+        handle(key(KeyCode::Char('s')), &model, &mut cursor),
+        Outcome::Send(Message::Save)
+    );
+    assert_eq!(
+        handle(key(KeyCode::Esc), &model, &mut cursor),
+        Outcome::Send(Message::Back)
+    );
+}
+
+#[test]
+fn in_truecolour_the_selected_row_lies_on_the_selection_role_and_the_rest_on_the_background() {
+    let home = FixtureHome::lay_out("snapshot-truecolour");
+    let client = client();
+    let model = model_in(&home, &client);
+    let buffer = buffer_of(
+        &model,
+        &Cursor {
+            selected: 1,
+            editing: None,
+        },
+        ColourDepth::TrueColour,
+    );
+    let theme = Theme::new(Scheme::Dark, None);
+    let colour = |role: Role| {
+        theme
+            .terminal_colour(role, ColourDepth::TrueColour)
+            .unwrap()
+    };
+    let selected_row = 2;
+    for column in 1..WIDTH - 1 {
+        assert_eq!(
+            buffer[(column, selected_row)].bg,
+            colour(Role::Selection),
+            "column {column}"
+        );
+        assert_eq!(
+            buffer[(column, selected_row + 1)].bg,
+            colour(Role::Background),
+            "column {column}"
+        );
+    }
+    assert_eq!(buffer[(0, 0)].fg, colour(Role::Border));
+}

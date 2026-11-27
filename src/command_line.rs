@@ -3,12 +3,10 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use weivel_rust::host::Tree;
-
-use crate::runtime_client::RuntimeClient;
+use crate::terminal;
 
 pub const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
-pub const NOTHING_TO_DRAW: &str = "spisor-interface ui: nothing to draw yet";
+pub const NO_WINDOW_YET: &str = "spisor-interface ui: the window is not built yet";
 pub const USAGE_EXIT: u8 = 2;
 pub const FAILED_EXIT: u8 = 1;
 
@@ -51,24 +49,18 @@ pub fn request_of(command_line: Vec<OsString>) -> Option<UiRequest> {
     Some(request)
 }
 
-fn draw(request: &UiRequest) -> Result<(), String> {
-    let client = RuntimeClient::open(&request.runtime_library)?;
-    client
-        .navigation(&[], &Tree::Record(Vec::new()))
-        .map(|_| ())
-}
-
 /// Runs the interface from its command line, without the program's own name, and answers the code to exit with.
 pub fn main(command_line: Vec<OsString>) -> u8 {
     let Some(request) = request_of(command_line) else {
         eprintln!("{USAGE}");
         return USAGE_EXIT;
     };
-    match draw(&request) {
-        Ok(()) => {
-            println!("{NOTHING_TO_DRAW}");
-            0
-        }
+    if request.window {
+        eprintln!("{NO_WINDOW_YET}");
+        return USAGE_EXIT;
+    }
+    match terminal::run(&request) {
+        Ok(()) => 0,
         Err(failure) => {
             eprintln!("spisor-interface ui: {failure}");
             FAILED_EXIT

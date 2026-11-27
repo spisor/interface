@@ -2,12 +2,13 @@
 
 mod message;
 mod screen;
+mod session;
 
 use weivel_rust::host::Tree;
 
 use crate::runtime_client::{
     CatalogSource, ConfigPlugin, EntryKind, FieldKind, InstallRequest, Installed, NavigationEntry,
-    PluginGroups, RuntimeClient,
+    PluginGroups, Problem, RuntimeClient,
 };
 
 pub use message::{Command, Message};
@@ -34,7 +35,11 @@ pub struct InstallScope {
 /// The facts the model is built over, every one handed in by its caller, so the model reads no file itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
+    /// The host whose home this is.
+    pub host: String,
     pub plugins: Vec<SessionPlugin>,
+    /// What the home cannot draw, each with C's reason.
+    pub problems: Vec<Problem>,
     pub ui_settings: Tree,
     pub plugin_groups: PluginGroups,
     pub install: InstallScope,
@@ -84,6 +89,11 @@ impl Model {
         };
         model.navigate(client)?;
         Ok(model)
+    }
+
+    /// The session the model was last built over.
+    pub fn session(&self) -> &Session {
+        &self.session
     }
 
     fn navigate(&mut self, client: &RuntimeClient) -> Result<(), String> {

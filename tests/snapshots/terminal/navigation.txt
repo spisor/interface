@@ -1,0 +1,24 @@
+┌ spisor-host ─────────────────────────────────────────────────────────────────┐
+│› Settings                      fixture-plugin        settings                │
+│  Greet                         fixture-plugin        action                  │
+│  Wave                          fixture-plugin        action                  │
+│  Plugins                                             host                    │
+│                                                                              │
+│  Cannot be drawn                                                             │
+│  fixture-broken: its manifest could not be read                              │
+│    install the plugin again                                                  │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter open  q quit

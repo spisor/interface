@@ -175,6 +175,35 @@ pub struct InstallRequest {
     pub platform: Option<String>,
 }
 
+/// An enabled plugin the home cannot draw, or the catalog when no source yields one, as `ui.session` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub id: String,
+    pub version: Option<String>,
+    pub detail: String,
+    pub fix: Option<String>,
+}
+
+/// One plugin a host runs, as `ui.session` answers it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionAnswerPlugin {
+    pub id: String,
+    pub version: String,
+    pub description: Tree,
+    pub config: ConfigPlugin,
+}
+
+/// What `ui.session` answers a host's home from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionAnswer {
+    pub host: String,
+    pub plugins: Vec<SessionAnswerPlugin>,
+    pub ui: Tree,
+    pub groups: PluginGroups,
+    pub problems: Vec<Problem>,
+    pub sources: Vec<CatalogSource>,
+}
+
 /// An item an install could not install, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unavailable {

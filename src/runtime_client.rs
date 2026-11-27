@@ -2,6 +2,7 @@
 //! reads no manifest and no settings file: every fact comes from C or from its caller.
 
 mod read;
+mod session;
 mod types;
 
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
@@ -21,8 +22,8 @@ use read::{
 pub use types::{
     CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, FieldDeclaration, FieldKind,
     InstallRequest, Installed, ListState, Navigation, NavigationEntry, Places, PluginGroups,
-    PluginList, PluginRow, SecretPlaces, SettingDeclaration, SettingsLayer, SettingsView,
-    Unavailable,
+    PluginList, PluginRow, Problem, SecretPlaces, SessionAnswer, SessionAnswerPlugin,
+    SettingDeclaration, SettingsLayer, SettingsView, Unavailable,
 };
 
 const DECLARATION_FILE_NAME: &str = "library.json";

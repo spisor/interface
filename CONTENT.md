@@ -6,9 +6,12 @@ command line every interface item accepts, `ui <runtime library> [<loader>] [--w
 through `runtime`, which it loads through `weivel-rust` from the path it is given. Running it needs only the binary
 and the `weivel_core` and `weivel_standard` shared libraries beside it.
 
-Today the `ui` word binds `runtime`'s `ui` service, asks it for the navigation and says there is nothing to draw yet.
-The component enum is generated at build time from `runtime`'s `ui.h` at the commit `repo.json` pins, so a component
-C adds reaches the program at its next build.
+Today the `ui` word draws in the terminal: it reads the session C answers for the loader it is given (or spisor-host's
+own) and shows the navigation, a plugin's settings, an action and the Plugins screen, refusing when its output is no
+terminal; `--window` exits 2 until the window is built. The component enum is generated at build time from `runtime`'s
+`ui.h` at the commit `repo.json` pins, and every renderer matches it without a wildcard, so a component C adds fails
+the build until it is drawn. Every colour comes from one token file, `theme/tokens.json`, through a role, in
+truecolour, the 256 or the 16 colour palette, or none at all when `NO_COLOR` is set.
 
 ## What it is not
 

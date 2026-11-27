@@ -1,6 +1,10 @@
 //! Generates `Component` from `runtime_ui_component` in the pinned library's `ui.h`, read line by line in the strict
 //! form the library's `ui_component_enum_test` holds that header to, so a component C appends reaches every renderer's
-//! match at the next build and a line of another form fails this build instead of being skipped.
+//! match at the next build and a line of another form fails this build instead of being skipped; and the theme from
+//! `theme/tokens.json`.
+
+#[path = "theme/generate.rs"]
+mod theme;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -176,4 +180,7 @@ fn main() {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo names the output directory"));
     std::fs::write(out.join("components.rs"), generated(&components))
         .expect("components.rs is written");
+    let tokens = root.join("theme").join("tokens.json");
+    println!("cargo::rerun-if-changed={}", tokens.display());
+    std::fs::write(out.join("theme.rs"), theme::generated(&tokens)).expect("theme.rs is written");
 }

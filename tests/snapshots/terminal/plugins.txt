@@ -1,0 +1,24 @@
+┌ Plugins ─────────────────────────────────────────────────────────────────────┐
+│  Plugin                        State                                         │
+│  fixture-plugin                installed                                     │
+│› fixture-available             available   unavailable  i installs           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  i install  esc back
