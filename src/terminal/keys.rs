@@ -3,11 +3,12 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use weivel_rust::host::Tree;
 
-use super::{Cursor, Editing, navigation_rows};
-use crate::model::{Field, FieldValue, Message, Model, Redacted, Screen};
+use super::Cursor;
+use crate::model::{Field, Message, Model, Redacted, Screen};
+use crate::presentation::{
+    Editing, current_value, editing_text, flipped, navigation_rows, typed_value,
+};
 use crate::runtime_client::FieldKind;
-
-use super::draw::shown;
 
 /// What the loop does with a key.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,59 +57,10 @@ fn edit(field: &Field, value: Tree) -> Outcome {
     })
 }
 
-fn current_value(field: &Field) -> Option<&Tree> {
-    match &field.value {
-        FieldValue::Plain(value) => value.as_ref().or(field.declaration.default.as_ref()),
-        _ => None,
-    }
-}
-
-fn split_items(buffer: &str) -> Vec<&str> {
-    buffer
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .collect()
-}
-
-/// The value a typed buffer stands for in a field of `kind`, or why it stands for none.
-fn typed_value(kind: FieldKind, buffer: &str) -> Result<Tree, String> {
-    match kind {
-        FieldKind::Text | FieldKind::Secret | FieldKind::Path | FieldKind::Choice => {
-            Ok(Tree::Text(buffer.to_owned()))
-        }
-        FieldKind::Number => buffer
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|number| number.is_finite())
-            .map(Tree::Number)
-            .ok_or_else(|| format!("{} is not a number", buffer.trim())),
-        FieldKind::Toggle => Err("a toggle is changed by Enter, not typed".to_owned()),
-        FieldKind::List | FieldKind::MultiChoice => Ok(Tree::List(
-            split_items(buffer)
-                .into_iter()
-                .map(|item| Tree::Text(item.to_owned()))
-                .collect(),
-        )),
-        FieldKind::KeyValue => split_items(buffer)
-            .into_iter()
-            .map(|pair| {
-                pair.split_once('=')
-                    .map(|(name, value)| {
-                        (name.trim().to_owned(), Tree::Text(value.trim().to_owned()))
-                    })
-                    .ok_or_else(|| format!("{pair} is not name=value"))
-            })
-            .collect::<Result<Vec<_>, String>>()
-            .map(Tree::Record),
-    }
-}
-
 fn change(field: &Field, cursor: &mut Cursor) -> Outcome {
     let current = current_value(field);
     match field.declaration.kind {
-        FieldKind::Toggle => edit(field, Tree::Boolean(current != Some(&Tree::Boolean(true)))),
+        FieldKind::Toggle => edit(field, flipped(field)),
         FieldKind::Choice if !field.declaration.choices.is_empty() => {
             let choices = &field.declaration.choices;
             let position = current.and_then(|current| {
@@ -119,12 +71,11 @@ fn change(field: &Field, cursor: &mut Cursor) -> Outcome {
             let next = position.map_or(0, |position| (position + 1) % choices.len());
             edit(field, Tree::Text(choices[next].clone()))
         }
-        kind => {
-            let buffer = match (kind, current) {
-                (FieldKind::Secret, _) | (_, None) => String::new(),
-                (_, Some(value)) => shown(value),
-            };
-            cursor.editing = Some(Editing::new(field.declaration.key.clone(), buffer));
+        _ => {
+            cursor.editing = Some(Editing::new(
+                field.declaration.key.clone(),
+                editing_text(field),
+            ));
             Outcome::Nothing
         }
     }
@@ -201,47 +152,5 @@ pub fn handle(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
             })
         }
         _ => Outcome::Nothing,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::typed_value;
-    use crate::runtime_client::FieldKind;
-    use weivel_rust::host::Tree;
-
-    #[test]
-    fn a_typed_buffer_becomes_the_value_its_field_type_takes() {
-        assert_eq!(
-            typed_value(FieldKind::Number, " 42 "),
-            Ok(Tree::Number(42.0))
-        );
-        assert_eq!(
-            typed_value(FieldKind::Number, "forty"),
-            Err("forty is not a number".to_owned())
-        );
-        assert_eq!(
-            typed_value(FieldKind::List, "a, b,,c"),
-            Ok(Tree::List(vec![
-                Tree::Text("a".to_owned()),
-                Tree::Text("b".to_owned()),
-                Tree::Text("c".to_owned())
-            ]))
-        );
-        assert_eq!(
-            typed_value(FieldKind::KeyValue, "a=1, b = 2"),
-            Ok(Tree::Record(vec![
-                ("a".to_owned(), Tree::Text("1".to_owned())),
-                ("b".to_owned(), Tree::Text("2".to_owned()))
-            ]))
-        );
-        assert_eq!(
-            typed_value(FieldKind::KeyValue, "a=1, b"),
-            Err("b is not name=value".to_owned())
-        );
-        assert_eq!(
-            typed_value(FieldKind::Secret, "s"),
-            Ok(Tree::Text("s".to_owned()))
-        );
     }
 }

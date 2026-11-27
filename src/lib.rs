@@ -3,9 +3,11 @@
 pub mod command_line;
 pub mod components;
 pub mod model;
+pub mod presentation;
 pub mod runtime_client;
 pub mod terminal;
 pub mod theme;
+pub mod work;
 
 #[cfg(test)]
 #[path = "../theme/generate.rs"]

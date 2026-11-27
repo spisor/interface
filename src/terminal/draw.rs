@@ -5,15 +5,19 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
-use weivel_rust::host::Tree;
 
-use super::{Cursor, Editing, keys, navigation_rows};
+use super::{Cursor, keys};
 use crate::components::Component;
-use crate::model::{ActionResult, Field, FieldValue, Model, Pending, Redacted, Screen};
-use crate::runtime_client::{EntryKind, FieldKind, ListState, NavigationEntry, PluginRow, Problem};
+use crate::model::{ActionResult, Field, Model, Screen};
+use crate::presentation::{
+    ACTION_LABEL, CANNOT_BE_DRAWN, DEFAULT_NOTE, Editing, FAILED, NO_PLUGIN_LISTED, NO_SETTINGS,
+    NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK, STATE_LABEL,
+    UNAVAILABLE, UNSAVED, action_running, entry_kind_name, entry_title, field_kind_name,
+    field_label, field_value, navigation_rows, nothing_enabled, shown, state_name, title_of,
+};
+use crate::runtime_client::{FieldKind, PluginRow, Problem};
 use crate::theme::{ColourDepth, Role, Theme};
 
-const SECRET_MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
 const SELECTED_MARKER: &str = "\u{203a} ";
 const UNSELECTED_MARKER: &str = "  ";
 const EDITING_CARET: &str = "_";
@@ -164,72 +168,18 @@ fn column(text: &str, width: usize) -> String {
     format!("{shortened:<width$}")
 }
 
-fn number_text(number: f64) -> String {
-    if number.fract() == 0.0 && number.abs() < 1e15 {
-        format!("{number:.0}")
-    } else {
-        number.to_string()
-    }
-}
-
-/// A value as one line of text: a list's items and a record's members separated by commas.
-pub fn shown(value: &Tree) -> String {
-    match value {
-        Tree::Null => "null".to_owned(),
-        Tree::Boolean(true) => "on".to_owned(),
-        Tree::Boolean(false) => "off".to_owned(),
-        Tree::Number(number) => number_text(*number),
-        Tree::Text(text) => text.clone(),
-        Tree::List(items) => items.iter().map(shown).collect::<Vec<_>>().join(", "),
-        Tree::Record(members) => members
-            .iter()
-            .map(|(name, value)| format!("{name}={}", shown(value)))
-            .collect::<Vec<_>>()
-            .join(", "),
-    }
-}
-
-fn entry_kind_name(kind: EntryKind) -> &'static str {
-    match kind {
-        EntryKind::View => "view",
-        EntryKind::Settings => "settings",
-        EntryKind::Action => "action",
-        EntryKind::Host => "host",
-    }
-}
-
-fn field_kind_name(kind: FieldKind) -> &'static str {
-    match kind {
-        FieldKind::Text => "text",
-        FieldKind::Secret => "secret",
-        FieldKind::Number => "number",
-        FieldKind::Toggle => "toggle",
-        FieldKind::Choice => "choice",
-        FieldKind::MultiChoice => "choices",
-        FieldKind::Path => "path",
-        FieldKind::List => "list",
-        FieldKind::KeyValue => "key=value",
-    }
-}
-
 /// The navigation's lines, and how many lines come before its first row.
 fn navigation_lines(
     painter: &Painter,
     model: &Model,
     cursor: &Cursor,
 ) -> (Vec<Line<'static>>, usize) {
-    let rows: Vec<NavigationEntry> = navigation_rows(model);
-    let mut lines: Vec<Line<'static>> = rows
+    let mut lines: Vec<Line<'static>> = navigation_rows(model)
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            let title = entry.title.clone().unwrap_or_else(|| match entry.kind {
-                EntryKind::Host => "Plugins".to_owned(),
-                EntryKind::Settings => "Settings".to_owned(),
-                _ => entry.id.clone(),
-            });
             let mut spans = vec![
-                painter.span(column(&title, NAME_COLUMN), Component::List),
+                painter.span(column(&entry_title(entry), NAME_COLUMN), Component::List),
                 painter.muted(
                     column(entry.plugin.as_deref().unwrap_or(""), SECOND_COLUMN),
                     Role::Background,
@@ -237,15 +187,15 @@ fn navigation_lines(
                 painter.span(entry_kind_name(entry.kind), Component::Badge),
             ];
             if entry.pinned {
-                spans.push(painter.span("  pinned", Component::Badge));
+                spans.push(painter.span(format!("  {PINNED}"), Component::Badge));
             }
             painter.row(index == cursor.selected, spans)
         })
         .collect();
-    let notices = if rows.len() == 1 {
+    let notices = if nothing_enabled(model) {
         lines.insert(
             0,
-            Line::from(painter.span("  No plugin is enabled here yet.", Component::Empty)),
+            Line::from(painter.span(format!("  {NOTHING_ENABLED}"), Component::Empty)),
         );
         1
     } else {
@@ -263,7 +213,7 @@ fn problem_lines(painter: &Painter, problems: &[Problem]) -> Vec<Line<'static>> 
         Line::default(),
         Line::from(vec![
             Span::raw(UNSELECTED_MARKER),
-            painter.span("Cannot be drawn", Component::Section),
+            painter.span(CANNOT_BE_DRAWN, Component::Section),
         ]),
     ];
     for problem in problems {
@@ -300,22 +250,13 @@ fn field_value_spans(
         }
         return spans;
     }
-    let mut spans = match &field.value {
-        FieldValue::Plain(Some(value)) => vec![painter.span(shown(value), Component::Field)],
-        FieldValue::Plain(None) => match &field.declaration.default {
-            Some(default) => vec![
-                painter.span(shown(default), Component::Field),
-                painter.muted("  (default)", Role::Background),
-            ],
-            None => vec![painter.span("(not set)", Component::Empty)],
-        },
-        FieldValue::SecretUnread => vec![painter.span("(hidden)", Component::Empty)],
-        FieldValue::SecretEdited(Redacted(_)) => vec![painter.span(SECRET_MASK, Component::Field)],
-        FieldValue::SecretSaved => vec![painter.span("(saved)", Component::Empty)],
-        FieldValue::SecretRemoved => vec![painter.span("(removed)", Component::Empty)],
-    };
+    let value = field_value(field);
+    let mut spans = vec![painter.span(value.text, value.component)];
+    if value.default {
+        spans.push(painter.muted(format!("  {DEFAULT_NOTE}"), Role::Background));
+    }
     if field.edited {
-        spans.push(painter.span("  unsaved", Component::Unavailable));
+        spans.push(painter.span(format!("  {UNSAVED}"), Component::Unavailable));
     }
     spans
 }
@@ -323,24 +264,19 @@ fn field_value_spans(
 fn settings_lines(painter: &Painter, fields: &[Field], cursor: &Cursor) -> Vec<Line<'static>> {
     if fields.is_empty() {
         return vec![Line::from(
-            painter.span("  This plugin declares no settings.", Component::Empty),
+            painter.span(format!("  {NO_SETTINGS}"), Component::Empty),
         )];
     }
     fields
         .iter()
         .enumerate()
         .map(|(index, field)| {
-            let label = field
-                .declaration
-                .label
-                .as_deref()
-                .unwrap_or(&field.declaration.key);
             let editing = cursor
                 .editing
                 .as_ref()
                 .filter(|editing| editing.key == field.declaration.key);
             let mut spans = vec![
-                painter.span(column(label, NAME_COLUMN), Component::Form),
+                painter.span(column(field_label(field), NAME_COLUMN), Component::Form),
                 painter.span(
                     column(field_kind_name(field.declaration.kind), SECOND_COLUMN - 10),
                     Component::Badge,
@@ -367,51 +303,38 @@ fn action_lines(
         ])
     };
     let mut lines = vec![
-        pair("Plugin", plugin),
-        pair("Action", action),
+        pair(PLUGIN_LABEL, plugin),
+        pair(ACTION_LABEL, action),
         Line::default(),
     ];
-    let running = matches!(
-        &model.pending,
-        Some(Pending::Action { plugin: running_plugin, action: running_action })
-            if running_plugin == plugin && running_action == action
-    );
-    lines.push(match (result, running) {
-        (_, true) => Line::from(painter.span("  Running...", Component::Spinner)),
-        (None, false) => Line::from(painter.span("  Not run yet.", Component::Empty)),
+    lines.push(match (result, action_running(model, plugin, action)) {
+        (_, true) => Line::from(painter.span(format!("  {RUNNING}"), Component::Spinner)),
+        (None, false) => Line::from(painter.span(format!("  {NOT_RUN_YET}"), Component::Empty)),
         (Some(ActionResult::Answered(answer)), false) => Line::from(vec![
             Span::raw(UNSELECTED_MARKER),
-            painter.muted(column("Result", 12), Role::Background),
+            painter.muted(column(RESULT, 12), Role::Background),
             painter.span(shown(answer), Component::CodeBlock),
         ]),
         (Some(ActionResult::Failed(failure)), false) => Line::from(vec![
             Span::raw(UNSELECTED_MARKER),
-            painter.span(column("Failed", 12), Component::Error),
+            painter.span(column(FAILED, 12), Component::Error),
             painter.span(failure.clone(), Component::Text),
         ]),
     });
     lines
 }
 
-fn state_name(state: ListState) -> (&'static str, Role) {
-    match state {
-        ListState::Installed => ("installed", Role::SuccessText),
-        ListState::Detected => ("detected", Role::AccentText),
-        ListState::Available => ("available", Role::TextMuted),
-    }
-}
-
 fn plugin_lines(painter: &Painter, rows: &[PluginRow], cursor: &Cursor) -> Vec<Line<'static>> {
     let mut lines = vec![Line::from(vec![
         Span::raw(UNSELECTED_MARKER),
         painter
-            .muted(column("Plugin", NAME_COLUMN), Role::Background)
+            .muted(column(PLUGIN_LABEL, NAME_COLUMN), Role::Background)
             .bold(),
-        painter.muted("State", Role::Background).bold(),
+        painter.muted(STATE_LABEL, Role::Background).bold(),
     ])];
     if rows.is_empty() {
         lines.push(Line::from(
-            painter.span("  No plugin is listed.", Component::Empty),
+            painter.span(format!("  {NO_PLUGIN_LISTED}"), Component::Empty),
         ));
     }
     lines.extend(rows.iter().enumerate().map(|(index, row)| {
@@ -421,7 +344,7 @@ fn plugin_lines(painter: &Painter, rows: &[PluginRow], cursor: &Cursor) -> Vec<L
             Span::styled(column(state, 12), painter.style(role, Role::Background)),
         ];
         if row.unavailable {
-            spans.push(painter.span("unavailable  ", Component::Unavailable));
+            spans.push(painter.span(format!("{UNAVAILABLE}  "), Component::Unavailable));
         }
         if row.install {
             spans.push(painter.span("i installs", Component::Badge));
@@ -429,14 +352,6 @@ fn plugin_lines(painter: &Painter, rows: &[PluginRow], cursor: &Cursor) -> Vec<L
         painter.row(index == cursor.selected, spans)
     }));
     lines
-}
-
-fn title_of(model: &Model) -> String {
-    match &model.screen {
-        Screen::Navigation => model.session().host.clone(),
-        Screen::Settings { title, .. } | Screen::Plugins { title, .. } => title.clone(),
-        Screen::Action { title, action, .. } => title.clone().unwrap_or_else(|| action.clone()),
-    }
 }
 
 /// The first line shown, so that the line the cursor is on stays inside `height`.

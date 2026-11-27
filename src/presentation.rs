@@ -1,0 +1,305 @@
+//! What both renderers show of the model, decided once: each screen's title and rows, a value as text, what a
+//! field holds, and the value a typed text stands for.
+
+use std::fmt;
+
+use weivel_rust::host::Tree;
+
+use crate::components::Component;
+use crate::model::{Field, FieldValue, Model, Pending, Redacted, Screen};
+use crate::runtime_client::{EntryKind, FieldKind, ListState, NavigationEntry};
+use crate::theme::Role;
+
+/// The one length a typed or saved secret is masked at, so the mask tells nothing of how much was typed.
+pub const SECRET_MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
+pub const NOTHING_ENABLED: &str = "No plugin is enabled here yet.";
+pub const CANNOT_BE_DRAWN: &str = "Cannot be drawn";
+pub const NO_SETTINGS: &str = "This plugin declares no settings.";
+pub const UNSAVED: &str = "unsaved";
+pub const DEFAULT_NOTE: &str = "(default)";
+pub const PINNED: &str = "pinned";
+pub const NOT_RUN_YET: &str = "Not run yet.";
+pub const RUNNING: &str = "Running...";
+pub const RESULT: &str = "Result";
+pub const FAILED: &str = "Failed";
+pub const PLUGIN_LABEL: &str = "Plugin";
+pub const ACTION_LABEL: &str = "Action";
+pub const STATE_LABEL: &str = "State";
+pub const NO_PLUGIN_LISTED: &str = "No plugin is listed.";
+pub const UNAVAILABLE: &str = "unavailable";
+
+/// A field's text while the user types it, which only a save hands C. Its Debug output never shows the text, since
+/// the field may be a secret.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Editing {
+    pub key: String,
+    pub buffer: String,
+    /// Why the last submit kept the field open, until the text changes.
+    pub problem: Option<String>,
+}
+
+impl Editing {
+    pub fn new(key: String, buffer: String) -> Editing {
+        Editing {
+            key,
+            buffer,
+            problem: None,
+        }
+    }
+}
+
+impl fmt::Debug for Editing {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Editing")
+            .field("key", &self.key)
+            .field("buffer", &Redacted(Tree::Null))
+            .field(
+                "problem",
+                &self.problem.as_ref().map(|_| Redacted(Tree::Null)),
+            )
+            .finish()
+    }
+}
+
+fn number_text(number: f64) -> String {
+    if number.fract() == 0.0 && number.abs() < 1e15 {
+        format!("{number:.0}")
+    } else {
+        number.to_string()
+    }
+}
+
+/// A value as one line of text: a list's items and a record's members separated by commas.
+pub fn shown(value: &Tree) -> String {
+    match value {
+        Tree::Null => "null".to_owned(),
+        Tree::Boolean(true) => "on".to_owned(),
+        Tree::Boolean(false) => "off".to_owned(),
+        Tree::Number(number) => number_text(*number),
+        Tree::Text(text) => text.clone(),
+        Tree::List(items) => items.iter().map(shown).collect::<Vec<_>>().join(", "),
+        Tree::Record(members) => members
+            .iter()
+            .map(|(name, value)| format!("{name}={}", shown(value)))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+/// The navigation screen's rows: every entry C lists, then the host's own Plugins screen.
+pub fn navigation_rows(model: &Model) -> Vec<NavigationEntry> {
+    let mut rows = model.navigation.clone();
+    rows.push(NavigationEntry::plugins_screen());
+    rows
+}
+
+/// Whether the navigation holds no entry of C's, only the host's own Plugins screen.
+pub fn nothing_enabled(model: &Model) -> bool {
+    model.navigation.is_empty()
+}
+
+pub fn entry_title(entry: &NavigationEntry) -> String {
+    entry.title.clone().unwrap_or_else(|| match entry.kind {
+        EntryKind::Host => "Plugins".to_owned(),
+        EntryKind::Settings => "Settings".to_owned(),
+        _ => entry.id.clone(),
+    })
+}
+
+pub fn entry_kind_name(kind: EntryKind) -> &'static str {
+    match kind {
+        EntryKind::View => "view",
+        EntryKind::Settings => "settings",
+        EntryKind::Action => "action",
+        EntryKind::Host => "host",
+    }
+}
+
+pub fn field_kind_name(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::Text => "text",
+        FieldKind::Secret => "secret",
+        FieldKind::Number => "number",
+        FieldKind::Toggle => "toggle",
+        FieldKind::Choice => "choice",
+        FieldKind::MultiChoice => "choices",
+        FieldKind::Path => "path",
+        FieldKind::List => "list",
+        FieldKind::KeyValue => "key=value",
+    }
+}
+
+pub fn field_label(field: &Field) -> &str {
+    field
+        .declaration
+        .label
+        .as_deref()
+        .unwrap_or(&field.declaration.key)
+}
+
+/// What a field shows while nobody types in it: its text, the component it is drawn as, and whether the text is
+/// the declared default rather than a value set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownValue {
+    pub text: String,
+    pub component: Component,
+    pub default: bool,
+}
+
+pub fn field_value(field: &Field) -> ShownValue {
+    let value = |text: String| ShownValue {
+        text,
+        component: Component::Field,
+        default: false,
+    };
+    let empty = |text: &str| ShownValue {
+        text: text.to_owned(),
+        component: Component::Empty,
+        default: false,
+    };
+    match &field.value {
+        FieldValue::Plain(Some(set)) => value(shown(set)),
+        FieldValue::Plain(None) => match &field.declaration.default {
+            Some(default) => ShownValue {
+                default: true,
+                ..value(shown(default))
+            },
+            None => empty("(not set)"),
+        },
+        FieldValue::SecretUnread => empty("(hidden)"),
+        FieldValue::SecretEdited(Redacted(_)) => value(SECRET_MASK.to_owned()),
+        FieldValue::SecretSaved => empty("(saved)"),
+        FieldValue::SecretRemoved => empty("(removed)"),
+    }
+}
+
+/// The value a field holds or defaults to, none for a secret, whose value is never read.
+pub fn current_value(field: &Field) -> Option<&Tree> {
+    match &field.value {
+        FieldValue::Plain(value) => value.as_ref().or(field.declaration.default.as_ref()),
+        _ => None,
+    }
+}
+
+/// The text a field's typing starts from: empty for a secret or a field with no value, else its value.
+pub fn editing_text(field: &Field) -> String {
+    match (field.declaration.kind, current_value(field)) {
+        (FieldKind::Secret, _) | (_, None) => String::new(),
+        (_, Some(value)) => shown(value),
+    }
+}
+
+/// A toggle's value once flipped.
+pub fn flipped(field: &Field) -> Tree {
+    Tree::Boolean(current_value(field) != Some(&Tree::Boolean(true)))
+}
+
+fn split_items(buffer: &str) -> Vec<&str> {
+    buffer
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+/// The value a typed buffer stands for in a field of `kind`, or why it stands for none.
+pub fn typed_value(kind: FieldKind, buffer: &str) -> Result<Tree, String> {
+    match kind {
+        FieldKind::Text | FieldKind::Secret | FieldKind::Path | FieldKind::Choice => {
+            Ok(Tree::Text(buffer.to_owned()))
+        }
+        FieldKind::Number => buffer
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .map(Tree::Number)
+            .ok_or_else(|| format!("{} is not a number", buffer.trim())),
+        FieldKind::Toggle => Err("a toggle is flipped, not typed".to_owned()),
+        FieldKind::List | FieldKind::MultiChoice => Ok(Tree::List(
+            split_items(buffer)
+                .into_iter()
+                .map(|item| Tree::Text(item.to_owned()))
+                .collect(),
+        )),
+        FieldKind::KeyValue => split_items(buffer)
+            .into_iter()
+            .map(|pair| {
+                pair.split_once('=')
+                    .map(|(name, value)| {
+                        (name.trim().to_owned(), Tree::Text(value.trim().to_owned()))
+                    })
+                    .ok_or_else(|| format!("{pair} is not name=value"))
+            })
+            .collect::<Result<Vec<_>, String>>()
+            .map(Tree::Record),
+    }
+}
+
+/// Whether the action shown is the one running, never an install or another action.
+pub fn action_running(model: &Model, plugin: &str, action: &str) -> bool {
+    matches!(
+        &model.pending,
+        Some(Pending::Action { plugin: running_plugin, action: running_action })
+            if running_plugin == plugin && running_action == action
+    )
+}
+
+pub fn state_name(state: ListState) -> (&'static str, Role) {
+    match state {
+        ListState::Installed => ("installed", Role::SuccessText),
+        ListState::Detected => ("detected", Role::AccentText),
+        ListState::Available => ("available", Role::TextMuted),
+    }
+}
+
+pub fn title_of(model: &Model) -> String {
+    match &model.screen {
+        Screen::Navigation => model.session().host.clone(),
+        Screen::Settings { title, .. } | Screen::Plugins { title, .. } => title.clone(),
+        Screen::Action { title, action, .. } => title.clone().unwrap_or_else(|| action.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::typed_value;
+    use crate::runtime_client::FieldKind;
+    use weivel_rust::host::Tree;
+
+    #[test]
+    fn a_typed_buffer_becomes_the_value_its_field_type_takes() {
+        assert_eq!(
+            typed_value(FieldKind::Number, " 42 "),
+            Ok(Tree::Number(42.0))
+        );
+        assert_eq!(
+            typed_value(FieldKind::Number, "forty"),
+            Err("forty is not a number".to_owned())
+        );
+        assert_eq!(
+            typed_value(FieldKind::List, "a, b,,c"),
+            Ok(Tree::List(vec![
+                Tree::Text("a".to_owned()),
+                Tree::Text("b".to_owned()),
+                Tree::Text("c".to_owned())
+            ]))
+        );
+        assert_eq!(
+            typed_value(FieldKind::KeyValue, "a=1, b = 2"),
+            Ok(Tree::Record(vec![
+                ("a".to_owned(), Tree::Text("1".to_owned())),
+                ("b".to_owned(), Tree::Text("2".to_owned()))
+            ]))
+        );
+        assert_eq!(
+            typed_value(FieldKind::KeyValue, "a=1, b"),
+            Err("b is not name=value".to_owned())
+        );
+        assert_eq!(
+            typed_value(FieldKind::Secret, "s"),
+            Ok(Tree::Text("s".to_owned()))
+        );
+    }
+}
