@@ -24,12 +24,14 @@ harness = false
 [dependencies]
 weivel-rust = { git = "https://github.com/weivel/rust", rev = "b8d3538f63cf1f30973a593305bfcd160563c481" }
 ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "x11", "thread-pool"] }
 
 [build-dependencies]
 serde_json = "=1.0.154"
 
 [dev-dependencies]
 serde_json = "=1.0.154"
+iced_test = "=0.14.0"
 
 [profile.smallest]
 inherits = "release"

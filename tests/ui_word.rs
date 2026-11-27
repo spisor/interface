@@ -11,7 +11,6 @@ use weivel_rust::testing::{DescribedLibraryOptions, described_library};
 const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
 const NO_TERMINAL: &str =
     "spisor-interface ui: the terminal interface needs a terminal, and standard output is not one";
-const NO_WINDOW_YET: &str = "spisor-interface ui: the window is not built yet";
 
 fn text(value: &str) -> Value {
     Value::Text(Some(value.to_owned()))
@@ -127,8 +126,11 @@ fn a_loader_c_does_not_know_exits_1_with_the_session_s_refusal() {
 }
 
 #[test]
-fn the_window_flag_exits_2_until_the_window_is_built() {
+fn the_window_reads_the_session_before_it_opens_and_exits_1_with_its_refusal() {
     let scratch = Scratch::new("ui-word-window");
+    let home = scratch.0.join("home");
+    std::fs::create_dir_all(&home).expect("the home's base is made");
+    let variables = home_variables(&home);
     let program = program_in(&scratch.0);
     let runtime = runtime_library();
     let output = run(
@@ -139,10 +141,14 @@ fn the_window_flag_exits_2_until_the_window_is_built() {
             "claude-code-loader",
             "--window",
         ],
-        &[],
+        &variables,
     );
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(standard_error(&output), NO_WINDOW_YET);
+    assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
+    assert!(
+        standard_error(&output).starts_with("spisor-interface ui: session answered "),
+        "{}",
+        standard_error(&output)
+    );
 }
 
 #[test]

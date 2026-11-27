@@ -1,0 +1,248 @@
+//! The window renderer: the model drawn with iced, its update the model's own, long work as iced tasks.
+
+mod view;
+
+use std::cell::Cell;
+
+use iced::{Task, theme};
+use weivel_rust::host::Tree;
+
+pub use view::{component, view};
+
+use crate::command_line::UiRequest;
+use crate::model::{self, Command, Model, Redacted, Screen, Session};
+use crate::presentation::{Editing, typed_value};
+use crate::runtime_client::RuntimeClient;
+use crate::theme::{Role, Scheme, Theme};
+use crate::work::{Worker, environment};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    Model(model::Message),
+    /// A field's whole text as typed so far, redacted in Debug output since the field may be a secret.
+    Typed {
+        field: String,
+        text: Redacted,
+    },
+    /// Enter in a typed field: its text handed to the model as the value it stands for.
+    Submit {
+        field: String,
+    },
+    /// The settings screen's save: every typed field submitted first, and the save only once each stands for a value.
+    Save,
+    System(Scheme),
+}
+
+/// The fields being typed on the settings screen, which only a submit hands the model.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Typing {
+    drafts: Vec<Editing>,
+}
+
+impl Typing {
+    pub fn of(&self, key: &str) -> Option<&Editing> {
+        self.drafts.iter().find(|editing| editing.key == key)
+    }
+
+    /// `buffer` as the text typed so far in the field `key`, forgetting why its last submit kept it open.
+    pub fn draft(&mut self, key: &str, buffer: &str) {
+        match self.drafts.iter_mut().find(|editing| editing.key == key) {
+            Some(editing) => {
+                editing.buffer = buffer.to_owned();
+                editing.problem = None;
+            }
+            None => self
+                .drafts
+                .push(Editing::new(key.to_owned(), buffer.to_owned())),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.drafts.clear();
+    }
+
+    /// The edit the field `key`'s text stands for, its draft then gone; none, the draft kept with why, where the text
+    /// stands for no value of the field's type.
+    pub fn submit(&mut self, model: &Model, key: &str) -> Option<model::Message> {
+        let position = self.drafts.iter().position(|editing| editing.key == key)?;
+        let Screen::Settings { fields, .. } = &model.screen else {
+            self.drafts.remove(position);
+            return None;
+        };
+        let Some(field) = fields.iter().find(|field| field.declaration.key == key) else {
+            self.drafts.remove(position);
+            return None;
+        };
+        match typed_value(field.declaration.kind, &self.drafts[position].buffer) {
+            Ok(value) => {
+                self.drafts.remove(position);
+                Some(model::Message::Edit {
+                    field: key.to_owned(),
+                    value: Redacted(value),
+                })
+            }
+            Err(why) => {
+                self.drafts[position].problem = Some(why);
+                None
+            }
+        }
+    }
+
+    /// Every draft's edit, or none once any draft stands for no value, each such draft kept with why.
+    pub fn submit_all(&mut self, model: &Model) -> Option<Vec<model::Message>> {
+        let keys: Vec<String> = self
+            .drafts
+            .iter()
+            .map(|editing| editing.key.clone())
+            .collect();
+        let mut edits = Vec::new();
+        for key in keys {
+            edits.extend(self.submit(model, &key));
+        }
+        self.drafts
+            .iter()
+            .all(|editing| editing.problem.is_none())
+            .then_some(edits)
+    }
+}
+
+/// The scheme the window shows when the preferences name none: the system's, else dark as in the terminal.
+fn window_scheme(mode: theme::Mode) -> Scheme {
+    match mode {
+        theme::Mode::Light => Scheme::Light,
+        theme::Mode::Dark | theme::Mode::None => Scheme::Dark,
+    }
+}
+
+struct Window {
+    model: Model,
+    client: RuntimeClient,
+    worker: Worker,
+    typing: Typing,
+    system: Scheme,
+    theme: Theme,
+}
+
+impl Window {
+    fn rethemed(&mut self) {
+        self.theme = Theme::of_preferences(&self.model.preferences.0, self.system);
+    }
+
+    fn task_of(&self, command: Command) -> Task<Message> {
+        match command {
+            Command::None => Task::none(),
+            Command::RunAction { .. } => Task::done(Message::Model(self.worker.action_finished())),
+            Command::Install(request) => {
+                let worker = self.worker.clone();
+                let before = self.model.session().clone();
+                Task::perform(
+                    async move { worker.installed(&request, before) },
+                    Message::Model,
+                )
+            }
+        }
+    }
+
+    fn apply(&mut self, message: model::Message) -> Task<Message> {
+        if matches!(message, model::Message::Open(_) | model::Message::Back) {
+            self.typing.clear();
+        }
+        let command = self.model.update(message, &self.client);
+        self.rethemed();
+        self.task_of(command)
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Model(message) => self.apply(message),
+            Message::Typed {
+                field,
+                text: Redacted(text),
+            } => {
+                if let Tree::Text(text) = text {
+                    self.typing.draft(&field, &text);
+                }
+                Task::none()
+            }
+            Message::Submit { field } => match self.typing.submit(&self.model, &field) {
+                Some(edit) => self.apply(edit),
+                None => Task::none(),
+            },
+            Message::Save => match self.typing.submit_all(&self.model) {
+                Some(edits) => {
+                    let tasks: Vec<Task<Message>> = edits
+                        .into_iter()
+                        .chain([model::Message::Save])
+                        .map(|message| self.apply(message))
+                        .collect();
+                    Task::batch(tasks)
+                }
+                None => Task::none(),
+            },
+            Message::System(scheme) => {
+                self.system = scheme;
+                self.rethemed();
+                Task::none()
+            }
+        }
+    }
+
+    fn view(&self) -> iced::Element<'_, Message> {
+        view(&self.model, &self.typing, &self.theme)
+    }
+
+    fn iced_theme(&self) -> iced::Theme {
+        let role = |role: Role| {
+            let rgb = self.theme.role(role, self.theme.scheme);
+            iced::Color::from_rgb8(rgb.red, rgb.green, rgb.blue)
+        };
+        iced::Theme::custom(
+            "spisor",
+            theme::Palette {
+                background: role(Role::Background),
+                text: role(Role::Text),
+                primary: role(Role::AccentText),
+                success: role(Role::SuccessText),
+                warning: role(Role::WarningText),
+                danger: role(Role::DangerText),
+            },
+        )
+    }
+}
+
+/// Draws the session of the request's loader, or spisor-host's own, in a window until the user closes it.
+pub fn run(request: &UiRequest) -> Result<(), String> {
+    let environment = environment();
+    let client = RuntimeClient::open(&request.runtime_library)?;
+    let session = Session::read(&client, &environment, request.loader.as_deref())?;
+    let model = Model::open(&client, session)?;
+    let mut window = Window {
+        model,
+        client,
+        worker: Worker {
+            runtime_library: request.runtime_library.clone(),
+            loader: request.loader.clone(),
+            environment,
+        },
+        typing: Typing::default(),
+        system: Scheme::Dark,
+        theme: Theme::new(Scheme::Dark, None),
+    };
+    window.rethemed();
+    let prepared = Cell::new(Some(window));
+    iced::application(
+        move || {
+            let window = prepared.take().expect("the window boots once");
+            (
+                window,
+                iced::system::theme().map(|mode| Message::System(window_scheme(mode))),
+            )
+        },
+        Window::update,
+        Window::view,
+    )
+    .title(|window: &Window| crate::presentation::title_of(&window.model))
+    .theme(|window: &Window| Some(window.iced_theme()))
+    .run()
+    .map_err(|error| format!("the window could not be run: {error}"))
+}

@@ -7,6 +7,7 @@ pub mod presentation;
 pub mod runtime_client;
 pub mod terminal;
 pub mod theme;
+pub mod window;
 pub mod work;
 
 #[cfg(test)]

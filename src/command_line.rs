@@ -3,10 +3,9 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::terminal;
+use crate::{terminal, window};
 
 pub const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
-pub const NO_WINDOW_YET: &str = "spisor-interface ui: the window is not built yet";
 pub const USAGE_EXIT: u8 = 2;
 pub const FAILED_EXIT: u8 = 1;
 
@@ -55,11 +54,12 @@ pub fn main(command_line: Vec<OsString>) -> u8 {
         eprintln!("{USAGE}");
         return USAGE_EXIT;
     };
-    if request.window {
-        eprintln!("{NO_WINDOW_YET}");
-        return USAGE_EXIT;
-    }
-    match terminal::run(&request) {
+    let outcome = if request.window {
+        window::run(&request)
+    } else {
+        terminal::run(&request)
+    };
+    match outcome {
         Ok(()) => 0,
         Err(failure) => {
             eprintln!("spisor-interface ui: {failure}");
