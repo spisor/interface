@@ -6,7 +6,9 @@ use fixture_home::{
     ACTION, AVAILABLE_ACTION, AVAILABLE_PLUGIN, FixtureHome, OTHER_ACTION, PLUGIN, client,
     real_places_snapshot,
 };
-use spisor_interface::model::{ActionResult, Command, FieldValue, Message, Model, Pending, Screen};
+use spisor_interface::model::{
+    ActionResult, Command, FieldValue, Message, Model, Pending, Redacted, Screen,
+};
 use spisor_interface::runtime_client::{
     EntryKind, FieldKind, ListState, NavigationEntry, RuntimeClient,
 };
@@ -59,7 +61,7 @@ fn edit(model: &mut Model, client: &RuntimeClient, field: &str, value: Tree) {
     model.update(
         Message::Edit {
             field: field.to_owned(),
-            value,
+            value: Redacted(value),
         },
         client,
     );
@@ -251,6 +253,44 @@ fn a_secret_is_never_read_into_the_model_and_its_edit_never_shows_in_debug_outpu
     open_settings(&mut model, &client);
     assert_eq!(field_value(&model, "token"), FieldValue::SecretUnread);
     assert!(!format!("{model:?}").contains(SECRET_TEXT));
+}
+
+#[test]
+fn an_edit_message_never_shows_its_value_in_debug_output() {
+    for field in ["token", "greeting"] {
+        let message = Message::Edit {
+            field: field.to_owned(),
+            value: Redacted(text(SECRET_TEXT)),
+        };
+        assert!(
+            !format!("{message:?}").contains(SECRET_TEXT),
+            "{field}: {message:?}"
+        );
+    }
+}
+
+#[test]
+fn a_save_that_c_refuses_part_way_keeps_what_it_saved_before_the_refusal() {
+    let home = FixtureHome::lay_out("model-save-partial");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    open_settings(&mut model, &client);
+    edit(&mut model, &client, "greeting", text("hi"));
+    edit(&mut model, &client, "token", Tree::Number(1.0));
+    model.update(Message::Save, &client);
+    assert!(model.failure.is_some(), "the secret's refusal is not shown");
+    let Screen::Settings { fields, .. } = &model.screen else {
+        panic!("not a settings screen: {:?}", model.screen);
+    };
+    let field = |key: &str| {
+        fields
+            .iter()
+            .find(|field| field.declaration.key == key)
+            .unwrap_or_else(|| panic!("no field {key}"))
+    };
+    assert!(!field("greeting").edited);
+    assert_eq!(field("greeting").value, FieldValue::Plain(Some(text("hi"))));
+    assert!(field("token").edited);
 }
 
 #[test]

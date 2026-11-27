@@ -2,15 +2,17 @@
 
 use weivel_rust::host::Tree;
 
-use super::Session;
+use super::{Redacted, Session};
 use crate::runtime_client::{InstallRequest, Installed, NavigationEntry};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Open(NavigationEntry),
+    /// An edit of one field, its value redacted in Debug output whichever field it is, since a renderer that logs
+    /// messages cannot tell a secret field from another.
     Edit {
         field: String,
-        value: Tree,
+        value: Redacted,
     },
     Save,
     Run,

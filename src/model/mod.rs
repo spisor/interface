@@ -102,7 +102,10 @@ impl Model {
     pub fn update(&mut self, message: Message, client: &RuntimeClient) -> Command {
         let outcome = match message {
             Message::Open(entry) => self.open_entry(&entry, client).map(|()| Command::None),
-            Message::Edit { field, value } => {
+            Message::Edit {
+                field,
+                value: Redacted(value),
+            } => {
                 self.edit(&field, value);
                 Ok(Command::None)
             }
