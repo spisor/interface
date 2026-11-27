@@ -11,7 +11,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier};
-use spisor_interface::model::{Command, Message, Model, Redacted, Screen};
+use spisor_interface::model::{Command, Message, Model, Pending, Redacted, Screen};
 use spisor_interface::runtime_client::{EntryKind, NavigationEntry, Problem, RuntimeClient};
 use spisor_interface::terminal::keys::{Outcome, handle};
 use spisor_interface::terminal::{Cursor, Editing, draw};
@@ -146,9 +146,45 @@ fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
     let typed = text_of(&buffer_of(&model, &typing, ColourDepth::TrueColour));
     assert!(!typed.contains(SECRET_TEXT), "{typed}");
     assert!(
-        typed.contains("\u{2022}\u{2022}\u{2022}\u{2022}_"),
+        typed.contains(&format!("{}_", "\u{2022}".repeat(8))),
         "{typed}"
     );
+    let typing_less = Cursor {
+        selected: 2,
+        editing: Some(Editing {
+            key: "token".to_owned(),
+            buffer: "ab".to_owned(),
+        }),
+    };
+    assert_eq!(
+        text_of(&buffer_of(&model, &typing_less, ColourDepth::TrueColour)),
+        typed,
+        "the mask tells nothing of how much was typed"
+    );
+}
+
+#[test]
+fn an_install_in_flight_never_shows_an_action_as_running() {
+    let home = FixtureHome::lay_out("snapshot-install-pending");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    let entry = model
+        .navigation
+        .iter()
+        .find(|entry| entry.kind == EntryKind::Action && entry.id == ACTION)
+        .cloned()
+        .expect("the action is listed");
+    model.update(Message::Open(entry), &client);
+    model.pending = Some(Pending::Install {
+        plugin: "fixture-available".to_owned(),
+    });
+    let drawn = text_of(&buffer_of(
+        &model,
+        &Cursor::default(),
+        ColourDepth::TrueColour,
+    ));
+    assert!(!drawn.contains("Running"), "{drawn}");
+    assert!(drawn.contains("Not run yet."), "{drawn}");
 }
 
 #[test]

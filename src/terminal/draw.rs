@@ -9,7 +9,7 @@ use weivel_rust::host::Tree;
 
 use super::{Cursor, keys, navigation_rows};
 use crate::components::Component;
-use crate::model::{ActionResult, Field, FieldValue, Model, Redacted, Screen};
+use crate::model::{ActionResult, Field, FieldValue, Model, Pending, Redacted, Screen};
 use crate::runtime_client::{EntryKind, FieldKind, ListState, NavigationEntry, PluginRow, Problem};
 use crate::theme::{ColourDepth, Role, Theme};
 
@@ -290,7 +290,7 @@ fn field_value_spans(
     let secret = field.declaration.kind == FieldKind::Secret;
     if let Some(buffer) = editing {
         let typed = if secret {
-            SECRET_MASK.chars().take(buffer.chars().count()).collect()
+            SECRET_MASK.to_owned()
         } else {
             buffer.to_owned()
         };
@@ -368,7 +368,11 @@ fn action_lines(
         pair("Action", action),
         Line::default(),
     ];
-    let running = model.pending.is_some();
+    let running = matches!(
+        &model.pending,
+        Some(Pending::Action { plugin: running_plugin, action: running_action })
+            if running_plugin == plugin && running_action == action
+    );
     lines.push(match (result, running) {
         (_, true) => Line::from(painter.span("  Running...", Component::Spinner)),
         (None, false) => Line::from(painter.span("  Not run yet.", Component::Empty)),
