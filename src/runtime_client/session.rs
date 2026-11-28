@@ -9,6 +9,7 @@ use super::types::{
 };
 use super::{
     CATALOG_SOURCE_KIND, RuntimeClient, SETTINGS_LAYER, argument, optional_text_value, text_value,
+    variables_value,
 };
 
 fn places_value(places: &Places) -> Value {
@@ -136,14 +137,21 @@ impl RuntimeClient {
         })
     }
 
-    /// The session the home of `loader`'s layer is drawn from, or spisor-host's own with no loader.
-    pub fn session(&self, places: &Places, loader: Option<&str>) -> Result<SessionAnswer, String> {
+    /// The session the home of `loader`'s layer is drawn from, or spisor-host's own with no loader, for the user's
+    /// `environment`, whose NO_COLOR C reads.
+    pub fn session(
+        &self,
+        places: &Places,
+        loader: Option<&str>,
+        environment: &[(String, String)],
+    ) -> Result<SessionAnswer, String> {
         let answer = RuntimeClient::struct_answer(
             &self.services.ui,
             "session",
             &argument(Members::from([
                 ("places", places_value(places)),
                 ("loader", optional_text_value(loader)),
+                ("environment", variables_value(environment)),
             ])),
         )?;
         Ok(SessionAnswer {
@@ -166,6 +174,7 @@ impl RuntimeClient {
                 .iter()
                 .map(|source| self.source_of(source))
                 .collect::<Result<Vec<_>, String>>()?,
+            no_color: flag(&answer, "no_color")?,
         })
     }
 }

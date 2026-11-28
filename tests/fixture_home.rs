@@ -390,6 +390,7 @@ impl FixtureHome {
                 environment: self.variables.clone(),
                 platform: None,
             },
+            no_color: false,
         }
     }
 }

@@ -77,14 +77,13 @@ pub enum ColourDepth {
 }
 
 impl ColourDepth {
-    /// The depth the environment's variables tell, `variable` reading one by name. `NO_COLOR` counts only when it is
-    /// not empty, as no-color.org defines it, and a terminal that says nothing of its colours is taken at 16, which
-    /// every colour terminal shows.
-    pub fn from_environment(variable: impl Fn(&str) -> Option<OsString>) -> ColourDepth {
+    /// The depth the terminal's variables tell, `variable` reading one by name, and none at all when C answered
+    /// `no_color`. A terminal that says nothing of its colours is taken at 16, which every colour terminal shows.
+    pub fn of_terminal(no_color: bool, variable: impl Fn(&str) -> Option<OsString>) -> ColourDepth {
         let set = |name: &str| variable(name).filter(|value| !value.is_empty());
         let lower =
             |name: &str| set(name).map(|value| value.to_string_lossy().to_ascii_lowercase());
-        if set("NO_COLOR").is_some() || lower("TERM").as_deref() == Some("dumb") {
+        if no_color || lower("TERM").as_deref() == Some("dumb") {
             ColourDepth::None
         } else if matches!(lower("COLORTERM").as_deref(), Some("truecolor" | "24bit"))
             || set("WT_SESSION").is_some()
@@ -335,23 +334,21 @@ mod tests {
     }
 
     #[test]
-    fn no_color_set_and_not_empty_means_no_colour_whatever_the_terminal_claims() {
+    fn c_s_no_color_means_no_colour_whatever_the_terminal_claims() {
         assert_eq!(
-            ColourDepth::from_environment(environment(&[
-                ("NO_COLOR", "1"),
-                ("COLORTERM", "truecolor")
-            ])),
+            ColourDepth::of_terminal(true, environment(&[("COLORTERM", "truecolor")])),
             ColourDepth::None
         );
         assert_eq!(
-            ColourDepth::from_environment(environment(&[
-                ("NO_COLOR", ""),
-                ("COLORTERM", "truecolor")
-            ])),
-            ColourDepth::TrueColour
+            ColourDepth::of_terminal(
+                false,
+                environment(&[("NO_COLOR", "1"), ("COLORTERM", "truecolor")])
+            ),
+            ColourDepth::TrueColour,
+            "NO_COLOR is C's to read, never the theme's"
         );
         assert_eq!(
-            ColourDepth::from_environment(environment(&[("TERM", "dumb")])),
+            ColourDepth::of_terminal(false, environment(&[("TERM", "dumb")])),
             ColourDepth::None
         );
     }
@@ -359,23 +356,23 @@ mod tests {
     #[test]
     fn the_depth_follows_what_the_terminal_says_and_16_when_it_says_nothing() {
         assert_eq!(
-            ColourDepth::from_environment(environment(&[("COLORTERM", "24bit")])),
+            ColourDepth::of_terminal(false, environment(&[("COLORTERM", "24bit")])),
             ColourDepth::TrueColour
         );
         assert_eq!(
-            ColourDepth::from_environment(environment(&[("WT_SESSION", "x")])),
+            ColourDepth::of_terminal(false, environment(&[("WT_SESSION", "x")])),
             ColourDepth::TrueColour
         );
         assert_eq!(
-            ColourDepth::from_environment(environment(&[("TERM", "xterm-256color")])),
+            ColourDepth::of_terminal(false, environment(&[("TERM", "xterm-256color")])),
             ColourDepth::Ansi256
         );
         assert_eq!(
-            ColourDepth::from_environment(environment(&[("TERM", "xterm")])),
+            ColourDepth::of_terminal(false, environment(&[("TERM", "xterm")])),
             ColourDepth::Ansi16
         );
         assert_eq!(
-            ColourDepth::from_environment(environment(&[])),
+            ColourDepth::of_terminal(false, environment(&[])),
             ColourDepth::Ansi16
         );
     }

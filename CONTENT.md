@@ -12,7 +12,7 @@ with `--window` in a window. Running an action asks `runtime`'s child start for 
 result or the failure C answers. The component enum is generated at build time from `runtime`'s
 `ui.h` at the commit `repo.json` pins, and every renderer matches it without a wildcard, so a component C adds fails
 the build until it is drawn. Every colour comes from one token file, `theme/tokens.json`, through a role, in
-truecolour, the 256 or the 16 colour palette, or none at all when `NO_COLOR` is set.
+truecolour, the 256 or the 16 colour palette, or none at all when the session C answers says `NO_COLOR` asks for none.
 
 ## What it is not
 

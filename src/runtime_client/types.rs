@@ -202,6 +202,8 @@ pub struct SessionAnswer {
     pub groups: PluginGroups,
     pub problems: Vec<Problem>,
     pub sources: Vec<CatalogSource>,
+    /// Whether the environment the session was read in asks for no colour, as C decides it for every colour it draws.
+    pub no_color: bool,
 }
 
 /// An item an install could not install, and why.

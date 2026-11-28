@@ -44,6 +44,8 @@ pub struct Session {
     pub ui_settings: Tree,
     pub plugin_groups: PluginGroups,
     pub install: InstallScope,
+    /// Whether the user's environment asks for no colour, as C answered it.
+    pub no_color: bool,
 }
 
 /// Everything under the user's ui settings but its plugins, as navigation answers it.

@@ -80,7 +80,7 @@ fn event_loop(
     context: &Context,
     receiver: &Receiver<Message>,
 ) -> Result<(), String> {
-    let depth = ColourDepth::from_environment(|name| std::env::var_os(name));
+    let depth = ColourDepth::of_terminal(model.session().no_color, |name| std::env::var_os(name));
     let system = terminal_scheme(|name| std::env::var_os(name));
     let mut cursor = Cursor::default();
     let mut themed: Option<(Tree, Theme)> = None;

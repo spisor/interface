@@ -2,7 +2,10 @@ mod fixture_home;
 
 use fixture_home::{FixtureHome, PLUGIN, client, manifest, tree};
 use spisor_interface::model::{Model, Session};
+use std::ffi::OsString;
+
 use spisor_interface::runtime_client::{EntryKind, SettingDeclaration, SettingsLayer};
+use spisor_interface::theme::ColourDepth;
 
 #[test]
 fn the_session_c_answers_holds_the_installed_plugin_its_description_and_its_config_scope() {
@@ -73,4 +76,29 @@ fn a_loader_that_is_not_registered_is_refused_with_c_s_reason() {
         ),
         "{refused:?}"
     );
+}
+
+#[test]
+fn no_color_is_c_s_answer_counting_only_a_value_that_is_not_empty_and_the_terminal_draws_by_it() {
+    let home = FixtureHome::lay_out("session-no-color");
+    let client = client();
+    let read = |no_color: Option<&str>| {
+        let mut environment = home.variables.clone();
+        environment.extend(no_color.map(|value| ("NO_COLOR".to_owned(), value.to_owned())));
+        Session::read(&client, &environment, None).expect("the session reads")
+    };
+    let truecolour = |name: &str| (name == "COLORTERM").then(|| OsString::from("truecolor"));
+    for (no_color, answered, depth) in [
+        (None, false, ColourDepth::TrueColour),
+        (Some(""), false, ColourDepth::TrueColour),
+        (Some("1"), true, ColourDepth::None),
+    ] {
+        let session = read(no_color);
+        assert_eq!(session.no_color, answered, "NO_COLOR={no_color:?}");
+        assert_eq!(
+            ColourDepth::of_terminal(session.no_color, truecolour),
+            depth,
+            "NO_COLOR={no_color:?}"
+        );
+    }
 }

@@ -11,7 +11,7 @@ impl Session {
         loader: Option<&str>,
     ) -> Result<Session, String> {
         let places = client.places(environment)?;
-        let answer = client.session(&places, loader)?;
+        let answer = client.session(&places, loader, environment)?;
         Ok(Session {
             host: answer.host,
             plugins: answer
@@ -33,6 +33,7 @@ impl Session {
                 environment: environment.to_vec(),
                 platform: None,
             },
+            no_color: answer.no_color,
         })
     }
 }
