@@ -24,7 +24,7 @@ harness = false
 [dependencies]
 weivel-rust.workspace = true
 ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
-iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "x11", "thread-pool"] }
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "x11", "wayland", "thread-pool"] }
 
 [build-dependencies]
 serde_json.workspace = true

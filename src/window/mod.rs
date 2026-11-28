@@ -269,6 +269,9 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     )
     .title(|window: &Window| crate::presentation::title_of(&window.model))
     .theme(|window: &Window| Some(window.iced_theme()))
+    .subscription(|_| {
+        iced::system::theme_changes().map(|mode| Message::System(window_scheme(mode)))
+    })
     .run()
     .map_err(|error| format!("the window could not be run: {error}"))
 }
