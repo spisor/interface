@@ -44,5 +44,5 @@ strip = true
 members = ["scripts/native", "window-tests"]
 
 [workspace.dependencies]
-weivel-rust = { git = "https://github.com/weivel/rust", rev = "b8d3538f63cf1f30973a593305bfcd160563c481" }
+weivel-rust = { git = "https://github.com/weivel/rust", rev = "b27c07d7ce9f31abe163da4237511dd26e60638f" }
 serde_json = "=1.0.154"

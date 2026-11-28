@@ -1,7 +1,6 @@
 //! runtime loaded through `weivel_rust::host`, and the operations of it the interface calls, each answer typed. It
 //! reads no manifest and no settings file: every fact comes from C or from its caller.
 
-mod json;
 mod read;
 mod session;
 mod types;
@@ -539,6 +538,10 @@ impl RuntimeClient {
 
     /// Runs the request's action as a child process C starts, waiting until it exits.
     pub fn run_action(&self, request: &RunActionRequest) -> Result<RunActionAnswer, String> {
+        let input = request
+            .input
+            .to_json()
+            .map_err(|refused| refused.to_string())?;
         let answer = RuntimeClient::struct_answer(
             &self.services.processes,
             "run_action",
@@ -549,7 +552,7 @@ impl RuntimeClient {
                 ("loader_id", text_value(&request.loader)),
                 ("plugin", text_value(&request.plugin)),
                 ("action", text_value(&request.action)),
-                ("input", text_value(&json::text_of(&request.input)?)),
+                ("input", text_value(&input)),
             ])),
         )?;
         let exit_code = match answer.get("exit_code") {
