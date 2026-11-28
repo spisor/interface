@@ -7,8 +7,8 @@ mod session;
 use weivel_rust::host::Tree;
 
 use crate::runtime_client::{
-    CatalogSource, ConfigPlugin, EntryKind, FieldKind, InstallRequest, Installed, NavigationEntry,
-    PluginGroups, Problem, RunActionRequest, RuntimeClient,
+    CatalogSource, ConfigPlugin, EntryKind, Environment, FieldKind, InstallRequest, Installed,
+    NavigationEntry, PluginGroups, Problem, RunActionRequest, RuntimeClient,
 };
 
 pub use message::{Command, Message};
@@ -29,7 +29,7 @@ pub struct InstallScope {
     pub portable: String,
     pub state: String,
     pub cache: String,
-    pub environment: Vec<(String, String)>,
+    pub environment: Environment,
     pub platform: Option<String>,
 }
 

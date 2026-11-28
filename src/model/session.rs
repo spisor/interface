@@ -1,7 +1,7 @@
 //! A session read from C: the places resolved from the environment, then `ui.session` for them.
 
 use super::{InstallScope, Session, SessionPlugin};
-use crate::runtime_client::RuntimeClient;
+use crate::runtime_client::{Environment, RuntimeClient};
 
 impl Session {
     /// The session of `loader`'s layer, or spisor-host's own with none, in the places `environment` resolves to.
@@ -30,7 +30,7 @@ impl Session {
                 portable: places.portable,
                 state: places.state,
                 cache: places.cache,
-                environment: environment.to_vec(),
+                environment: Environment(environment.to_vec()),
                 platform: None,
             },
             no_color: answer.no_color,

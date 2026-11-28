@@ -1,5 +1,7 @@
 //! What runtime's answers mean, each fact C decides a field, and the facts a caller hands C in.
 
+use std::fmt;
+
 use weivel_rust::host::Tree;
 
 /// What a navigation entry or a screen is, a `runtime_ui_kind`.
@@ -170,7 +172,7 @@ pub struct InstallRequest {
     pub portable: String,
     pub state: String,
     pub cache: String,
-    pub environment: Vec<(String, String)>,
+    pub environment: Environment,
     pub requested: Vec<String>,
     pub platform: Option<String>,
 }
@@ -222,13 +224,28 @@ pub struct Installed {
     pub unavailable: Vec<Unavailable>,
 }
 
+/// Variables C or a child is given, each name with its value. Its Debug output shows the names alone, since a value
+/// can be a secret.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Environment(pub Vec<(String, String)>);
+
+impl fmt::Debug for Environment {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Environment")?;
+        formatter
+            .debug_list()
+            .entries(self.0.iter().map(|(name, _)| name))
+            .finish()
+    }
+}
+
 /// One declared action to run as a child process C starts: `loader`'s `plugin` running `action` with `input`, in
 /// `environment`, whose places `cache` and `state` are as places' resolve answered them for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunActionRequest {
     pub cache: String,
     pub state: String,
-    pub environment: Vec<(String, String)>,
+    pub environment: Environment,
     pub loader: String,
     pub plugin: String,
     pub action: String,
@@ -242,4 +259,31 @@ pub struct RunActionAnswer {
     pub exit_code: i64,
     pub result: Option<Tree>,
     pub failure: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Environment, RunActionRequest, Tree};
+
+    #[test]
+    fn a_run_s_debug_output_names_its_variables_and_shows_none_of_their_values() {
+        let request = RunActionRequest {
+            cache: "cache".to_owned(),
+            state: "state".to_owned(),
+            environment: Environment(vec![
+                ("API_TOKEN".to_owned(), "the-token-itself".to_owned()),
+                ("HOME".to_owned(), "the-home-itself".to_owned()),
+            ]),
+            loader: "loader".to_owned(),
+            plugin: "plugin".to_owned(),
+            action: "action".to_owned(),
+            input: Tree::Null,
+        };
+        let shown = format!("{request:?}");
+        assert!(
+            shown.contains(r#"Environment["API_TOKEN", "HOME"]"#),
+            "{shown}"
+        );
+        assert!(!shown.contains("itself"), "{shown}");
+    }
 }

@@ -43,7 +43,7 @@ fn the_session_c_answers_holds_the_installed_plugin_its_description_and_its_conf
     );
     assert_eq!(plugin.config.home, home.application_home);
     assert_eq!(
-        session.install.environment, home.variables,
+        session.install.environment.0, home.variables,
         "an install the session asks for runs in the places it was read in"
     );
 }

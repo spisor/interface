@@ -20,10 +20,11 @@ use read::{
     elements, entry_name, entry_number, flag, members, number, optional_text, text, texts, tree,
 };
 pub use types::{
-    CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, FieldDeclaration, FieldKind,
-    InstallRequest, Installed, ListState, Navigation, NavigationEntry, Places, PluginGroups,
-    PluginList, PluginRow, Problem, RunActionAnswer, RunActionRequest, SecretPlaces, SessionAnswer,
-    SessionAnswerPlugin, SettingDeclaration, SettingsLayer, SettingsView, Unavailable,
+    CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, Environment, FieldDeclaration,
+    FieldKind, InstallRequest, Installed, ListState, Navigation, NavigationEntry, Places,
+    PluginGroups, PluginList, PluginRow, Problem, RunActionAnswer, RunActionRequest, SecretPlaces,
+    SessionAnswer, SessionAnswerPlugin, SettingDeclaration, SettingsLayer, SettingsView,
+    Unavailable,
 };
 
 const DECLARATION_FILE_NAME: &str = "library.json";
@@ -528,7 +529,7 @@ impl RuntimeClient {
                 ("portable", text_value(&request.portable)),
                 ("state", text_value(&request.state)),
                 ("cache", text_value(&request.cache)),
-                ("environment", variables_value(&request.environment)),
+                ("environment", variables_value(&request.environment.0)),
                 ("requested", texts_value(&request.requested)),
                 ("platform", optional_text_value(request.platform.as_deref())),
             ])),
@@ -548,7 +549,7 @@ impl RuntimeClient {
             &argument(Members::from([
                 ("cache", text_value(&request.cache)),
                 ("state", text_value(&request.state)),
-                ("environment", variables_value(&request.environment)),
+                ("environment", variables_value(&request.environment.0)),
                 ("loader_id", text_value(&request.loader)),
                 ("plugin", text_value(&request.plugin)),
                 ("action", text_value(&request.action)),

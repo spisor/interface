@@ -13,8 +13,8 @@ use std::time::SystemTime;
 use serde_json::json;
 use spisor_interface::model::{Command, InstallScope, Message, Model, Session, SessionPlugin};
 use spisor_interface::runtime_client::{
-    CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, Places, PluginGroups, RuntimeClient,
-    SettingDeclaration, SettingsLayer, WeivelLibraries,
+    CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, Environment, Places, PluginGroups,
+    RuntimeClient, SettingDeclaration, SettingsLayer, WeivelLibraries,
 };
 use spisor_interface::work::Worker;
 use support::Scratch;
@@ -293,7 +293,7 @@ impl FixtureHome {
             runtime_library: support::runtime_library(),
             weivel: weivel(),
             loader: Some(LOADER.to_owned()),
-            environment: self.variables.clone(),
+            environment: Environment(self.variables.clone()),
         }
     }
 
@@ -387,7 +387,7 @@ impl FixtureHome {
                 portable: places.portable,
                 state: places.state,
                 cache: places.cache,
-                environment: self.variables.clone(),
+                environment: Environment(self.variables.clone()),
                 platform: None,
             },
             no_color: false,

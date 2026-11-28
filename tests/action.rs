@@ -47,7 +47,7 @@ fn the_run_c_is_asked_for_names_the_session_s_host_and_the_places_its_environmen
         (LOADER, NATIVE_PLUGIN, ACTION)
     );
     assert_eq!((request.cache, request.state), (places.cache, places.state));
-    assert_eq!(request.environment, home.variables);
+    assert_eq!(request.environment.0, home.variables);
     assert_eq!(request.input, Tree::Record(Vec::new()));
 }
 

@@ -125,7 +125,7 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     let environment = environment();
     let weivel = WeivelLibraries::beside_the_program()?;
     let client = RuntimeClient::open_with(&request.runtime_library, &weivel)?;
-    let session = Session::read(&client, &environment, request.loader.as_deref())?;
+    let session = Session::read(&client, &environment.0, request.loader.as_deref())?;
     let mut model = Model::open(&client, session)?;
     if !std::io::stdout().is_terminal() {
         return Err(NO_TERMINAL.to_owned());

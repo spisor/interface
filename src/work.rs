@@ -6,14 +6,16 @@ use weivel_rust::host::Tree;
 
 use crate::model::{Message, Session};
 use crate::runtime_client::{
-    InstallRequest, RunActionAnswer, RunActionRequest, RuntimeClient, WeivelLibraries,
+    Environment, InstallRequest, RunActionAnswer, RunActionRequest, RuntimeClient, WeivelLibraries,
 };
 
 /// The process's environment, each variable whose name and value are text.
-pub fn environment() -> Vec<(String, String)> {
-    std::env::vars_os()
-        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-        .collect()
+pub fn environment() -> Environment {
+    Environment(
+        std::env::vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+            .collect(),
+    )
 }
 
 /// What a worker needs to open a client of its own and read the session again.
@@ -22,7 +24,7 @@ pub struct Worker {
     pub runtime_library: PathBuf,
     pub weivel: WeivelLibraries,
     pub loader: Option<String>,
-    pub environment: Vec<(String, String)>,
+    pub environment: Environment,
 }
 
 /// A run's answer as the model takes it: C's failure when it names one, else the result it answered, `null` for none.
@@ -56,7 +58,7 @@ impl Worker {
             }
         };
         let result = client.install(request);
-        match Session::read(&client, &self.environment, self.loader.as_deref()) {
+        match Session::read(&client, &self.environment.0, self.loader.as_deref()) {
             Ok(session) => Message::Installed { result, session },
             Err(failure) => Message::Installed {
                 result: Err(format!(

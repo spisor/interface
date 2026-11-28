@@ -251,7 +251,7 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     let environment = environment();
     let weivel = WeivelLibraries::beside_the_program()?;
     let client = RuntimeClient::open_with(&request.runtime_library, &weivel)?;
-    let session = Session::read(&client, &environment, request.loader.as_deref())?;
+    let session = Session::read(&client, &environment.0, request.loader.as_deref())?;
     let model = Model::open(&client, session)?;
     let window = Window::new(
         model,

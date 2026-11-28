@@ -12,7 +12,9 @@ use spisor_interface::model::{
     Command, FieldValue, Message as ModelMessage, Model, Redacted, Screen,
 };
 use spisor_interface::presentation::{SECRET_MASK, field_value};
-use spisor_interface::runtime_client::{EntryKind, NavigationEntry, Problem, RuntimeClient};
+use spisor_interface::runtime_client::{
+    EntryKind, Environment, NavigationEntry, Problem, RuntimeClient,
+};
 use spisor_interface::theme::{Scheme, Theme};
 use spisor_interface::window::{Message, Typing, Window, component, view};
 use spisor_interface::work::Worker;
@@ -295,7 +297,7 @@ fn window_on_the_settings(home: &FixtureHome) -> Window {
         runtime_library: support::runtime_library(),
         weivel: fixture_home::weivel(),
         loader: None,
-        environment: Vec::new(),
+        environment: Environment::default(),
     };
     Window::new(model, client, worker)
 }
