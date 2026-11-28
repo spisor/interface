@@ -216,7 +216,7 @@ pub fn typed_value(kind: FieldKind, buffer: &str) -> Result<Tree, String> {
             .filter(|number| number.is_finite())
             .map(Tree::Number)
             .ok_or_else(|| format!("{} is not a number", buffer.trim())),
-        FieldKind::Toggle => Err("a toggle is flipped, not typed".to_owned()),
+        FieldKind::Toggle => Err("a toggle is changed by Enter, not typed".to_owned()),
         FieldKind::List | FieldKind::MultiChoice => Ok(Tree::List(
             split_items(buffer)
                 .into_iter()
