@@ -1,17 +1,21 @@
 //! Each screen drawn as the window draws it, read through iced's headless test harness: its title, every label it
-//! shows, and the messages its buttons send; and, without the harness, that every component C lists and every screen
-//! builds an element.
+//! shows, the messages its buttons send, and what the window does with what is typed into it; and, without the
+//! harness, that every component C lists and every screen builds an element.
 
 #[path = "../../tests/fixture_home.rs"]
 mod fixture_home;
 
-use fixture_home::{ACTION, FixtureHome, PLUGIN, client};
-use iced_test::simulator;
+use fixture_home::{ACTION, FixtureHome, PLUGIN, client, support};
+use iced_test::{Simulator, simulator};
 use spisor_interface::components::Component;
-use spisor_interface::model::{Command, Message as ModelMessage, Model, Redacted, Screen};
+use spisor_interface::model::{
+    Command, FieldValue, Message as ModelMessage, Model, Redacted, Screen,
+};
+use spisor_interface::presentation::{SECRET_MASK, field_value};
 use spisor_interface::runtime_client::{EntryKind, NavigationEntry, Problem, RuntimeClient};
 use spisor_interface::theme::{Scheme, Theme};
-use spisor_interface::window::{Message, Typing, component, view};
+use spisor_interface::window::{Message, Typing, Window, component, view};
+use spisor_interface::work::Worker;
 use weivel_rust::host::Tree;
 
 const SECRET_TEXT: &str = "s3cr3t-fixture-token";
@@ -279,4 +283,102 @@ fn every_component_and_every_screen_builds_an_element() {
         &client,
     );
     drop(view(&model, &typing, &theme));
+}
+
+const TOKEN: &str = "token";
+
+fn window_on_the_settings(home: &FixtureHome) -> Window {
+    let client = client();
+    let mut model = model_in(home, &client);
+    open(&mut model, &client, EntryKind::Settings, None);
+    let worker = Worker {
+        runtime_library: support::runtime_library(),
+        loader: None,
+        environment: Vec::new(),
+    };
+    Window::new(model, client, worker)
+}
+
+fn token(window: &Window) -> &FieldValue {
+    let Screen::Settings { fields, .. } = &window.model().screen else {
+        panic!("the settings are not open: {:?}", window.model().screen);
+    };
+    &fields
+        .iter()
+        .find(|field| field.declaration.key == TOKEN)
+        .expect("the fixture declares a token")
+        .value
+}
+
+fn token_placeholder(window: &Window) -> String {
+    let Screen::Settings { fields, .. } = &window.model().screen else {
+        panic!("the settings are not open: {:?}", window.model().screen);
+    };
+    let field = fields
+        .iter()
+        .find(|field| field.declaration.key == TOKEN)
+        .expect("the fixture declares a token");
+    field_value(field).text
+}
+
+/// `text` typed into the token's input one key a frame, as a person types: each frame's window drawn anew from the
+/// update before it, so its input holds nothing typed in an earlier frame.
+fn type_into_the_token(window: &mut Window, text: &str) {
+    for (index, character) in text.chars().enumerate() {
+        let shown = if index == 0 {
+            token_placeholder(window)
+        } else {
+            SECRET_MASK.to_owned()
+        };
+        drive(window, |ui| {
+            ui.click(shown.as_str())
+                .expect("the token's input is shown");
+            ui.typewrite(&character.to_string());
+        });
+    }
+}
+
+/// `act` done to the window as drawn now, then every message it sent handed to the window's update.
+fn drive(window: &mut Window, act: impl FnOnce(&mut Simulator<'_, Message>)) {
+    let messages: Vec<Message> = {
+        let mut ui = simulator(window.view());
+        act(&mut ui);
+        ui.into_messages().collect()
+    };
+    for message in messages {
+        drop(window.update(message));
+    }
+}
+
+#[test]
+fn a_secret_typed_into_the_window_is_kept_whole_and_shown_only_as_the_mask() {
+    let home = FixtureHome::lay_out("window-secret-typed");
+    let mut window = window_on_the_settings(&home);
+    type_into_the_token(&mut window, SECRET_TEXT);
+    {
+        let mut ui = simulator(window.view());
+        assert!(ui.find(SECRET_MASK).is_ok(), "the mask is not shown");
+        assert!(ui.find(SECRET_TEXT).is_err(), "the secret is shown");
+    }
+    drop(window.update(Message::Submit {
+        field: TOKEN.to_owned(),
+    }));
+    assert_eq!(
+        token(&window),
+        &FieldValue::SecretEdited(Redacted(Tree::Text(SECRET_TEXT.to_owned())))
+    );
+}
+
+#[test]
+fn a_secret_cleared_then_saved_is_left_as_it_was() {
+    let home = FixtureHome::lay_out("window-secret-cleared");
+    let mut window = window_on_the_settings(&home);
+    let before = token(&window).clone();
+    type_into_the_token(&mut window, SECRET_TEXT);
+    drive(&mut window, |ui| {
+        ui.click("Clear").expect("a typed secret can be cleared");
+    });
+    drop(window.update(Message::Save));
+    assert_eq!(window.model().failure, None);
+    assert_eq!(token(&window), &before);
 }

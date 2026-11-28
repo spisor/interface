@@ -1,6 +1,8 @@
 //! Every screen of the model as iced widgets, each part as the component it is and every colour a role.
 
-use iced::widget::{Column, Row, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    Column, Row, TextInput, button, column, container, row, scrollable, text, text_input,
+};
 use iced::{Background, Border, Color, Element, Length};
 use weivel_rust::host::Tree;
 
@@ -229,7 +231,7 @@ impl Painter {
         value: &str,
         on_input: impl Fn(String) -> Message + 'a,
         on_submit: Message,
-    ) -> Element<'a, Message> {
+    ) -> TextInput<'a, Message> {
         let background = self.colour(Role::Background);
         let border = self.colour(Role::Border);
         let focus = self.colour(Role::FocusBorder);
@@ -256,7 +258,6 @@ impl Painter {
                 value: foreground,
                 selection,
             })
-            .into()
     }
 }
 
@@ -331,23 +332,30 @@ fn secret_input<'a>(
     typing: &'a Typing,
 ) -> Element<'a, Message> {
     let key = field.declaration.key.as_str();
-    let draft = typing.of(key).map(|editing| editing.buffer.clone());
-    let placeholder = match &draft {
-        Some(buffer) if !buffer.is_empty() => SECRET_MASK.to_owned(),
+    let draft = typing.of(key);
+    let placeholder = match draft {
+        Some(editing) if !editing.buffer.is_empty() => SECRET_MASK.to_owned(),
         _ => field_value(field).text,
     };
-    let typed_so_far = draft.clone().unwrap_or_default();
-    let input = painter.input(
-        &placeholder,
-        "",
-        move |more| typed(key, format!("{typed_so_far}{more}")),
-        Message::Submit {
-            field: key.to_owned(),
-        },
-    );
+    let typed_so_far = draft.map_or_else(String::new, |editing| editing.buffer.clone());
+    let input = painter
+        .input(
+            &placeholder,
+            "",
+            move |more| typed(key, format!("{typed_so_far}{more}")),
+            Message::Submit {
+                field: key.to_owned(),
+            },
+        )
+        .secure(true);
     let mut cells = row![input].spacing(spacing(1));
     if draft.is_some() {
-        cells = cells.push(painter.labelled_button(CLEAR, typed(key, String::new())));
+        cells = cells.push(painter.labelled_button(
+            CLEAR,
+            Message::Clear {
+                field: key.to_owned(),
+            },
+        ));
     }
     cells.into()
 }
@@ -397,14 +405,16 @@ fn field_input<'a>(painter: Painter, field: &'a Field, typing: &'a Typing) -> El
             let value = typing
                 .of(key)
                 .map_or_else(|| editing_text(field), |editing| editing.buffer.clone());
-            painter.input(
-                &field_value(field).text,
-                &value,
-                move |text| typed(key, text),
-                Message::Submit {
-                    field: key.to_owned(),
-                },
-            )
+            painter
+                .input(
+                    &field_value(field).text,
+                    &value,
+                    move |text| typed(key, text),
+                    Message::Submit {
+                        field: key.to_owned(),
+                    },
+                )
+                .into()
         }
     }
 }

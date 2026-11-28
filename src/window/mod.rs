@@ -24,6 +24,10 @@ pub enum Message {
         field: String,
         text: Redacted,
     },
+    /// A secret's Clear: its draft forgotten, so a save leaves the stored secret as it was.
+    Clear {
+        field: String,
+    },
     /// Enter in a typed field: its text handed to the model as the value it stands for.
     Submit {
         field: String,
@@ -55,6 +59,10 @@ impl Typing {
                 .drafts
                 .push(Editing::new(key.to_owned(), buffer.to_owned())),
         }
+    }
+
+    pub fn forget(&mut self, key: &str) {
+        self.drafts.retain(|editing| editing.key != key);
     }
 
     pub fn clear(&mut self) {
@@ -114,7 +122,8 @@ fn window_scheme(mode: theme::Mode) -> Scheme {
     }
 }
 
-struct Window {
+/// The window's state: the model, the fields being typed, and the theme the system's scheme chose.
+pub struct Window {
     model: Model,
     client: RuntimeClient,
     worker: Worker,
@@ -124,6 +133,23 @@ struct Window {
 }
 
 impl Window {
+    pub fn new(model: Model, client: RuntimeClient, worker: Worker) -> Window {
+        let mut window = Window {
+            model,
+            client,
+            worker,
+            typing: Typing::default(),
+            system: Scheme::Dark,
+            theme: Theme::new(Scheme::Dark, None),
+        };
+        window.rethemed();
+        window
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
     fn rethemed(&mut self) {
         self.theme = Theme::of_preferences(&self.model.preferences.0, self.system);
     }
@@ -152,7 +178,7 @@ impl Window {
         self.task_of(command)
     }
 
-    fn update(&mut self, message: Message) -> Task<Message> {
+    pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Model(message) => self.apply(message),
             Message::Typed {
@@ -162,6 +188,10 @@ impl Window {
                 if let Tree::Text(text) = text {
                     self.typing.draft(&field, &text);
                 }
+                Task::none()
+            }
+            Message::Clear { field } => {
+                self.typing.forget(&field);
                 Task::none()
             }
             Message::Submit { field } => match self.typing.submit(&self.model, &field) {
@@ -187,7 +217,7 @@ impl Window {
         }
     }
 
-    fn view(&self) -> iced::Element<'_, Message> {
+    pub fn view(&self) -> iced::Element<'_, Message> {
         view(&self.model, &self.typing, &self.theme)
     }
 
@@ -216,19 +246,15 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     let client = RuntimeClient::open(&request.runtime_library)?;
     let session = Session::read(&client, &environment, request.loader.as_deref())?;
     let model = Model::open(&client, session)?;
-    let mut window = Window {
+    let window = Window::new(
         model,
         client,
-        worker: Worker {
+        Worker {
             runtime_library: request.runtime_library.clone(),
             loader: request.loader.clone(),
             environment,
         },
-        typing: Typing::default(),
-        system: Scheme::Dark,
-        theme: Theme::new(Scheme::Dark, None),
-    };
-    window.rethemed();
+    );
     let prepared = Cell::new(Some(window));
     iced::application(
         move || {
