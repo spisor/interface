@@ -1,6 +1,7 @@
 //! runtime loaded through `weivel_rust::host`, and the operations of it the interface calls, each answer typed. It
 //! reads no manifest and no settings file: every fact comes from C or from its caller.
 
+mod json;
 mod read;
 mod session;
 mod types;
@@ -22,8 +23,8 @@ use read::{
 pub use types::{
     CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, FieldDeclaration, FieldKind,
     InstallRequest, Installed, ListState, Navigation, NavigationEntry, Places, PluginGroups,
-    PluginList, PluginRow, Problem, SecretPlaces, SessionAnswer, SessionAnswerPlugin,
-    SettingDeclaration, SettingsLayer, SettingsView, Unavailable,
+    PluginList, PluginRow, Problem, RunActionAnswer, RunActionRequest, SecretPlaces, SessionAnswer,
+    SessionAnswerPlugin, SettingDeclaration, SettingsLayer, SettingsView, Unavailable,
 };
 
 const DECLARATION_FILE_NAME: &str = "library.json";
@@ -90,6 +91,7 @@ struct Services {
     config: BoundDefinition,
     places: BoundDefinition,
     install: BoundDefinition,
+    processes: BoundDefinition,
 }
 
 fn services_of(
@@ -131,6 +133,7 @@ fn services_of(
         config: service("config")?,
         places: service("places")?,
         install: service("install")?,
+        processes: service("processes")?,
     })
 }
 
@@ -195,11 +198,6 @@ impl Drop for RuntimeClient {
 }
 
 impl RuntimeClient {
-    /// Loads `runtime_library`, its `library.json` beside it, with the weivel libraries beside the program.
-    pub fn open(runtime_library: &Path) -> Result<RuntimeClient, String> {
-        RuntimeClient::open_with(runtime_library, &WeivelLibraries::beside_the_program()?)
-    }
-
     /// Loads `runtime_library`, its `library.json` beside it, with the weivel libraries `weivel` names.
     pub fn open_with(
         runtime_library: &Path,
@@ -537,6 +535,36 @@ impl RuntimeClient {
             ])),
         )?;
         installed_of(&answer)
+    }
+
+    /// Runs the request's action as a child process C starts, waiting until it exits.
+    pub fn run_action(&self, request: &RunActionRequest) -> Result<RunActionAnswer, String> {
+        let answer = RuntimeClient::struct_answer(
+            &self.services.processes,
+            "run_action",
+            &argument(Members::from([
+                ("cache", text_value(&request.cache)),
+                ("state", text_value(&request.state)),
+                ("environment", variables_value(&request.environment)),
+                ("loader_id", text_value(&request.loader)),
+                ("plugin", text_value(&request.plugin)),
+                ("action", text_value(&request.action)),
+                ("input", text_value(&json::text_of(&request.input)?)),
+            ])),
+        )?;
+        let exit_code = match answer.get("exit_code") {
+            Some(Value::I64(code)) => *code,
+            other => {
+                return Err(format!(
+                    "processes.run_action answered an exit code that is no number but {other:?}"
+                ));
+            }
+        };
+        Ok(RunActionAnswer {
+            exit_code,
+            result: tree(&answer, "result"),
+            failure: optional_text(&answer, "failure"),
+        })
     }
 }
 

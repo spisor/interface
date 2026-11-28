@@ -6,9 +6,10 @@ command line every interface item accepts, `ui <runtime library> [<loader>] [--w
 through `runtime`, which it loads through `weivel-rust` from the path it is given. Running it needs only the binary
 and the `weivel_core` and `weivel_standard` shared libraries beside it.
 
-Today the `ui` word draws in the terminal: it reads the session C answers for the loader it is given (or spisor-host's
-own) and shows the navigation, a plugin's settings, an action and the Plugins screen, refusing when its output is no
-terminal; `--window` exits 2 until the window is built. The component enum is generated at build time from `runtime`'s
+The `ui` word reads the session C answers for the loader it is given (or spisor-host's own) and shows the navigation,
+a plugin's settings, an action and the Plugins screen, in the terminal, refusing when its output is no terminal, or
+with `--window` in a window. Running an action asks `runtime`'s child start for it on a worker thread and shows the
+result or the failure C answers. The component enum is generated at build time from `runtime`'s
 `ui.h` at the commit `repo.json` pins, and every renderer matches it without a wildcard, so a component C adds fails
 the build until it is drawn. Every colour comes from one token file, `theme/tokens.json`, through a role, in
 truecolour, the 256 or the 16 colour palette, or none at all when `NO_COLOR` is set.
@@ -26,6 +27,6 @@ later and a C compiler are the prerequisites. `repo.json` pins `weivel/rust`, `s
 siblings by commit, read from `siblings/rust`, `siblings/library` and `siblings/library/siblings/<name>`; CI checks
 them out there, and locally each is a clone of, or a link to, a checkout at the pinned commit.
 
-With `CARGO_TARGET_DIR=build/cargo`, `cargo run -p native` builds the library's `runtime` and `runtime-testing` and
-the core and standard it links, in Release, into `build/native`, and `cargo test --workspace --locked` then runs every
+With `CARGO_TARGET_DIR=build/cargo`, `cargo run -p native` builds the library's `runtime`, `runtime-testing` and action
+fixture and the core and standard they link, in Release, into `build/native`, and `cargo test --workspace --locked` then runs every
 test. `cargo test --profile smallest --test size` prints the size of the binary an interface item ships.

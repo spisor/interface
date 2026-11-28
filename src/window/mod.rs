@@ -12,7 +12,7 @@ pub use view::{component, view};
 use crate::command_line::UiRequest;
 use crate::model::{self, Command, Model, Redacted, Screen, Session};
 use crate::presentation::{Editing, typed_value};
-use crate::runtime_client::RuntimeClient;
+use crate::runtime_client::{RuntimeClient, WeivelLibraries};
 use crate::theme::{Role, Scheme, Theme};
 use crate::work::{Worker, environment};
 
@@ -157,7 +157,13 @@ impl Window {
     fn task_of(&self, command: Command) -> Task<Message> {
         match command {
             Command::None => Task::none(),
-            Command::RunAction { .. } => Task::done(Message::Model(self.worker.action_finished())),
+            Command::RunAction(request) => {
+                let worker = self.worker.clone();
+                Task::perform(
+                    async move { worker.action_finished(&request) },
+                    Message::Model,
+                )
+            }
             Command::Install(request) => {
                 let worker = self.worker.clone();
                 let before = self.model.session().clone();
@@ -243,7 +249,8 @@ impl Window {
 /// Draws the session of the request's loader, or spisor-host's own, in a window until the user closes it.
 pub fn run(request: &UiRequest) -> Result<(), String> {
     let environment = environment();
-    let client = RuntimeClient::open(&request.runtime_library)?;
+    let weivel = WeivelLibraries::beside_the_program()?;
+    let client = RuntimeClient::open_with(&request.runtime_library, &weivel)?;
     let session = Session::read(&client, &environment, request.loader.as_deref())?;
     let model = Model::open(&client, session)?;
     let window = Window::new(
@@ -251,6 +258,7 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
         client,
         Worker {
             runtime_library: request.runtime_library.clone(),
+            weivel,
             loader: request.loader.clone(),
             environment,
         },

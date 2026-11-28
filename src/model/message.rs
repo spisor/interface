@@ -3,7 +3,7 @@
 use weivel_rust::host::Tree;
 
 use super::{Redacted, Session};
-use crate::runtime_client::{InstallRequest, Installed, NavigationEntry};
+use crate::runtime_client::{InstallRequest, Installed, NavigationEntry, RunActionRequest};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
@@ -33,10 +33,6 @@ pub enum Message {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     None,
-    RunAction {
-        plugin: String,
-        action: String,
-        input: Tree,
-    },
+    RunAction(RunActionRequest),
     Install(InstallRequest),
 }

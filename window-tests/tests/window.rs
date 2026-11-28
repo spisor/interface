@@ -5,7 +5,7 @@
 #[path = "../../tests/fixture_home.rs"]
 mod fixture_home;
 
-use fixture_home::{ACTION, FixtureHome, PLUGIN, client, support};
+use fixture_home::{ACTION, FAILING_ACTION, FAILURE, FixtureHome, PLUGIN, client, support};
 use iced_test::{Simulator, simulator};
 use spisor_interface::components::Component;
 use spisor_interface::model::{
@@ -214,7 +214,7 @@ fn the_action_screen_shows_its_title_its_labels_and_the_result() {
     );
     assert!(matches!(
         model.update(ModelMessage::Run, &client),
-        Command::RunAction { .. }
+        Command::RunAction(_)
     ));
     assert_shows(&model, &Typing::default(), &["Running..."]);
     model.update(
@@ -293,6 +293,7 @@ fn window_on_the_settings(home: &FixtureHome) -> Window {
     open(&mut model, &client, EntryKind::Settings, None);
     let worker = Worker {
         runtime_library: support::runtime_library(),
+        weivel: fixture_home::weivel(),
         loader: None,
         environment: Vec::new(),
     };
@@ -381,4 +382,20 @@ fn a_secret_cleared_then_saved_is_left_as_it_was() {
     drop(window.update(Message::Save));
     assert_eq!(window.model().failure, None);
     assert_eq!(token(&window), &before);
+}
+
+#[test]
+fn an_action_c_ran_shows_its_result_and_a_failing_one_its_failure() {
+    let home = FixtureHome::lay_out_with_actions("window-ran");
+    let client = client();
+    assert_shows(
+        &home.ran(&client, ACTION),
+        &Typing::default(),
+        &["Result", "hello"],
+    );
+    assert_shows(
+        &home.ran(&client, FAILING_ACTION),
+        &Typing::default(),
+        &["Failed", FAILURE],
+    );
 }

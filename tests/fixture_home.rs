@@ -1,5 +1,6 @@
 //! A home runtime-testing lays out under a test's own scratch folder, holding one test plugin that declares three
-//! settings, a secret among them, and two actions, and the sessions the model is built over in it.
+//! settings, a secret among them, and two actions, and the sessions the model is built over in it; or a loader's home
+//! whose plugin runs its actions in a native language layer, the library's action fixture as its host's entry.
 
 #![allow(dead_code)]
 
@@ -10,11 +11,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde_json::json;
-use spisor_interface::model::{InstallScope, Session, SessionPlugin};
+use spisor_interface::model::{Command, InstallScope, Message, Model, Session, SessionPlugin};
 use spisor_interface::runtime_client::{
-    CatalogSource, CatalogSourceKind, ConfigPlugin, Places, PluginGroups, RuntimeClient,
+    CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, Places, PluginGroups, RuntimeClient,
     SettingDeclaration, SettingsLayer, WeivelLibraries,
 };
+use spisor_interface::work::Worker;
 use support::Scratch;
 use weivel_rust::host::{DescribedAnswer, Inputs, Members, Tree, Value};
 use weivel_rust::testing::{DescribedLibrary, DescribedLibraryOptions, described_library};
@@ -24,6 +26,14 @@ pub const ACTION: &str = "greet";
 pub const OTHER_ACTION: &str = "wave";
 pub const AVAILABLE_PLUGIN: &str = "fixture-available";
 pub const AVAILABLE_ACTION: &str = "ping";
+pub const LOADER: &str = "fixture-loader";
+pub const LANGUAGE: &str = "fixture-one";
+pub const NATIVE_PLUGIN: &str = "fixture-native";
+/// The action fixture's actions: one answering "hello", one failing with [`FAILURE`], one writing a result that is no
+/// JSON.
+pub const FAILING_ACTION: &str = "fail";
+pub const GARBAGE_ACTION: &str = "garbage";
+pub const FAILURE: &str = "the fixture's action failed";
 
 pub fn weivel() -> WeivelLibraries {
     WeivelLibraries {
@@ -82,6 +92,22 @@ pub fn available_manifest() -> serde_json::Value {
         "api": 1,
         "actions": {
             AVAILABLE_ACTION: {"label": "Ping", "call": {"service": "fixture.available", "method": "ping"}}
+        }
+    })
+}
+
+pub fn native_manifest() -> serde_json::Value {
+    let action = |label: &str, method: &str| json!({"label": label, "call": {"service": "fixture.native", "method": method}});
+    json!({
+        "id": NATIVE_PLUGIN,
+        "version": "1.0.0",
+        "entry": "plugin.bin",
+        "api": 1,
+        "language": LANGUAGE,
+        "actions": {
+            ACTION: action("Greet", ACTION),
+            FAILING_ACTION: action("Fail", FAILING_ACTION),
+            GARBAGE_ACTION: action("Garbage", GARBAGE_ACTION)
         }
     })
 }
@@ -153,25 +179,89 @@ pub struct FixtureHome {
     pub application_home: String,
 }
 
+/// The folder `stage-bundle` would stage the native language host `<LANGUAGE>-host` into, the action fixture its
+/// entry.
+fn staged_language_host(scratch: &Scratch) -> PathBuf {
+    let folder = scratch.0.join("staged").join(format!("{LANGUAGE}-host"));
+    std::fs::create_dir_all(&folder).expect("the staged folder is made");
+    let entry = format!("action_fixture{}", std::env::consts::EXE_SUFFIX);
+    std::fs::copy(
+        support::gathered(&Path::new("action-fixture").join(&entry)),
+        folder.join(&entry),
+    )
+    .expect("the action fixture is staged");
+    let host = json!({
+        "kind": "language-host",
+        "id": format!("{LANGUAGE}-host"),
+        "version": "2.0.0",
+        "language": LANGUAGE,
+        "runtime": "native",
+        "entry": entry
+    });
+    std::fs::write(folder.join("host.json"), host.to_string()).expect("host.json is written");
+    folder
+}
+
+fn runtime_hinted() -> Value {
+    let runtime = support::runtime_library();
+    Value::Struct(Members::from([
+        ("id", text("runtime")),
+        ("version", Value::Text(None)),
+        (
+            "directory",
+            text(
+                &runtime
+                    .parent()
+                    .expect("runtime's folder")
+                    .to_string_lossy(),
+            ),
+        ),
+        ("binary", text(&runtime.to_string_lossy())),
+    ]))
+}
+
 impl FixtureHome {
     /// Lays the home out under a scratch folder named after `name`, the test plugin installed in it.
     pub fn lay_out(name: &str) -> FixtureHome {
+        FixtureHome::lay_out_for("spisor-host", manifest(), name, false)
+    }
+
+    /// Lays out the home of [`LOADER`], its plugin [`NATIVE_PLUGIN`] running its actions in the native layer whose
+    /// host's entry is the library's action fixture.
+    pub fn lay_out_with_actions(name: &str) -> FixtureHome {
+        FixtureHome::lay_out_for(LOADER, native_manifest(), name, true)
+    }
+
+    fn lay_out_for(
+        host_id: &str,
+        manifest: serde_json::Value,
+        name: &str,
+        native_layer: bool,
+    ) -> FixtureHome {
         let scratch = Scratch::new(name);
         let base = scratch.0.join("home");
         std::fs::create_dir_all(&base).expect("the home's base is made");
         let entry = scratch.0.join("index.js");
         std::fs::write(&entry, "").expect("the plugin's entry is written");
         let install = Members::from([
-            ("manifest", Value::Tree(tree(&manifest()))),
+            ("manifest", Value::Tree(tree(&manifest))),
             ("entry_source", text(&entry.to_string_lossy())),
         ]);
-        let argument = Members::from([
+        let mut argument = Members::from([
             ("base", text(&base.to_string_lossy())),
-            ("host_id", text("spisor-host")),
+            ("host_id", text(host_id)),
             ("installs", Value::Array(vec![Value::Struct(install)])),
             ("libraries", Value::Array(Vec::new())),
             ("holder", Value::I64(0)),
         ]);
+        if native_layer {
+            let staged = staged_language_host(&scratch);
+            argument.insert("libraries", Value::Array(vec![runtime_hinted()]));
+            argument.insert(
+                "items",
+                Value::Texts(vec![Some(staged.to_string_lossy().into_owned())]),
+            );
+        }
         let testing = testing();
         let home = answer_of(
             testing
@@ -195,6 +285,43 @@ impl FixtureHome {
             base,
             scratch,
         }
+    }
+
+    /// A worker in this home's environment, on [`LOADER`]'s layer, as a renderer hands one its long work.
+    pub fn worker(&self) -> Worker {
+        Worker {
+            runtime_library: support::runtime_library(),
+            weivel: weivel(),
+            loader: Some(LOADER.to_owned()),
+            environment: self.variables.clone(),
+        }
+    }
+
+    /// The model of [`LOADER`]'s session as C reads it, on the screen of [`NATIVE_PLUGIN`]'s `action` once the worker
+    /// ran it through C's child start and handed back how it ended, as either renderer does.
+    pub fn ran(&self, client: &RuntimeClient, action: &str) -> Model {
+        let session =
+            Session::read(client, &self.variables, Some(LOADER)).expect("the session reads");
+        let mut model = Model::open(client, session).expect("the model opens");
+        let entry = model
+            .navigation
+            .iter()
+            .find(|entry| {
+                entry.kind == EntryKind::Action
+                    && entry.plugin.as_deref() == Some(NATIVE_PLUGIN)
+                    && entry.id == action
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("no action {action}: {:?}", model.navigation));
+        model.update(Message::Open(entry), client);
+        let Command::RunAction(request) = model.update(Message::Run, client) else {
+            panic!(
+                "the action's run asks for no child start: {:?}",
+                model.failure
+            );
+        };
+        model.update(self.worker().action_finished(&request), client);
+        model
     }
 
     /// The session over this home: the test plugin installed, one more available, the places C resolves.

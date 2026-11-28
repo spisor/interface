@@ -18,7 +18,7 @@ use keys::Outcome;
 use crate::command_line::UiRequest;
 use crate::model::{Command, Message, Model, Session};
 use crate::presentation::Editing;
-use crate::runtime_client::RuntimeClient;
+use crate::runtime_client::{RuntimeClient, WeivelLibraries};
 use crate::theme::{ColourDepth, Theme, terminal_scheme};
 use crate::work::{Worker, environment};
 
@@ -41,8 +41,12 @@ struct Context {
 fn take(command: Command, model: &Model, context: &Context) {
     match command {
         Command::None => {}
-        Command::RunAction { .. } => {
-            let _ = context.sender.send(context.worker.action_finished());
+        Command::RunAction(request) => {
+            let worker = context.worker.clone();
+            let sender = context.sender.clone();
+            std::thread::spawn(move || {
+                let _ = sender.send(worker.action_finished(&request));
+            });
         }
         Command::Install(request) => {
             let worker = context.worker.clone();
@@ -119,7 +123,8 @@ fn event_loop(
 /// Draws the session of the request's loader, or spisor-host's own, in this terminal until the user quits.
 pub fn run(request: &UiRequest) -> Result<(), String> {
     let environment = environment();
-    let client = RuntimeClient::open(&request.runtime_library)?;
+    let weivel = WeivelLibraries::beside_the_program()?;
+    let client = RuntimeClient::open_with(&request.runtime_library, &weivel)?;
     let session = Session::read(&client, &environment, request.loader.as_deref())?;
     let mut model = Model::open(&client, session)?;
     if !std::io::stdout().is_terminal() {
@@ -129,6 +134,7 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     let context = Context {
         worker: Worker {
             runtime_library: request.runtime_library.clone(),
+            weivel,
             loader: request.loader.clone(),
             environment,
         },

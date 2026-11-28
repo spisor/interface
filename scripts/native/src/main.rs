@@ -1,16 +1,23 @@
 //! Builds the native siblings the tests load from the library's own CMake project in Release, so the core and the
 //! standard are the very checkouts runtime links, and gathers them into `build/native`: the core's and the standard's
-//! shared libraries at its root, and runtime and runtime-testing each with its declaration beside it in a folder of
-//! its own.
+//! shared libraries at its root, runtime and runtime-testing each with its declaration beside it in a folder of its
+//! own, and the library's action fixture, the native language host entry a test runs an action through.
 
-use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Built {
+    SharedLibrary,
+    Program,
+}
+
 struct BuiltLibrary {
     target: &'static str,
+    built: Built,
     file_stem: &'static str,
     built_under: &'static str,
     gathered_under: &'static str,
@@ -18,9 +25,10 @@ struct BuiltLibrary {
     declaration: Option<&'static str>,
 }
 
-const LIBRARIES: [BuiltLibrary; 4] = [
+const LIBRARIES: [BuiltLibrary; 5] = [
     BuiltLibrary {
         target: "weivel_core_shared",
+        built: Built::SharedLibrary,
         file_stem: "weivel_core",
         built_under: "weivel/core/bin",
         gathered_under: "",
@@ -28,6 +36,7 @@ const LIBRARIES: [BuiltLibrary; 4] = [
     },
     BuiltLibrary {
         target: "weivel_standard_shared",
+        built: Built::SharedLibrary,
         file_stem: "weivel_standard",
         built_under: "weivel/standard/bin",
         gathered_under: "",
@@ -35,6 +44,7 @@ const LIBRARIES: [BuiltLibrary; 4] = [
     },
     BuiltLibrary {
         target: "runtime",
+        built: Built::SharedLibrary,
         file_stem: "runtime",
         built_under: "bin",
         gathered_under: "runtime",
@@ -42,10 +52,19 @@ const LIBRARIES: [BuiltLibrary; 4] = [
     },
     BuiltLibrary {
         target: "runtime_testing",
+        built: Built::SharedLibrary,
         file_stem: "runtime_testing",
         built_under: "bin",
         gathered_under: "runtime-testing",
         declaration: Some("runtime/testing/library.json"),
+    },
+    BuiltLibrary {
+        target: "action_fixture",
+        built: Built::Program,
+        file_stem: "action_fixture",
+        built_under: "bin",
+        gathered_under: "action-fixture",
+        declaration: None,
     },
 ];
 
@@ -100,7 +119,10 @@ fn path_text(path: &Path) -> String {
 }
 
 fn file_name(library: &BuiltLibrary) -> String {
-    format!("{DLL_PREFIX}{}{DLL_SUFFIX}", library.file_stem)
+    match library.built {
+        Built::SharedLibrary => format!("{DLL_PREFIX}{}{DLL_SUFFIX}", library.file_stem),
+        Built::Program => format!("{}{EXE_SUFFIX}", library.file_stem),
+    }
 }
 
 fn find_built(build_directory: &Path, library: &BuiltLibrary) -> Result<PathBuf, String> {

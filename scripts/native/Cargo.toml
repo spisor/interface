@@ -3,5 +3,5 @@ name = "native"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Builds the native siblings the tests load: the core, the standard, runtime and runtime-testing."
+description = "Builds the native siblings the tests load: the core, the standard, runtime, runtime-testing and the action fixture."
 publish = false

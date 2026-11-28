@@ -8,7 +8,7 @@ use weivel_rust::host::Tree;
 
 use crate::runtime_client::{
     CatalogSource, ConfigPlugin, EntryKind, FieldKind, InstallRequest, Installed, NavigationEntry,
-    PluginGroups, Problem, RuntimeClient,
+    PluginGroups, Problem, RunActionRequest, RuntimeClient,
 };
 
 pub use message::{Command, Message};
@@ -21,7 +21,8 @@ pub struct SessionPlugin {
     pub config: ConfigPlugin,
 }
 
-/// Where an install the Plugins screen asks for installs from and into.
+/// Where an install the Plugins screen asks for installs from and into, and the places and environment an action runs
+/// in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallScope {
     pub sources: Vec<CatalogSource>,
@@ -252,11 +253,16 @@ impl Model {
             plugin: plugin.clone(),
             action: action.clone(),
         });
-        Ok(Command::RunAction {
+        let scope = &self.session.install;
+        Ok(Command::RunAction(RunActionRequest {
+            cache: scope.cache.clone(),
+            state: scope.state.clone(),
+            environment: scope.environment.clone(),
+            loader: self.session.host.clone(),
             plugin: plugin.clone(),
             action: action.clone(),
             input: Tree::Record(Vec::new()),
-        })
+        }))
     }
 
     fn install(&mut self, plugin: &str) -> Result<Command, String> {

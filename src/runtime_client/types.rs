@@ -219,3 +219,25 @@ pub struct Installed {
     pub enabled: Vec<String>,
     pub unavailable: Vec<Unavailable>,
 }
+
+/// One declared action to run as a child process C starts: `loader`'s `plugin` running `action` with `input`, in
+/// `environment`, whose places `cache` and `state` are as places' resolve answered them for it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunActionRequest {
+    pub cache: String,
+    pub state: String,
+    pub environment: Vec<(String, String)>,
+    pub loader: String,
+    pub plugin: String,
+    pub action: String,
+    pub input: Tree,
+}
+
+/// How an action's run ended, as processes' run_action answers it: `failure` is none exactly when it exited 0, and
+/// `result` none when the run wrote none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunActionAnswer {
+    pub exit_code: i64,
+    pub result: Option<Tree>,
+    pub failure: Option<String>,
+}

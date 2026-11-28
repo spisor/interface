@@ -299,13 +299,12 @@ fn run_hands_the_renderer_the_declared_action_and_finished_shows_its_result() {
     let client = client();
     let mut model = model_in(&home, &client);
     model.update(Message::Open(action_entry(&model, PLUGIN, ACTION)), &client);
+    let Command::RunAction(request) = model.update(Message::Run, &client) else {
+        panic!("the run asks for no child start: {:?}", model.failure);
+    };
     assert_eq!(
-        model.update(Message::Run, &client),
-        Command::RunAction {
-            plugin: PLUGIN.to_owned(),
-            action: ACTION.to_owned(),
-            input: Tree::Record(Vec::new()),
-        }
+        (request.plugin.as_str(), request.action.as_str()),
+        (PLUGIN, ACTION)
     );
     assert_eq!(
         model.pending,

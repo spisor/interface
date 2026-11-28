@@ -5,7 +5,7 @@ mod fixture_home;
 
 use std::path::PathBuf;
 
-use fixture_home::{ACTION, FixtureHome, PLUGIN, client, support};
+use fixture_home::{ACTION, FAILING_ACTION, FAILURE, FixtureHome, PLUGIN, client, support};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -230,7 +230,7 @@ fn the_action_screen_equals_its_snapshot() {
     model.update(Message::Open(entry), &client);
     assert!(matches!(
         model.update(Message::Run, &client),
-        Command::RunAction { .. }
+        Command::RunAction(_)
     ));
     model.update(
         Message::Finished(Ok(Tree::Text("hello".to_owned()))),
@@ -438,4 +438,27 @@ fn an_empty_home_equals_its_snapshot_and_the_selection_lies_on_its_one_row() {
         })
         .expect("the Plugins row is drawn");
     assert_eq!(selected_rows, vec![plugins_row]);
+}
+
+#[test]
+fn an_action_c_ran_shows_its_result_and_a_failing_one_its_failure() {
+    let home = FixtureHome::lay_out_with_actions("terminal-ran");
+    let client = client();
+    let drawn = |action: &str| {
+        text_of(&buffer_of(
+            &home.ran(&client, action),
+            &Cursor::default(),
+            ColourDepth::TrueColour,
+        ))
+    };
+    let answered = drawn(ACTION);
+    assert!(
+        answered.contains("Result") && answered.contains("hello"),
+        "{answered}"
+    );
+    let failed = drawn(FAILING_ACTION);
+    assert!(
+        failed.contains("Failed") && failed.contains(FAILURE),
+        "{failed}"
+    );
 }
