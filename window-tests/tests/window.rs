@@ -2,6 +2,7 @@
 //! shows, and the messages its buttons send; and, without the harness, that every component C lists and every screen
 //! builds an element.
 
+#[path = "../../tests/fixture_home.rs"]
 mod fixture_home;
 
 use fixture_home::{ACTION, FixtureHome, PLUGIN, client};

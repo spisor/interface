@@ -1,16 +1,28 @@
 mod support;
 
-use std::path::Path;
+use std::env::consts::EXE_SUFFIX;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use spisor_interface::runtime_client::{RuntimeClient, WeivelLibraries};
-use support::{Scratch, program_in, runtime_library};
+use support::{Scratch, core_library, runtime_library, standard_library};
 use weivel_rust::host::{DescribedAnswer, Inputs, Members, Tree, Value};
 use weivel_rust::testing::{DescribedLibraryOptions, described_library};
 
 const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
 const NO_TERMINAL: &str =
     "spisor-interface ui: the terminal interface needs a terminal, and standard output is not one";
+
+/// The program copied into `folder` with the core and the standard beside it, where it looks for them.
+fn program_in(folder: &Path) -> PathBuf {
+    let program = folder.join(format!("spisor-interface{EXE_SUFFIX}"));
+    std::fs::copy(env!("CARGO_BIN_EXE_spisor-interface"), &program).expect("the program is copied");
+    for library in [core_library(), standard_library()] {
+        std::fs::copy(&library, folder.join(library.file_name().unwrap()))
+            .expect("a weivel library is copied");
+    }
+    program
+}
 
 fn text(value: &str) -> Value {
     Value::Text(Some(value.to_owned()))

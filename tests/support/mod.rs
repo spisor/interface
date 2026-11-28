@@ -1,10 +1,15 @@
 #![allow(dead_code)]
 
-use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
+use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::{Path, PathBuf};
 
+/// The folder holding `repo.json`, whichever of the repository's packages the test belongs to.
 pub fn repository_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|folder| folder.join("repo.json").is_file())
+        .expect("the package is inside the repository")
+        .to_path_buf()
 }
 
 pub fn native() -> PathBuf {
@@ -56,15 +61,4 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-/// The program copied into `folder` with the core and the standard beside it, where it looks for them.
-pub fn program_in(folder: &Path) -> PathBuf {
-    let program = folder.join(format!("spisor-interface{EXE_SUFFIX}"));
-    std::fs::copy(env!("CARGO_BIN_EXE_spisor-interface"), &program).expect("the program is copied");
-    for library in [core_library(), standard_library()] {
-        std::fs::copy(&library, folder.join(library.file_name().unwrap()))
-            .expect("a weivel library is copied");
-    }
-    program
 }
