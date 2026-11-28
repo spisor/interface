@@ -1,0 +1,24 @@
+┌ Greet ───────────────────────────────────────────────────────────────────────┐
+│  Plugin      fixture-plugin                                                  │
+│  Action      greet                                                           │
+│                                                                              │
+│  Failed      the run failed                                                  │
+│              its second line                                                 │
+│              its third line                                                  │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│ a toast's first line                                                         │
+│ its second line                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ r run  esc back

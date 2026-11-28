@@ -307,21 +307,49 @@ fn action_lines(
         pair(ACTION_LABEL, action),
         Line::default(),
     ];
-    lines.push(match (result, action_running(model, plugin, action)) {
-        (_, true) => Line::from(painter.span(format!("  {RUNNING}"), Component::Spinner)),
-        (None, false) => Line::from(painter.span(format!("  {NOT_RUN_YET}"), Component::Empty)),
-        (Some(ActionResult::Answered(answer)), false) => Line::from(vec![
-            Span::raw(UNSELECTED_MARKER),
+    match (result, action_running(model, plugin, action)) {
+        (_, true) => lines.push(Line::from(
+            painter.span(format!("  {RUNNING}"), Component::Spinner),
+        )),
+        (None, false) => lines.push(Line::from(
+            painter.span(format!("  {NOT_RUN_YET}"), Component::Empty),
+        )),
+        (Some(ActionResult::Answered(answer)), false) => lines.extend(labelled_lines(
             painter.muted(column(RESULT, 12), Role::Background),
-            painter.span(shown(answer), Component::CodeBlock),
-        ]),
-        (Some(ActionResult::Failed(failure)), false) => Line::from(vec![
-            Span::raw(UNSELECTED_MARKER),
+            &shown(answer),
+            |line| painter.span(line.to_owned(), Component::CodeBlock),
+        )),
+        (Some(ActionResult::Failed(failure)), false) => lines.extend(labelled_lines(
             painter.span(column(FAILED, 12), Component::Error),
-            painter.span(failure.clone(), Component::Text),
-        ]),
-    });
+            failure,
+            |line| painter.span(line.to_owned(), Component::Text),
+        )),
+    }
     lines
+}
+
+/// Each line of `text` as a line of its own, since a ratatui line drops a newline: the first after `label`, the rest
+/// beneath it in the same column.
+fn labelled_lines(
+    label: Span<'static>,
+    text: &str,
+    span: impl Fn(&str) -> Span<'static>,
+) -> Vec<Line<'static>> {
+    let indent = " ".repeat(label.width());
+    let mut label = Some(label);
+    text_lines(text)
+        .into_iter()
+        .map(|line| {
+            let lead = label.take().unwrap_or_else(|| Span::raw(indent.clone()));
+            Line::from(vec![Span::raw(UNSELECTED_MARKER), lead, span(line)])
+        })
+        .collect()
+}
+
+/// `text`'s lines, one empty line for an empty text, so a text always takes at least the one line it was given.
+fn text_lines(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() { vec![""] } else { lines }
 }
 
 fn plugin_lines(painter: &Painter, rows: &[PluginRow], cursor: &Cursor) -> Vec<Line<'static>> {
@@ -421,7 +449,10 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
         ));
     let inner = section.inner(section_area);
     frame.render_widget(section, section_area);
-    let toast_height = u16::from(model.failure.is_some());
+    let toast_lines = model.failure.as_deref().map(text_lines).unwrap_or_default();
+    let toast_height = u16::try_from(toast_lines.len())
+        .unwrap_or(u16::MAX)
+        .min(inner.height);
     let rows_area = Rect {
         height: inner.height.saturating_sub(toast_height),
         ..inner
@@ -443,18 +474,17 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
             .buffer_mut()
             .set_style(row, painter.style_background_only(Role::Selection));
     }
-    if let Some(failure) = &model.failure {
+    if toast_height > 0 {
         let toast_area = Rect {
-            y: inner.y + inner.height - 1,
-            height: 1,
+            y: inner.y + inner.height - toast_height,
+            height: toast_height,
             ..inner
         };
-        frame.render_widget(
-            Paragraph::new(Line::from(
-                painter.span(format!(" {failure}"), Component::Toast),
-            )),
-            toast_area,
-        );
+        let shown_lines: Vec<Line<'static>> = toast_lines
+            .iter()
+            .map(|line| Line::from(painter.span(format!(" {line}"), Component::Toast)))
+            .collect();
+        frame.render_widget(Paragraph::new(shown_lines), toast_area);
     }
     frame.render_widget(
         Paragraph::new(Line::from(

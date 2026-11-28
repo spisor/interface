@@ -243,6 +243,35 @@ fn the_action_screen_equals_its_snapshot() {
 }
 
 #[test]
+fn a_failure_of_several_lines_is_drawn_one_line_beneath_another() {
+    let home = FixtureHome::lay_out("snapshot-action-failure");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    let entry = model
+        .navigation
+        .iter()
+        .find(|entry| entry.kind == EntryKind::Action && entry.id == ACTION)
+        .cloned()
+        .expect("the action is listed");
+    model.update(Message::Open(entry), &client);
+    assert!(matches!(
+        model.update(Message::Run, &client),
+        Command::RunAction(_)
+    ));
+    model.update(
+        Message::Finished(Err(
+            "the run failed\nits second line\r\nits third line".to_owned()
+        )),
+        &client,
+    );
+    model.failure = Some("a toast's first line\nits second line".to_owned());
+    assert_snapshot(
+        "action-failure-lines",
+        &buffer_of(&model, &Cursor::default(), ColourDepth::TrueColour),
+    );
+}
+
+#[test]
 fn the_plugins_screen_equals_its_snapshot() {
     let home = FixtureHome::lay_out("snapshot-plugins");
     let client = client();
