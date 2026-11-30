@@ -4,12 +4,17 @@
 
 use crate::work::Actions;
 
-/// Ends the process the way a signal's own handling would have, once its actions are stopped: on POSIX with 128 and
-/// the signal's number; on Windows the console's own handling ends it when the handler returns.
+/// Ends the process as the signal's own handling would have, once its actions are stopped, so a parent sees it killed
+/// by that signal: on POSIX by the signal's default action; on Windows by the console's own handling once the handler
+/// returns.
 pub fn end_after(signal: i32) {
-    if cfg!(unix) {
+    #[cfg(unix)]
+    {
+        let _ = signal_hook::low_level::emulate_default_handler(signal);
         std::process::exit(128 + signal);
     }
+    #[cfg(not(unix))]
+    let _ = signal;
 }
 
 #[cfg(unix)]
@@ -26,9 +31,16 @@ mod system {
         let mut signals = Signals::new([SIGHUP, SIGINT, SIGQUIT, SIGTERM])
             .map_err(|error| format!("the terminal's signals could not be taken: {error}"))?;
         std::thread::spawn(move || {
-            if let Some(signal) = signals.forever().next() {
+            let mut signalled = signals.forever();
+            let Some(first) = signalled.next() else {
+                return;
+            };
+            std::thread::spawn(move || {
                 actions.stop_all();
-                then(signal);
+                then(first);
+            });
+            if let Some(again) = signalled.next() {
+                super::end_after(again);
             }
         });
         Ok(())

@@ -182,7 +182,7 @@ fn quitting_waits_for_a_run_whose_worker_has_not_started_it_yet() {
     let client = client();
     let actions = Actions::default();
     let (mut model, request) = home.running(&client, HANG_ACTION);
-    let stop = actions.start();
+    let started = actions.start();
     let stopped = stopping_all(&actions);
     assert!(
         stopped.recv_timeout(Duration::from_millis(500)).is_err(),
@@ -191,7 +191,7 @@ fn quitting_waits_for_a_run_whose_worker_has_not_started_it_yet() {
     let worker = home.worker();
     let (sender, run) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(worker.action_finished(&request, &stop));
+        let _ = sender.send(worker.action_finished(&request, started));
     });
     in_time(&home, &stopped, "the quit's return");
     model.update(answered(&home, &run), &client);
@@ -204,12 +204,12 @@ fn a_cancel_requested_before_the_child_starts_stops_it_as_it_starts() {
     let client = client();
     let actions = Actions::default();
     let (mut model, request) = home.running(&client, HANG_ACTION);
-    let stop = actions.start();
+    let started = actions.start();
     actions.cancel_all();
     let worker = home.worker();
     let (sender, run) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(worker.action_finished(&request, &stop));
+        let _ = sender.send(worker.action_finished(&request, started));
     });
     model.update(answered(&home, &run), &client);
     assert_cancelled(&model);
@@ -229,4 +229,53 @@ fn a_cancel_with_nothing_running_is_refused() {
         "{:?}",
         model.failure
     );
+}
+
+#[test]
+fn a_run_whose_worker_never_starts_it_does_not_hold_up_a_quit() {
+    let home = FixtureHome::lay_out_with_actions("action-never-started");
+    let actions = Actions::default();
+    drop(actions.start());
+    in_time(&home, &stopping_all(&actions), "the quit's return");
+}
+
+/// A quit already waiting on `held`, a run no worker has answered yet, so it keeps waiting while the test goes on.
+fn quitting_while_held(actions: &Actions) -> Receiver<()> {
+    let stopped = stopping_all(actions);
+    assert!(
+        stopped.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the quit returned while a run was unanswered"
+    );
+    stopped
+}
+
+#[test]
+fn an_action_started_while_quitting_is_cancelled_as_its_child_starts() {
+    let home = FixtureHome::lay_out_with_actions("action-started-quitting");
+    let client = client();
+    let actions = Actions::default();
+    let held = actions.start();
+    let stopped = quitting_while_held(&actions);
+    let (mut model, request) = home.running(&client, HANG_ACTION);
+    let run = home.run_on_a_worker(&request, &actions);
+    model.update(answered(&home, &run), &client);
+    assert_cancelled(&model);
+    drop(held);
+    in_time(&home, &stopped, "the quit's return");
+}
+
+#[test]
+fn quitting_waits_for_an_action_started_after_it_began() {
+    let home = FixtureHome::lay_out_with_actions("action-started-later");
+    let actions = Actions::default();
+    let held = actions.start();
+    let stopped = quitting_while_held(&actions);
+    let later = actions.start();
+    drop(held);
+    assert!(
+        stopped.recv_timeout(Duration::from_millis(500)).is_err(),
+        "the quit returned while a run started after it was unanswered"
+    );
+    drop(later);
+    in_time(&home, &stopped, "the quit's return");
 }

@@ -23,13 +23,17 @@ fn signal_this_process() {
 #[cfg(windows)]
 fn signal_this_process() {
     use windows_sys::Win32::System::Console::CTRL_CLOSE_EVENT;
-    std::thread::spawn(|| {
-        assert_eq!(
-            spisor_interface::signals::console_event(CTRL_CLOSE_EVENT),
-            0,
-            "the console's own handling still ends the process"
-        );
+    let (sender, handled) = channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(spisor_interface::signals::console_event(CTRL_CLOSE_EVENT));
     });
+    assert_eq!(
+        handled
+            .recv_timeout(PATIENCE)
+            .expect("the routine returned"),
+        0,
+        "the console's own handling still ends the process"
+    );
 }
 
 #[test]

@@ -167,9 +167,9 @@ impl Window {
             Command::None => Task::none(),
             Command::RunAction(request) => {
                 let worker = self.worker.clone();
-                let stop = self.actions.start();
+                let started = self.actions.start();
                 Task::perform(
-                    async move { worker.action_finished(&request, &stop) },
+                    async move { worker.action_finished(&request, started) },
                     Message::Model,
                 )
             }
@@ -276,10 +276,24 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
             environment,
         },
     );
+    stop_actions_on_signal(window.actions().clone(), end_after)?;
+    run_until_closed(window, show)
+}
+
+/// `show`'s answer for `window`, once every action the window started was stopped.
+pub fn run_until_closed(
+    window: Window,
+    show: impl FnOnce(Window) -> Result<(), String>,
+) -> Result<(), String> {
     let actions = window.actions().clone();
-    stop_actions_on_signal(actions.clone(), end_after)?;
+    let ran = show(window);
+    actions.stop_all();
+    ran
+}
+
+fn show(window: Window) -> Result<(), String> {
     let prepared = Cell::new(Some(window));
-    let ran = iced::application(
+    iced::application(
         move || {
             let window = prepared.take().expect("the window boots once");
             (
@@ -296,7 +310,5 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
         iced::system::theme_changes().map(|mode| Message::System(window_scheme(mode)))
     })
     .run()
-    .map_err(|error| format!("the window could not be run: {error}"));
-    actions.stop_all();
-    ran
+    .map_err(|error| format!("the window could not be run: {error}"))
 }

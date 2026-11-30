@@ -320,7 +320,7 @@ impl FixtureHome {
     pub fn ran(&self, client: &RuntimeClient, action: &str) -> Model {
         let (mut model, request) = self.running(client, action);
         let actions = Actions::default();
-        let finished = self.worker().action_finished(&request, &actions.start());
+        let finished = self.worker().action_finished(&request, actions.start());
         model.update(finished, client);
         model
     }
@@ -335,9 +335,9 @@ impl FixtureHome {
         let (sender, receiver) = channel();
         let worker = self.worker();
         let request = request.clone();
-        let stop = actions.start();
+        let started = actions.start();
         std::thread::spawn(move || {
-            let _ = sender.send(worker.action_finished(&request, &stop));
+            let _ = sender.send(worker.action_finished(&request, started));
         });
         receiver
     }

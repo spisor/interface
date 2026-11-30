@@ -5,7 +5,9 @@
 #[path = "../../tests/fixture_home.rs"]
 mod fixture_home;
 
-use fixture_home::{ACTION, FAILING_ACTION, FAILURE, FixtureHome, PLUGIN, client, support};
+use fixture_home::{
+    ACTION, FAILING_ACTION, FAILURE, FixtureHome, HANG_ACTION, PATIENCE, PLUGIN, client, support,
+};
 use iced_test::{Simulator, simulator};
 use spisor_interface::components::Component;
 use spisor_interface::model::{
@@ -16,7 +18,7 @@ use spisor_interface::runtime_client::{
     EntryKind, Environment, NavigationEntry, Problem, RuntimeClient,
 };
 use spisor_interface::theme::{Scheme, Theme};
-use spisor_interface::window::{Message, Typing, Window, component, view};
+use spisor_interface::window::{Message, Typing, Window, component, run_until_closed, view};
 use spisor_interface::work::Worker;
 use weivel_rust::host::Tree;
 
@@ -428,4 +430,56 @@ fn a_running_action_offers_cancel_and_shows_its_cancel() {
         &Typing::default(),
         &["Cancelled", "the action was cancelled", "Run"],
     );
+}
+
+/// A window over the session of the loader whose action hangs, its run already asked for and started on a worker
+/// under the window's own actions, as the window's task starts it.
+fn window_running_a_hung_action(
+    home: &FixtureHome,
+) -> (
+    Window,
+    std::sync::mpsc::Receiver<ModelMessage>,
+    fixture_home::HungProcesses,
+) {
+    let (model, request) = home.running(&client(), HANG_ACTION);
+    let window = Window::new(model, client(), home.worker());
+    let run = home.run_on_a_worker(&request, window.actions());
+    let hung = home.hung_processes();
+    (window, run, hung)
+}
+
+#[test]
+fn the_window_requests_a_running_action_s_cancel_when_the_user_cancels_it() {
+    let home = FixtureHome::lay_out_with_actions("window-cancel-run");
+    let (mut window, run, hung) = window_running_a_hung_action(&home);
+    let _ = window.update(Message::Model(ModelMessage::Cancel));
+    let finished = run
+        .recv_timeout(PATIENCE)
+        .expect("the run answered once the window took the cancel");
+    assert!(
+        matches!(
+            &finished,
+            ModelMessage::Finished(ActionResult::Cancelled(_))
+        ),
+        "{finished:?}"
+    );
+    assert!(hung.all_stopped(), "still running: {:?}", hung.0);
+}
+
+#[test]
+fn the_window_returns_only_once_a_running_action_was_stopped() {
+    let home = FixtureHome::lay_out_with_actions("window-close-run");
+    let (window, _run, hung) = window_running_a_hung_action(&home);
+    let (closed, returned) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = closed.send(run_until_closed(window, |window| {
+            drop(window);
+            Ok(())
+        }));
+    });
+    returned
+        .recv_timeout(PATIENCE)
+        .expect("the window returned")
+        .expect("the window ran");
+    assert!(hung.all_stopped(), "still running: {:?}", hung.0);
 }

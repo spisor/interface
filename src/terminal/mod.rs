@@ -6,6 +6,7 @@ pub mod keys;
 
 use std::io::IsTerminal;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ratatui::DefaultTerminal;
@@ -34,33 +35,44 @@ pub struct Cursor {
     pub editing: Option<Editing>,
 }
 
-struct Context {
-    worker: Worker,
-    sender: Sender<Message>,
-    actions: Actions,
+/// The terminal's long work: each command run on a thread of its own, its answer sent back to the event loop.
+#[derive(Clone)]
+pub struct Work {
+    pub worker: Worker,
+    pub sender: Sender<Message>,
+    pub actions: Actions,
 }
 
-fn take(command: Command, model: &Model, context: &Context) {
-    match command {
-        Command::None => {}
-        Command::RunAction(request) => {
-            let worker = context.worker.clone();
-            let sender = context.sender.clone();
-            let stop = context.actions.start();
-            std::thread::spawn(move || {
-                let _ = sender.send(worker.action_finished(&request, &stop));
-            });
-        }
-        Command::CancelAction => context.actions.cancel_all(),
-        Command::Install(request) => {
-            let worker = context.worker.clone();
-            let sender = context.sender.clone();
-            let before = model.session().clone();
-            std::thread::spawn(move || {
-                let _ = sender.send(worker.installed(&request, before));
-            });
+impl Work {
+    pub fn take(&self, command: Command, model: &Model) {
+        match command {
+            Command::None => {}
+            Command::RunAction(request) => {
+                let worker = self.worker.clone();
+                let sender = self.sender.clone();
+                let started = self.actions.start();
+                std::thread::spawn(move || {
+                    let _ = sender.send(worker.action_finished(&request, started));
+                });
+            }
+            Command::CancelAction => self.actions.cancel_all(),
+            Command::Install(request) => {
+                let worker = self.worker.clone();
+                let sender = self.sender.clone();
+                let before = model.session().clone();
+                std::thread::spawn(move || {
+                    let _ = sender.send(worker.installed(&request, before));
+                });
+            }
         }
     }
+}
+
+/// `session`'s answer, once every action `work` started was stopped.
+pub fn run_until_quit<T>(work: &Work, session: impl FnOnce() -> T) -> T {
+    let ran = session();
+    work.actions.stop_all();
+    ran
 }
 
 fn dispatch(
@@ -68,21 +80,22 @@ fn dispatch(
     model: &mut Model,
     cursor: &mut Cursor,
     client: &RuntimeClient,
-    context: &Context,
+    work: &Work,
 ) {
     if matches!(message, Message::Open(_) | Message::Back) {
         *cursor = Cursor::default();
     }
     let command = model.update(message, client);
-    take(command, model, context);
+    work.take(command, model);
 }
 
 fn event_loop(
     terminal: &mut DefaultTerminal,
     model: &mut Model,
     client: &RuntimeClient,
-    context: &Context,
+    work: &Work,
     receiver: &Receiver<Message>,
+    screen: &Mutex<()>,
 ) -> Result<(), String> {
     let depth = ColourDepth::of_terminal(model.session().no_color, |name| std::env::var_os(name));
     let system = terminal_scheme(|name| std::env::var_os(name));
@@ -97,11 +110,14 @@ fn event_loop(
             themed = Some((model.preferences.0.clone(), theme));
         }
         let theme = themed.as_ref().expect("the theme was just chosen").1;
-        terminal
-            .draw(|frame| draw(frame, model, &cursor, &theme, depth))
-            .map_err(|error| format!("the terminal could not be drawn: {error}"))?;
+        {
+            let _drawing = screen.lock().unwrap_or_else(PoisonError::into_inner);
+            terminal
+                .draw(|frame| draw(frame, model, &cursor, &theme, depth))
+                .map_err(|error| format!("the terminal could not be drawn: {error}"))?;
+        }
         while let Ok(message) = receiver.try_recv() {
-            dispatch(message, model, &mut cursor, client, context);
+            dispatch(message, model, &mut cursor, client, work);
         }
         if !event::poll(POLL_INTERVAL)
             .map_err(|error| format!("the terminal's events could not be read: {error}"))?
@@ -119,7 +135,7 @@ fn event_loop(
         match keys::handle(key, model, &mut cursor) {
             Outcome::Nothing => {}
             Outcome::Quit => return Ok(()),
-            Outcome::Send(message) => dispatch(message, model, &mut cursor, client, context),
+            Outcome::Send(message) => dispatch(message, model, &mut cursor, client, work),
         }
     }
 }
@@ -136,11 +152,16 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     }
     let (sender, receiver) = channel();
     let actions = Actions::default();
-    stop_actions_on_signal(actions.clone(), |signal| {
+    let screen = Arc::new(Mutex::new(()));
+    let restored_by_the_signal = Arc::clone(&screen);
+    stop_actions_on_signal(actions.clone(), move |signal| {
+        let _drawing = restored_by_the_signal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         ratatui::restore();
         end_after(signal);
     })?;
-    let context = Context {
+    let work = Work {
         worker: Worker {
             runtime_library: request.runtime_library.clone(),
             weivel,
@@ -154,8 +175,17 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
         ratatui::restore();
         format!("the terminal could not be set up: {error}")
     })?;
-    let outcome = event_loop(&mut terminal, &mut model, &client, &context, &receiver);
-    ratatui::restore();
-    context.actions.stop_all();
-    outcome
+    run_until_quit(&work, || {
+        let outcome = event_loop(
+            &mut terminal,
+            &mut model,
+            &client,
+            &work,
+            &receiver,
+            &screen,
+        );
+        let _drawing = screen.lock().unwrap_or_else(PoisonError::into_inner);
+        ratatui::restore();
+        outcome
+    })
 }
