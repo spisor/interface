@@ -322,7 +322,10 @@ fn run_hands_the_renderer_the_declared_action_and_finished_shows_its_result() {
         "{:?}",
         model.failure
     );
-    model.update(Message::Finished(Ok(text("hello"))), &client);
+    model.update(
+        Message::Finished(ActionResult::Answered(text("hello"))),
+        &client,
+    );
     assert_eq!(model.pending, None);
     assert_eq!(
         action_result(&model),
@@ -344,7 +347,10 @@ fn a_result_shows_only_on_the_action_that_ran() {
         Message::Open(action_entry(&model, PLUGIN, OTHER_ACTION)),
         &client,
     );
-    model.update(Message::Finished(Ok(text("hello"))), &client);
+    model.update(
+        Message::Finished(ActionResult::Answered(text("hello"))),
+        &client,
+    );
     assert_eq!(model.pending, None);
     assert_eq!(action_result(&model), None);
 }
@@ -433,7 +439,7 @@ fn an_action_that_failed_shows_why_on_its_screen() {
     model.update(Message::Open(entry(&model, EntryKind::Action)), &client);
     model.update(Message::Run, &client);
     model.update(
-        Message::Finished(Err("the action threw".to_owned())),
+        Message::Finished(ActionResult::Failed("the action threw".to_owned())),
         &client,
     );
     assert_eq!(

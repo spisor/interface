@@ -124,6 +124,7 @@ impl Model {
             }
             Message::Save => self.save(client).map(|()| Command::None),
             Message::Run => self.run(),
+            Message::Cancel => self.cancel(),
             Message::Install { plugin } => self.install(&plugin),
             Message::Finished(result) => self.finish(result).map(|()| Command::None),
             Message::Installed { result, session } => self
@@ -267,6 +268,13 @@ impl Model {
         }))
     }
 
+    fn cancel(&self) -> Result<Command, String> {
+        match &self.pending {
+            Some(Pending::Action { .. }) => Ok(Command::CancelAction),
+            _ => Err("no action is running to cancel".to_owned()),
+        }
+    }
+
     fn install(&mut self, plugin: &str) -> Result<Command, String> {
         let Screen::Plugins { rows, .. } = &self.screen else {
             return Err("only the Plugins screen installs anything".to_owned());
@@ -292,9 +300,9 @@ impl Model {
         }))
     }
 
-    fn finish(&mut self, finished: Result<Tree, String>) -> Result<(), String> {
+    fn finish(&mut self, finished: ActionResult) -> Result<(), String> {
         let Some(Pending::Action { plugin, action }) = self.pending.as_ref() else {
-            return finished.map(|_| ());
+            return unshown(finished);
         };
         let ran = (plugin.clone(), action.clone());
         self.pending = None;
@@ -305,13 +313,10 @@ impl Model {
                 result,
                 ..
             } if ran.0 == *shown && ran.1 == *shown_action => {
-                *result = Some(match finished {
-                    Ok(answer) => ActionResult::Answered(answer),
-                    Err(failure) => ActionResult::Failed(failure),
-                });
+                *result = Some(finished);
                 Ok(())
             }
-            _ => finished.map(|_| ()),
+            _ => unshown(finished),
         }
     }
 
@@ -344,6 +349,14 @@ impl Model {
             )),
             None => Ok(()),
         }
+    }
+}
+
+/// A run's end when no screen shows it: what it said when it did not answer.
+fn unshown(finished: ActionResult) -> Result<(), String> {
+    match finished {
+        ActionResult::Answered(_) => Ok(()),
+        ActionResult::Failed(said) | ActionResult::Cancelled(said) => Err(said),
     }
 }
 

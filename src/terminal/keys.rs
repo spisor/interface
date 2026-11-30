@@ -6,7 +6,8 @@ use weivel_rust::host::Tree;
 use super::Cursor;
 use crate::model::{Field, Message, Model, Redacted, Screen};
 use crate::presentation::{
-    Editing, current_value, editing_text, flipped, navigation_rows, typed_value,
+    Editing, current_value, editing_text, flipped, navigation_rows, shows_a_running_action,
+    typed_value,
 };
 use crate::runtime_client::FieldKind;
 
@@ -26,6 +27,7 @@ pub fn hints(model: &Model, cursor: &Cursor) -> &'static str {
     match model.screen {
         Screen::Navigation => "up/down move  enter open  q quit",
         Screen::Settings { .. } => "up/down move  enter change  s save  esc back",
+        Screen::Action { .. } if shows_a_running_action(model) => "c cancel  esc back",
         Screen::Action { .. } => "r run  esc back",
         Screen::Plugins { .. } => "up/down move  i install  esc back",
     }
@@ -144,6 +146,9 @@ pub fn handle(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
             .map_or(Outcome::Nothing, |field| change(field, cursor)),
         (Screen::Settings { .. }, KeyCode::Char('s')) => Outcome::Send(Message::Save),
         (Screen::Action { .. }, KeyCode::Char('r')) => Outcome::Send(Message::Run),
+        (Screen::Action { .. }, KeyCode::Char('c')) if shows_a_running_action(model) => {
+            Outcome::Send(Message::Cancel)
+        }
         (Screen::Plugins { rows, .. }, KeyCode::Char('i')) => {
             rows.get(cursor.selected).map_or(Outcome::Nothing, |row| {
                 Outcome::Send(Message::Install {

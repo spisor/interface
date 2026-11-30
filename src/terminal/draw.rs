@@ -10,10 +10,11 @@ use super::{Cursor, keys};
 use crate::components::Component;
 use crate::model::{ActionResult, Field, Model, Screen};
 use crate::presentation::{
-    ACTION_LABEL, CANNOT_BE_DRAWN, DEFAULT_NOTE, Editing, FAILED, NO_PLUGIN_LISTED, NO_SETTINGS,
-    NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK, STATE_LABEL,
-    UNAVAILABLE, UNSAVED, action_running, entry_kind_name, entry_title, field_kind_name,
-    field_label, field_value, navigation_rows, nothing_enabled, shown, state_name, title_of,
+    ACTION_LABEL, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, Editing, FAILED, NO_PLUGIN_LISTED,
+    NO_SETTINGS, NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK,
+    STATE_LABEL, UNAVAILABLE, UNSAVED, action_running, entry_kind_name, entry_title,
+    field_kind_name, field_label, field_value, navigation_rows, nothing_enabled, shown, state_name,
+    title_of,
 };
 use crate::runtime_client::{FieldKind, PluginRow, Problem};
 use crate::theme::{ColourDepth, Role, Theme};
@@ -322,6 +323,11 @@ fn action_lines(
         (Some(ActionResult::Failed(failure)), false) => lines.extend(labelled_lines(
             painter.span(column(FAILED, 12), Component::Error),
             failure,
+            |line| painter.span(line.to_owned(), Component::Text),
+        )),
+        (Some(ActionResult::Cancelled(said)), false) => lines.extend(labelled_lines(
+            painter.span(column(CANCELLED, 12), Component::Unavailable),
+            said,
             |line| painter.span(line.to_owned(), Component::Text),
         )),
     }

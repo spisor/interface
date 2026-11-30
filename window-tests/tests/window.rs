@@ -9,7 +9,7 @@ use fixture_home::{ACTION, FAILING_ACTION, FAILURE, FixtureHome, PLUGIN, client,
 use iced_test::{Simulator, simulator};
 use spisor_interface::components::Component;
 use spisor_interface::model::{
-    Command, FieldValue, Message as ModelMessage, Model, Redacted, Screen,
+    ActionResult, Command, FieldValue, Message as ModelMessage, Model, Redacted, Screen,
 };
 use spisor_interface::presentation::{SECRET_MASK, field_value};
 use spisor_interface::runtime_client::{
@@ -220,7 +220,7 @@ fn the_action_screen_shows_its_title_its_labels_and_the_result() {
     ));
     assert_shows(&model, &Typing::default(), &["Running..."]);
     model.update(
-        ModelMessage::Finished(Ok(Tree::Text("hello".to_owned()))),
+        ModelMessage::Finished(ActionResult::Answered(Tree::Text("hello".to_owned()))),
         &client,
     );
     assert_shows(&model, &Typing::default(), &["Result", "hello"]);
@@ -399,5 +399,33 @@ fn an_action_c_ran_shows_its_result_and_a_failing_one_its_failure() {
         &home.ran(&client, FAILING_ACTION),
         &Typing::default(),
         &["Failed", FAILURE],
+    );
+}
+
+#[test]
+fn a_running_action_offers_cancel_and_shows_its_cancel() {
+    let home = FixtureHome::lay_out("window-action-cancel");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    open(&mut model, &client, EntryKind::Action, Some(ACTION));
+    assert_never_shows(&model, &Typing::default(), "Cancel");
+    model.update(ModelMessage::Run, &client);
+    assert_never_shows(&model, &Typing::default(), "Run");
+    let theme = Theme::new(Scheme::Light, None);
+    let typing = Typing::default();
+    let mut ui = simulator(view(&model, &typing, &theme));
+    ui.click("Cancel").expect("the cancel is shown");
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert_eq!(messages, vec![Message::Model(ModelMessage::Cancel)]);
+    model.update(
+        ModelMessage::Finished(ActionResult::Cancelled(
+            "the action was cancelled".to_owned(),
+        )),
+        &client,
+    );
+    assert_shows(
+        &model,
+        &Typing::default(),
+        &["Cancelled", "the action was cancelled", "Run"],
     );
 }

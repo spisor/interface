@@ -3,12 +3,15 @@
 
 mod fixture_home;
 
+use std::sync::mpsc::Receiver;
+
 use fixture_home::{
-    ACTION, FAILING_ACTION, FAILURE, FixtureHome, GARBAGE_ACTION, LOADER, NATIVE_PLUGIN, client,
-    real_places_snapshot,
+    ACTION, FAILING_ACTION, FAILURE, FixtureHome, GARBAGE_ACTION, HANG_ACTION, LOADER,
+    NATIVE_PLUGIN, PATIENCE, client, real_places_snapshot,
 };
 use spisor_interface::model::{ActionResult, Command, Message, Model, Screen, Session};
-use spisor_interface::runtime_client::EntryKind;
+use spisor_interface::runtime_client::{EntryKind, RuntimeClient};
+use spisor_interface::work::Actions;
 use weivel_rust::host::Tree;
 
 fn action_result(model: &Model) -> Option<ActionResult> {
@@ -89,5 +92,98 @@ fn a_run_c_refuses_shows_c_s_reason() {
         failure.starts_with("run_action answered ")
             && failure.contains("could not be read as JSON"),
         "{failure}"
+    );
+}
+
+fn answered(run: &Receiver<Message>) -> Message {
+    run.recv_timeout(PATIENCE)
+        .expect("the run answered once its cancel was requested")
+}
+
+fn assert_cancelled(model: &Model) {
+    assert_eq!(model.pending, None);
+    let Some(ActionResult::Cancelled(said)) = action_result(model) else {
+        panic!("the run shows no cancel: {:?}", model.screen);
+    };
+    assert!(said.contains("cancelled"), "{said}");
+}
+
+fn results_left(home: &FixtureHome, client: &RuntimeClient) -> usize {
+    let state = client
+        .places(&home.variables)
+        .expect("the places resolve")
+        .state;
+    std::fs::read_dir(std::path::Path::new(&state).join("results"))
+        .map(|entries| entries.count())
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_user_s_cancel_stops_a_hung_action_and_everything_it_started_and_shows_it_was_cancelled() {
+    let home = FixtureHome::lay_out_with_actions("action-cancel");
+    let client = client();
+    let actions = Actions::default();
+    let (mut model, request) = home.running(&client, HANG_ACTION);
+    let run = home.run_on_a_worker(&request, &actions);
+    let hung = home.hung_processes();
+    assert_eq!(
+        model.update(Message::Cancel, &client),
+        Command::CancelAction
+    );
+    assert!(
+        model.pending.is_some(),
+        "the run is pending until it answers"
+    );
+    actions.cancel_all();
+    model.update(answered(&run), &client);
+    assert_cancelled(&model);
+    assert!(hung.all_stopped(), "still running: {:?}", hung.0);
+}
+
+#[test]
+fn quitting_returns_only_once_every_running_action_was_stopped_and_answered() {
+    let home = FixtureHome::lay_out_with_actions("action-quit");
+    let client = client();
+    let actions = Actions::default();
+    let (mut model, request) = home.running(&client, HANG_ACTION);
+    let run = home.run_on_a_worker(&request, &actions);
+    let hung = home.hung_processes();
+    actions.stop_all();
+    assert_eq!(results_left(&home, &client), 0);
+    assert!(hung.all_stopped(), "still running: {:?}", hung.0);
+    model.update(answered(&run), &client);
+    assert_cancelled(&model);
+}
+
+#[test]
+fn a_cancel_requested_before_the_child_starts_stops_it_as_it_starts() {
+    let home = FixtureHome::lay_out_with_actions("action-cancel-early");
+    let client = client();
+    let actions = Actions::default();
+    let (mut model, request) = home.running(&client, HANG_ACTION);
+    let stop = actions.start();
+    actions.cancel_all();
+    let worker = home.worker();
+    let (sender, run) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(worker.action_finished(&request, &stop));
+    });
+    model.update(answered(&run), &client);
+    assert_cancelled(&model);
+}
+
+#[test]
+fn a_cancel_with_nothing_running_is_refused() {
+    let home = FixtureHome::lay_out_with_actions("action-cancel-idle");
+    let client = client();
+    let mut model = home.ran(&client, ACTION);
+    assert_eq!(model.update(Message::Cancel, &client), Command::None);
+    assert!(
+        model
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("no action is running")),
+        "{:?}",
+        model.failure
     );
 }

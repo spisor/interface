@@ -11,7 +11,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier};
-use spisor_interface::model::{Command, Message, Model, Pending, Redacted, Screen};
+use spisor_interface::model::{ActionResult, Command, Message, Model, Pending, Redacted, Screen};
 use spisor_interface::presentation::{Editing, navigation_rows};
 use spisor_interface::runtime_client::{
     EntryKind, FieldKind, NavigationEntry, Problem, RuntimeClient,
@@ -233,7 +233,7 @@ fn the_action_screen_equals_its_snapshot() {
         Command::RunAction(_)
     ));
     model.update(
-        Message::Finished(Ok(Tree::Text("hello".to_owned()))),
+        Message::Finished(ActionResult::Answered(Tree::Text("hello".to_owned()))),
         &client,
     );
     assert_snapshot(
@@ -259,8 +259,8 @@ fn a_failure_of_several_lines_is_drawn_one_line_beneath_another() {
         Command::RunAction(_)
     ));
     model.update(
-        Message::Finished(Err(
-            "the run failed\nits second line\r\nits third line".to_owned()
+        Message::Finished(ActionResult::Failed(
+            "the run failed\nits second line\r\nits third line".to_owned(),
         )),
         &client,
     );
@@ -489,5 +489,46 @@ fn an_action_c_ran_shows_its_result_and_a_failing_one_its_failure() {
     assert!(
         failed.contains("Failed") && failed.contains(FAILURE),
         "{failed}"
+    );
+}
+
+#[test]
+fn a_running_action_is_cancelled_with_c_and_its_cancel_equals_its_snapshot() {
+    let home = FixtureHome::lay_out("snapshot-action-cancelled");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    let entry = model
+        .navigation
+        .iter()
+        .find(|entry| entry.kind == EntryKind::Action && entry.id == ACTION)
+        .cloned()
+        .expect("the action is listed");
+    model.update(Message::Open(entry), &client);
+    let mut cursor = Cursor::default();
+    assert_eq!(
+        handle(key(KeyCode::Char('c')), &model, &mut cursor),
+        Outcome::Nothing
+    );
+    assert!(matches!(
+        model.update(Message::Run, &client),
+        Command::RunAction(_)
+    ));
+    assert_snapshot(
+        "action-running",
+        &buffer_of(&model, &cursor, ColourDepth::TrueColour),
+    );
+    assert_eq!(
+        handle(key(KeyCode::Char('c')), &model, &mut cursor),
+        Outcome::Send(Message::Cancel)
+    );
+    model.update(
+        Message::Finished(ActionResult::Cancelled(
+            "the action was cancelled".to_owned(),
+        )),
+        &client,
+    );
+    assert_snapshot(
+        "action-cancelled",
+        &buffer_of(&model, &cursor, ColourDepth::TrueColour),
     );
 }

@@ -19,8 +19,9 @@ use crate::command_line::UiRequest;
 use crate::model::{Command, Message, Model, Session};
 use crate::presentation::Editing;
 use crate::runtime_client::{RuntimeClient, WeivelLibraries};
+use crate::signals::{end_after, stop_actions_on_signal};
 use crate::theme::{ColourDepth, Theme, terminal_scheme};
-use crate::work::{Worker, environment};
+use crate::work::{Actions, Worker, environment};
 
 pub const NO_TERMINAL: &str =
     "the terminal interface needs a terminal, and standard output is not one";
@@ -36,6 +37,7 @@ pub struct Cursor {
 struct Context {
     worker: Worker,
     sender: Sender<Message>,
+    actions: Actions,
 }
 
 fn take(command: Command, model: &Model, context: &Context) {
@@ -44,10 +46,12 @@ fn take(command: Command, model: &Model, context: &Context) {
         Command::RunAction(request) => {
             let worker = context.worker.clone();
             let sender = context.sender.clone();
+            let stop = context.actions.start();
             std::thread::spawn(move || {
-                let _ = sender.send(worker.action_finished(&request));
+                let _ = sender.send(worker.action_finished(&request, &stop));
             });
         }
+        Command::CancelAction => context.actions.cancel_all(),
         Command::Install(request) => {
             let worker = context.worker.clone();
             let sender = context.sender.clone();
@@ -131,6 +135,11 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
         return Err(NO_TERMINAL.to_owned());
     }
     let (sender, receiver) = channel();
+    let actions = Actions::default();
+    stop_actions_on_signal(actions.clone(), |signal| {
+        ratatui::restore();
+        end_after(signal);
+    })?;
     let context = Context {
         worker: Worker {
             runtime_library: request.runtime_library.clone(),
@@ -139,6 +148,7 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
             environment,
         },
         sender,
+        actions,
     };
     let mut terminal = ratatui::try_init().map_err(|error| {
         ratatui::restore();
@@ -146,5 +156,6 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     })?;
     let outcome = event_loop(&mut terminal, &mut model, &client, &context, &receiver);
     ratatui::restore();
+    context.actions.stop_all();
     outcome
 }

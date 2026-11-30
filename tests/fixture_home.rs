@@ -8,15 +8,18 @@
 pub mod support;
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::process::Command as Process;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::json;
 use spisor_interface::model::{Command, InstallScope, Message, Model, Session, SessionPlugin};
+use spisor_interface::runtime_client::RunActionRequest;
 use spisor_interface::runtime_client::{
     CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, Environment, Places, PluginGroups,
     RuntimeClient, SettingDeclaration, SettingsLayer, WeivelLibraries,
 };
-use spisor_interface::work::Worker;
+use spisor_interface::work::{Actions, Worker};
 use support::Scratch;
 use weivel_rust::host::{DescribedAnswer, Inputs, Members, Tree, Value};
 use weivel_rust::testing::{DescribedLibrary, DescribedLibraryOptions, described_library};
@@ -30,9 +33,10 @@ pub const LOADER: &str = "fixture-loader";
 pub const LANGUAGE: &str = "fixture-one";
 pub const NATIVE_PLUGIN: &str = "fixture-native";
 /// The action fixture's actions: one answering "hello", one failing with [`FAILURE`], one writing a result that is no
-/// JSON.
+/// JSON, and one that starts a grandchild and never exits, both writing their pids to [`FixtureHome::pids`].
 pub const FAILING_ACTION: &str = "fail";
 pub const GARBAGE_ACTION: &str = "garbage";
+pub const HANG_ACTION: &str = "hang";
 pub const FAILURE: &str = "the fixture's action failed";
 
 pub fn weivel() -> WeivelLibraries {
@@ -107,7 +111,8 @@ pub fn native_manifest() -> serde_json::Value {
         "actions": {
             ACTION: action("Greet", ACTION),
             FAILING_ACTION: action("Fail", FAILING_ACTION),
-            GARBAGE_ACTION: action("Garbage", GARBAGE_ACTION)
+            GARBAGE_ACTION: action("Garbage", GARBAGE_ACTION),
+            HANG_ACTION: action("Hang", HANG_ACTION)
         }
     })
 }
@@ -172,11 +177,16 @@ fn answer_of(
     answer.clone()
 }
 
+/// How long a test waits on a child process before it fails rather than hangs.
+pub const PATIENCE: Duration = Duration::from_secs(60);
+
 pub struct FixtureHome {
     pub scratch: Scratch,
     pub base: PathBuf,
     pub variables: Vec<(String, String)>,
     pub application_home: String,
+    /// Where the action fixture's hung child and grandchild write their pids.
+    pub pids: PathBuf,
 }
 
 /// The folder `stage-bundle` would stage the native language host `<LANGUAGE>-host` into, the action fixture its
@@ -279,9 +289,17 @@ impl FixtureHome {
         let Some(Value::Text(Some(application_home))) = home.get("home") else {
             panic!("the home names no application home");
         };
+        let pids = scratch.0.join("pids");
+        std::fs::create_dir_all(&pids).expect("the pids folder is made");
+        let mut variables: Vec<(String, String)> = variables.iter().map(variable_of).collect();
+        variables.push((
+            "SPISOR_FIXTURE_PIDS".to_owned(),
+            pids.to_string_lossy().into_owned(),
+        ));
         FixtureHome {
-            variables: variables.iter().map(variable_of).collect(),
+            variables,
             application_home: application_home.clone(),
+            pids,
             base,
             scratch,
         }
@@ -300,6 +318,53 @@ impl FixtureHome {
     /// The model of [`LOADER`]'s session as C reads it, on the screen of [`NATIVE_PLUGIN`]'s `action` once the worker
     /// ran it through C's child start and handed back how it ended, as either renderer does.
     pub fn ran(&self, client: &RuntimeClient, action: &str) -> Model {
+        let (mut model, request) = self.running(client, action);
+        let actions = Actions::default();
+        let finished = self.worker().action_finished(&request, &actions.start());
+        model.update(finished, client);
+        model
+    }
+
+    /// `request` run on a worker thread under a stop `actions` hands out, as a renderer runs it, its answer sent on the
+    /// receiver.
+    pub fn run_on_a_worker(
+        &self,
+        request: &RunActionRequest,
+        actions: &Actions,
+    ) -> Receiver<Message> {
+        let (sender, receiver) = channel();
+        let worker = self.worker();
+        let request = request.clone();
+        let stop = actions.start();
+        std::thread::spawn(move || {
+            let _ = sender.send(worker.action_finished(&request, &stop));
+        });
+        receiver
+    }
+
+    /// The pids the hung action's child and grandchild wrote, once both have.
+    pub fn hung_processes(&self) -> HungProcesses {
+        let started = Instant::now();
+        let read = |name: &str| {
+            std::fs::read_to_string(self.pids.join(name))
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+        };
+        loop {
+            if let (Some(child), Some(grandchild)) = (read("child"), read("grandchild")) {
+                return HungProcesses(vec![child, grandchild]);
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "the hung action's child and grandchild wrote no pids to {}",
+                self.pids.display()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The model of [`LOADER`]'s session on the screen of [`NATIVE_PLUGIN`]'s `action`, its run asked for.
+    pub fn running(&self, client: &RuntimeClient, action: &str) -> (Model, RunActionRequest) {
         let session =
             Session::read(client, &self.variables, Some(LOADER)).expect("the session reads");
         let mut model = Model::open(client, session).expect("the model opens");
@@ -320,8 +385,7 @@ impl FixtureHome {
                 model.failure
             );
         };
-        model.update(self.worker().action_finished(&request), client);
-        model
+        (model, request)
     }
 
     /// The session over this home: the test plugin installed, one more available, the places C resolves.
@@ -448,4 +512,53 @@ pub fn real_places_snapshot() -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Whether a process with `pid` is still running.
+pub fn process_alive(pid: u32) -> bool {
+    if cfg!(windows) {
+        let listed = Process::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .expect("tasklist runs");
+        String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{pid}\""))
+    } else {
+        Process::new("kill")
+            .args(["-0", &pid.to_string()])
+            .output()
+            .expect("kill runs")
+            .status
+            .success()
+    }
+}
+
+/// The hung action's child and grandchild, killed when dropped so a test that fails leaves neither running.
+pub struct HungProcesses(pub Vec<u32>);
+
+impl HungProcesses {
+    /// Whether every one has stopped, given a while for the system to take it away.
+    pub fn all_stopped(&self) -> bool {
+        let started = Instant::now();
+        while self.0.iter().any(|pid| process_alive(*pid)) {
+            if started.elapsed() > Duration::from_secs(10) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
+}
+
+impl Drop for HungProcesses {
+    fn drop(&mut self) {
+        for pid in &self.0 {
+            let _ = if cfg!(windows) {
+                Process::new("taskkill")
+                    .args(["/F", "/PID", &pid.to_string()])
+                    .output()
+            } else {
+                Process::new("kill").args(["-9", &pid.to_string()]).output()
+            };
+        }
+    }
 }

@@ -252,13 +252,14 @@ pub struct RunActionRequest {
     pub input: Tree,
 }
 
-/// How an action's run ended, as processes' run_action answers it: `failure` is none exactly when it exited 0, and
-/// `result` none when the run wrote none.
+/// How an action's run ended, as processes' run_action answers it: `failure` is none exactly when it exited 0,
+/// `result` none when the run wrote none, and `cancelled` whether its cancel stopped it, `failure` then saying so.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunActionAnswer {
     pub exit_code: i64,
     pub result: Option<Tree>,
     pub failure: Option<String>,
+    pub cancelled: bool,
 }
 
 #[cfg(test)]

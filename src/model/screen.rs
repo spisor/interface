@@ -35,11 +35,12 @@ pub struct Field {
     pub edited: bool,
 }
 
-/// How a declared action's run ended.
+/// How a declared action's run ended; a cancelled one with what C said of its stop.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ActionResult {
     Answered(Tree),
     Failed(String),
+    Cancelled(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

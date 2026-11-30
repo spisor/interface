@@ -5,6 +5,7 @@ pub mod components;
 pub mod model;
 pub mod presentation;
 pub mod runtime_client;
+pub mod signals;
 pub mod terminal;
 pub mod theme;
 pub mod window;

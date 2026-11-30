@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use weivel_rust::core::CoreBinary;
 use weivel_rust::host::{
-    BoundDefinition, DescribedAnswer, DescribedCallError, Host, HostOptions, Inputs, Members, Tree,
-    Value,
+    BoundDefinition, DescribedAnswer, DescribedCallError, DescribedHandle, Host, HostOptions,
+    Inputs, Members, Tree, Value,
 };
 use weivel_rust::standard::Standard;
 
@@ -183,6 +183,27 @@ fn texts_value(texts: &[String]) -> Value {
 
 fn trees_value(trees: &[Tree]) -> Value {
     Value::Tree(Tree::List(trees.to_vec()))
+}
+
+/// A cancel processes opened, which stops the run it is given from any thread. It must be dropped before the client
+/// that opened it.
+#[derive(Debug, Clone)]
+pub struct Cancel {
+    processes: BoundDefinition,
+    handle: DescribedHandle,
+}
+
+impl Cancel {
+    /// Stops the run holding the cancel, its child and every process the child started, before it returns; a run
+    /// given it later stops as soon as its child starts.
+    pub fn request(&self) -> Result<(), String> {
+        RuntimeClient::answered(
+            &self.processes,
+            "request_cancel",
+            &Inputs::from([("cancel".to_owned(), Value::Handle(self.handle.clone()))]),
+        )
+        .map(|_| ())
+    }
 }
 
 /// runtime, loaded on a host of the client's own until the client is dropped.
@@ -537,8 +558,26 @@ impl RuntimeClient {
         installed_of(&answer)
     }
 
-    /// Runs the request's action as a child process C starts, waiting until it exits.
-    pub fn run_action(&self, request: &RunActionRequest) -> Result<RunActionAnswer, String> {
+    /// A cancel to give [`RuntimeClient::run_action`].
+    pub fn open_cancel(&self) -> Result<Cancel, String> {
+        let processes = &self.services.processes;
+        match RuntimeClient::answered(processes, "open_cancel", &Inputs::new())? {
+            Some(Value::Handle(handle)) => Ok(Cancel {
+                processes: processes.clone(),
+                handle,
+            }),
+            other => Err(format!(
+                "processes.open_cancel answered no cancel but {other:?}"
+            )),
+        }
+    }
+
+    /// Runs the request's action as a child process C starts, waiting until it exits or `cancel` stops it.
+    pub fn run_action(
+        &self,
+        request: &RunActionRequest,
+        cancel: &Cancel,
+    ) -> Result<RunActionAnswer, String> {
         let input = request
             .input
             .to_json()
@@ -554,6 +593,7 @@ impl RuntimeClient {
                 ("plugin", text_value(&request.plugin)),
                 ("action", text_value(&request.action)),
                 ("input", text_value(&input)),
+                ("cancel", Value::Handle(cancel.handle.clone())),
             ])),
         )?;
         let exit_code = match answer.get("exit_code") {
@@ -568,6 +608,7 @@ impl RuntimeClient {
             exit_code,
             result: tree(&answer, "result"),
             failure: optional_text(&answer, "failure"),
+            cancelled: flag(&answer, "cancelled")?,
         })
     }
 }

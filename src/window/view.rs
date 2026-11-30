@@ -10,11 +10,11 @@ use super::{Message, Typing};
 use crate::components::Component;
 use crate::model::{self, ActionResult, Field, Model, Redacted, Screen};
 use crate::presentation::{
-    ACTION_LABEL, CANNOT_BE_DRAWN, DEFAULT_NOTE, FAILED, NO_PLUGIN_LISTED, NO_SETTINGS,
+    ACTION_LABEL, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, FAILED, NO_PLUGIN_LISTED, NO_SETTINGS,
     NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK, STATE_LABEL,
     UNAVAILABLE, UNSAVED, action_running, current_value, editing_text, entry_kind_name,
     entry_title, field_kind_name, field_label, field_value, flipped, navigation_rows,
-    nothing_enabled, shown, state_name, title_of,
+    nothing_enabled, shown, shows_a_running_action, state_name, title_of,
 };
 use crate::runtime_client::{FieldKind, PluginRow, Problem};
 use crate::theme::{FONT_SIZES, RADII, Rgb, Role, SPACING, Theme};
@@ -22,6 +22,7 @@ use crate::theme::{FONT_SIZES, RADII, Rgb, Role, SPACING, Theme};
 pub const BACK: &str = "Back";
 pub const SAVE: &str = "Save";
 pub const RUN: &str = "Run";
+pub const CANCEL: &str = "Cancel";
 pub const INSTALL: &str = "Install";
 pub const CLEAR: &str = "Clear";
 
@@ -478,6 +479,12 @@ fn action<'a>(
         ]
         .spacing(spacing(2))
         .into(),
+        (Some(ActionResult::Cancelled(said)), false) => row![
+            painter.component(Component::Unavailable, CANCELLED),
+            painter.component(Component::Text, said.as_str()),
+        ]
+        .spacing(spacing(2))
+        .into(),
     };
     column![
         pair(
@@ -533,11 +540,15 @@ fn plugins<'a>(painter: Painter, rows: &'a [PluginRow]) -> Column<'a, Message> {
 }
 
 /// The buttons the screen takes, as the terminal's footer lists its keys.
-fn controls<'a>(painter: Painter, screen: &Screen) -> Row<'a, Message> {
+fn controls<'a>(painter: Painter, model: &Model) -> Row<'a, Message> {
     let back = || painter.labelled_button(BACK, model_message(model::Message::Back));
-    let buttons = match screen {
+    let buttons = match &model.screen {
         Screen::Navigation => Row::new(),
         Screen::Settings { .. } => row![painter.labelled_button(SAVE, Message::Save), back()],
+        Screen::Action { .. } if shows_a_running_action(model) => row![
+            painter.labelled_button(CANCEL, model_message(model::Message::Cancel)),
+            back()
+        ],
         Screen::Action { .. } => row![
             painter.labelled_button(RUN, model_message(model::Message::Run)),
             back()
@@ -571,7 +582,7 @@ pub fn view<'a>(model: &'a Model, typing: &'a Typing, theme: &Theme) -> Element<
     if let Some(failure) = &model.failure {
         page = page.push(painter.component(Component::Toast, failure.as_str()));
     }
-    page = page.push(controls(painter, &model.screen));
+    page = page.push(controls(painter, model));
     let background = painter.colour(Role::Background);
     container(scrollable(page))
         .width(Length::Fill)

@@ -22,6 +22,7 @@ pub const NOT_RUN_YET: &str = "Not run yet.";
 pub const RUNNING: &str = "Running...";
 pub const RESULT: &str = "Result";
 pub const FAILED: &str = "Failed";
+pub const CANCELLED: &str = "Cancelled";
 pub const PLUGIN_LABEL: &str = "Plugin";
 pub const ACTION_LABEL: &str = "Action";
 pub const STATE_LABEL: &str = "State";
@@ -234,6 +235,14 @@ pub fn typed_value(kind: FieldKind, buffer: &str) -> Result<Tree, String> {
             })
             .collect::<Result<Vec<_>, String>>()
             .map(Tree::Record),
+    }
+}
+
+/// Whether the screen shows the action running, so it offers the action's cancel rather than its run.
+pub fn shows_a_running_action(model: &Model) -> bool {
+    match &model.screen {
+        Screen::Action { plugin, action, .. } => action_running(model, plugin, action),
+        _ => false,
     }
 }
 

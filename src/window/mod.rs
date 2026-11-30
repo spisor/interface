@@ -13,8 +13,9 @@ use crate::command_line::UiRequest;
 use crate::model::{self, Command, Model, Redacted, Screen, Session};
 use crate::presentation::{Editing, typed_value};
 use crate::runtime_client::{RuntimeClient, WeivelLibraries};
+use crate::signals::{end_after, stop_actions_on_signal};
 use crate::theme::{Role, Scheme, Theme};
-use crate::work::{Worker, environment};
+use crate::work::{Actions, Worker, environment};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
@@ -127,6 +128,7 @@ pub struct Window {
     model: Model,
     client: RuntimeClient,
     worker: Worker,
+    actions: Actions,
     typing: Typing,
     system: Scheme,
     theme: Theme,
@@ -138,6 +140,7 @@ impl Window {
             model,
             client,
             worker,
+            actions: Actions::default(),
             typing: Typing::default(),
             system: Scheme::Dark,
             theme: Theme::new(Scheme::Dark, None),
@@ -150,6 +153,11 @@ impl Window {
         &self.model
     }
 
+    /// The actions the window's workers run, which a quit stops.
+    pub fn actions(&self) -> &Actions {
+        &self.actions
+    }
+
     fn rethemed(&mut self) {
         self.theme = Theme::of_preferences(&self.model.preferences.0, self.system);
     }
@@ -159,10 +167,15 @@ impl Window {
             Command::None => Task::none(),
             Command::RunAction(request) => {
                 let worker = self.worker.clone();
+                let stop = self.actions.start();
                 Task::perform(
-                    async move { worker.action_finished(&request) },
+                    async move { worker.action_finished(&request, &stop) },
                     Message::Model,
                 )
+            }
+            Command::CancelAction => {
+                self.actions.cancel_all();
+                Task::none()
             }
             Command::Install(request) => {
                 let worker = self.worker.clone();
@@ -263,8 +276,10 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
             environment,
         },
     );
+    let actions = window.actions().clone();
+    stop_actions_on_signal(actions.clone(), end_after)?;
     let prepared = Cell::new(Some(window));
-    iced::application(
+    let ran = iced::application(
         move || {
             let window = prepared.take().expect("the window boots once");
             (
@@ -281,5 +296,7 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
         iced::system::theme_changes().map(|mode| Message::System(window_scheme(mode)))
     })
     .run()
-    .map_err(|error| format!("the window could not be run: {error}"))
+    .map_err(|error| format!("the window could not be run: {error}"));
+    actions.stop_all();
+    ran
 }
