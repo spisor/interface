@@ -138,7 +138,6 @@ impl Actions {
         stop
     }
 
-    /// Requests every running action's cancel.
     pub fn cancel_all(&self) {
         for stop in self.running().iter() {
             stop.request();

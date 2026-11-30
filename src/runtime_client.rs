@@ -558,7 +558,6 @@ impl RuntimeClient {
         installed_of(&answer)
     }
 
-    /// A cancel to give [`RuntimeClient::run_action`].
     pub fn open_cancel(&self) -> Result<Cancel, String> {
         let processes = &self.services.processes;
         match RuntimeClient::answered(processes, "open_cancel", &Inputs::new())? {

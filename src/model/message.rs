@@ -14,7 +14,6 @@ pub enum Message {
     },
     Save,
     Run,
-    /// The user's cancel of the action running.
     Cancel,
     Install {
         plugin: String,

@@ -8,10 +8,12 @@ and the `weivel_core` and `weivel_standard` shared libraries beside it.
 
 The `ui` word reads the session C answers for the loader it is given (or spisor-host's own) and shows the navigation,
 a plugin's settings, an action and the Plugins screen, in the terminal, refusing when its output is no terminal, or
-with `--window` in a window. Running an action asks `runtime`'s child start for it on a worker thread and shows the
-result or the failure C answers. The component enum is generated at build time from `runtime`'s
-`ui.h` at the commit `repo.json` pins, and every renderer matches it without a wildcard, so a component C adds fails
-the build until it is drawn. Every colour comes from one token file, `theme/tokens.json`, through a role, in
+with `--window` in a window. Running an action asks `runtime`'s child start for it on a worker thread, with a cancel,
+and shows the result or the failure C answers. The user's cancel, a quit and a terminal's signal (SIGHUP, SIGINT,
+SIGQUIT or SIGTERM; a console's Ctrl+C, Ctrl+Break or close) each request it, and the interface ends only once every
+running action was stopped: a POSIX action leads a process group of its own, so the signal never reaches it. The
+component enum is generated at build time from `runtime`'s `ui.h` at the commit `repo.json` pins, and every renderer
+matches it without a wildcard, so a component C adds fails the build until it is drawn. Every colour comes from one token file, `theme/tokens.json`, through a role, in
 truecolour, the 256 or the 16 colour palette, or none at all when the session C answers says `NO_COLOR` asks for none.
 
 ## What it is not
