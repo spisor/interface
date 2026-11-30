@@ -46,9 +46,10 @@ fn a_terminal_signal_stops_every_running_action_before_the_interface_ends() {
     })
     .expect("the signals are taken");
     signal_this_process();
-    signalled
-        .recv_timeout(PATIENCE)
-        .expect("the interface ends once the actions are stopped");
+    if signalled.recv_timeout(PATIENCE).is_err() {
+        drop(hung);
+        panic!("the interface did not end once its actions were stopped");
+    }
     assert!(hung.all_stopped(), "still running: {:?}", hung.0);
     let finished = run.recv_timeout(PATIENCE).expect("the run answered");
     assert!(

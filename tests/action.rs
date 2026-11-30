@@ -96,9 +96,17 @@ fn a_run_c_refuses_shows_c_s_reason() {
     );
 }
 
-fn answered(run: &Receiver<Message>) -> Message {
-    run.recv_timeout(PATIENCE)
-        .expect("the run answered once its cancel was requested")
+/// What `waited` received in time; else the hung action's processes are killed, so the failing test leaves none
+/// running, and it fails naming `what`.
+fn in_time<T>(home: &FixtureHome, waited: &Receiver<T>, what: &str) -> T {
+    waited.recv_timeout(PATIENCE).unwrap_or_else(|_| {
+        drop(home.hung_processes());
+        panic!("{what} did not happen in time")
+    })
+}
+
+fn answered(home: &FixtureHome, run: &Receiver<Message>) -> Message {
+    in_time(home, run, "the run's answer once its cancel was requested")
 }
 
 fn assert_cancelled(model: &Model) {
@@ -136,7 +144,7 @@ fn a_user_s_cancel_stops_a_hung_action_and_everything_it_started_and_shows_it_wa
         "the run is pending until it answers"
     );
     actions.cancel_all();
-    model.update(answered(&run), &client);
+    model.update(answered(&home, &run), &client);
     assert_cancelled(&model);
     assert!(hung.all_stopped(), "still running: {:?}", hung.0);
 }
@@ -161,12 +169,10 @@ fn quitting_stops_every_running_action_before_it_returns() {
     let (mut model, request) = home.running(&client, HANG_ACTION);
     let run = home.run_on_a_worker(&request, &actions);
     let hung = home.hung_processes();
-    stopping_all(&actions)
-        .recv_timeout(PATIENCE)
-        .expect("the quit returned");
+    in_time(&home, &stopping_all(&actions), "the quit's return");
     assert!(hung.all_stopped(), "still running: {:?}", hung.0);
     assert_eq!(results_left(&home, &client), 0);
-    model.update(answered(&run), &client);
+    model.update(answered(&home, &run), &client);
     assert_cancelled(&model);
 }
 
@@ -183,9 +189,12 @@ fn quitting_waits_for_a_run_whose_worker_has_not_started_it_yet() {
         "the quit returned before the run answered"
     );
     let worker = home.worker();
-    let finished = std::thread::spawn(move || worker.action_finished(&request, &stop));
-    stopped.recv_timeout(PATIENCE).expect("the quit returned");
-    model.update(finished.join().expect("the worker answered"), &client);
+    let (sender, run) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(worker.action_finished(&request, &stop));
+    });
+    in_time(&home, &stopped, "the quit's return");
+    model.update(answered(&home, &run), &client);
     assert_cancelled(&model);
 }
 
@@ -202,7 +211,7 @@ fn a_cancel_requested_before_the_child_starts_stops_it_as_it_starts() {
     std::thread::spawn(move || {
         let _ = sender.send(worker.action_finished(&request, &stop));
     });
-    model.update(answered(&run), &client);
+    model.update(answered(&home, &run), &client);
     assert_cancelled(&model);
 }
 
