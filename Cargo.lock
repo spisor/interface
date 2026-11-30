@@ -3053,7 +3053,6 @@ dependencies = [
 [[package]]
 name = "weivel-rust"
 version = "0.1.0"
-source = "git+https://github.com/weivel/rust?rev=b27c07d7ce9f31abe163da4237511dd26e60638f#b27c07d7ce9f31abe163da4237511dd26e60638f"
 
 [[package]]
 name = "winapi"

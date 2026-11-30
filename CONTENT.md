@@ -25,7 +25,9 @@ replaces it by being chosen in spisor-host's settings.
 `rust-toolchain.toml` pins the toolchain, which rustup acquires on the first `cargo` call, so rustup, CMake 3.19 or
 later and a C compiler are the prerequisites. `repo.json` pins `weivel/rust`, `spisor/library` and the library's own
 siblings by commit, read from `siblings/rust`, `siblings/library` and `siblings/library/siblings/<name>`; CI checks
-them out there, and locally each is a clone of, or a link to, a checkout at the pinned commit.
+them out there, and locally each is a clone of, or a link to, a checkout at the pinned commit. Cargo builds
+`weivel-rust` from `siblings/rust`, so the commit `repo.json` pins is the one compiled, and the `install_pins` test runs
+the library's `cmake/check_install_pins.cmake` over these pins, the one check every install answers to.
 
 With `CARGO_TARGET_DIR=build/cargo`, `cargo run -p native` builds the library's `runtime`, `runtime-testing` and action
 fixture and the core and standard they link, in Release, into `build/native`, and `cargo test --workspace --locked` then runs every
