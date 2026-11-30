@@ -4,6 +4,7 @@
 mod fixture_home;
 
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use fixture_home::{
     ACTION, FAILING_ACTION, FAILURE, FixtureHome, GARBAGE_ACTION, HANG_ACTION, LOADER,
@@ -140,18 +141,51 @@ fn a_user_s_cancel_stops_a_hung_action_and_everything_it_started_and_shows_it_wa
     assert!(hung.all_stopped(), "still running: {:?}", hung.0);
 }
 
+/// `actions`' stop_all on a thread of its own, its return sent on the receiver, so a stop that never returns fails the
+/// test rather than hanging it.
+fn stopping_all(actions: &Actions) -> Receiver<()> {
+    let (sender, stopped) = std::sync::mpsc::channel();
+    let actions = actions.clone();
+    std::thread::spawn(move || {
+        actions.stop_all();
+        let _ = sender.send(());
+    });
+    stopped
+}
+
 #[test]
-fn quitting_returns_only_once_every_running_action_was_stopped_and_answered() {
+fn quitting_stops_every_running_action_before_it_returns() {
     let home = FixtureHome::lay_out_with_actions("action-quit");
     let client = client();
     let actions = Actions::default();
     let (mut model, request) = home.running(&client, HANG_ACTION);
     let run = home.run_on_a_worker(&request, &actions);
     let hung = home.hung_processes();
-    actions.stop_all();
-    assert_eq!(results_left(&home, &client), 0);
+    stopping_all(&actions)
+        .recv_timeout(PATIENCE)
+        .expect("the quit returned");
     assert!(hung.all_stopped(), "still running: {:?}", hung.0);
+    assert_eq!(results_left(&home, &client), 0);
     model.update(answered(&run), &client);
+    assert_cancelled(&model);
+}
+
+#[test]
+fn quitting_waits_for_a_run_whose_worker_has_not_started_it_yet() {
+    let home = FixtureHome::lay_out_with_actions("action-quit-early");
+    let client = client();
+    let actions = Actions::default();
+    let (mut model, request) = home.running(&client, HANG_ACTION);
+    let stop = actions.start();
+    let stopped = stopping_all(&actions);
+    assert!(
+        stopped.recv_timeout(Duration::from_millis(500)).is_err(),
+        "the quit returned before the run answered"
+    );
+    let worker = home.worker();
+    let finished = std::thread::spawn(move || worker.action_finished(&request, &stop));
+    stopped.recv_timeout(PATIENCE).expect("the quit returned");
+    model.update(finished.join().expect("the worker answered"), &client);
     assert_cancelled(&model);
 }
 

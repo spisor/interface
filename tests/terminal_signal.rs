@@ -19,14 +19,17 @@ fn signal_this_process() {
     assert!(sent.success());
 }
 
+/// The console calls its routine on a thread of its own, as this does.
 #[cfg(windows)]
 fn signal_this_process() {
     use windows_sys::Win32::System::Console::CTRL_CLOSE_EVENT;
-    assert_eq!(
-        spisor_interface::signals::console_event(CTRL_CLOSE_EVENT),
-        0,
-        "the console's own handling still ends the process"
-    );
+    std::thread::spawn(|| {
+        assert_eq!(
+            spisor_interface::signals::console_event(CTRL_CLOSE_EVENT),
+            0,
+            "the console's own handling still ends the process"
+        );
+    });
 }
 
 #[test]
