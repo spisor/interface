@@ -358,6 +358,22 @@ fn text_lines(text: &str) -> Vec<&str> {
     if lines.is_empty() { vec![""] } else { lines }
 }
 
+/// The failure's lines a toast of at most `limit` rows shows: every line when they fit, else the first `limit - 1` and
+/// a last counting the lines cut, so the screen the failure reports on keeps the rest of the section.
+fn toast_lines(failure: &str, limit: usize) -> Vec<String> {
+    let lines = text_lines(failure);
+    if lines.len() <= limit {
+        return lines.into_iter().map(str::to_owned).collect();
+    }
+    let shown = limit - 1;
+    let mut kept: Vec<String> = lines[..shown]
+        .iter()
+        .map(|line| (*line).to_owned())
+        .collect();
+    kept.push(format!("{} more lines", lines.len() - shown));
+    kept
+}
+
 fn plugin_lines(painter: &Painter, rows: &[PluginRow], cursor: &Cursor) -> Vec<Line<'static>> {
     let mut lines = vec![Line::from(vec![
         Span::raw(UNSELECTED_MARKER),
@@ -455,7 +471,11 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
         ));
     let inner = section.inner(section_area);
     frame.render_widget(section, section_area);
-    let toast_lines = model.failure.as_deref().map(text_lines).unwrap_or_default();
+    let toast_lines = model
+        .failure
+        .as_deref()
+        .map(|failure| toast_lines(failure, usize::from(inner.height / 2).max(1)))
+        .unwrap_or_default();
     let toast_height = u16::try_from(toast_lines.len())
         .unwrap_or(u16::MAX)
         .min(inner.height);

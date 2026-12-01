@@ -271,6 +271,38 @@ fn a_failure_of_several_lines_is_drawn_one_line_beneath_another() {
     );
 }
 
+/// A failure longer than half the section's rows is cut to that half, so the screen it reports on stays in view.
+#[test]
+fn a_long_failure_toast_takes_at_most_half_the_section_and_counts_the_lines_it_cut() {
+    let home = FixtureHome::lay_out("snapshot-long-toast");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    let without = text_of(&buffer_of(
+        &model,
+        &Cursor::default(),
+        ColourDepth::TrueColour,
+    ));
+    model.failure = Some(
+        (1..=40)
+            .map(|number| format!("line {number}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let with = text_of(&buffer_of(
+        &model,
+        &Cursor::default(),
+        ColourDepth::TrueColour,
+    ));
+    let rows_without: Vec<&str> = without.lines().collect();
+    let rows_with: Vec<&str> = with.lines().collect();
+    let inner = usize::from(HEIGHT) - 3;
+    let kept = inner - inner / 2;
+    assert_eq!(rows_with[1..=kept], rows_without[1..=kept]);
+    assert!(rows_with[kept + 1].starts_with("│ line 1 "), "{with}");
+    assert!(rows_with[inner - 1].starts_with("│ line 9 "), "{with}");
+    assert!(rows_with[inner].starts_with("│ 31 more lines "), "{with}");
+}
+
 #[test]
 fn the_plugins_screen_equals_its_snapshot() {
     let home = FixtureHome::lay_out("snapshot-plugins");
