@@ -176,6 +176,30 @@ fn at_16_colours_every_role_maps_to_one_of_the_16() {
     }
 }
 
+/// A status or accent text in muted text's colour reads as de-emphasised, the opposite of what it says.
+#[test]
+fn at_16_colours_no_status_or_accent_text_takes_muted_text_s_colour() {
+    for accent in Theme::accents() {
+        for scheme in Scheme::ALL {
+            let theme = Theme::new(scheme, Some(accent));
+            let muted = theme.terminal_colour(Role::TextMuted, ColourDepth::Ansi16);
+            for role in [
+                Role::AccentText,
+                Role::SuccessText,
+                Role::WarningText,
+                Role::DangerText,
+            ] {
+                assert_ne!(
+                    theme.terminal_colour(role, ColourDepth::Ansi16),
+                    muted,
+                    "{} ({scheme:?}, accent {accent})",
+                    role.name()
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn at_256_colours_every_role_maps_to_a_palette_index_every_terminal_agrees_on() {
     for scheme in Scheme::ALL {
