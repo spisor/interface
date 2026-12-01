@@ -132,8 +132,18 @@ fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
         },
         &client,
     );
+    let routes = model
+        .read_json(r#"{"opus": [{"provider": "alpha", "model": "claude-opus"}]}"#)
+        .expect("the text is JSON");
+    model.update(
+        Message::Edit {
+            field: "routes".to_owned(),
+            value: Redacted(routes),
+        },
+        &client,
+    );
     let cursor = Cursor {
-        selected: 2,
+        selected: 3,
         editing: None,
     };
     let buffer = buffer_of(&model, &cursor, ColourDepth::TrueColour);

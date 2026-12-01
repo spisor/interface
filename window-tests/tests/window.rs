@@ -129,7 +129,7 @@ fn the_settings_screen_shows_its_title_and_every_label_and_never_a_secret() {
                 .expect("every field is labelled")
         })
         .collect();
-    assert_eq!(labels, ["Greeting", "Loud", "Token"]);
+    assert_eq!(labels, ["Greeting", "Loud", "Routes", "Token"]);
     let mut shown = vec!["Settings", "hello"];
     shown.extend(labels.iter().map(String::as_str));
     assert_shows(&model, &Typing::default(), &shown);

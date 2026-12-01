@@ -402,7 +402,8 @@ fn field_input<'a>(painter: Painter, field: &'a Field, typing: &'a Typing) -> El
         | FieldKind::MultiChoice
         | FieldKind::Path
         | FieldKind::List
-        | FieldKind::KeyValue => {
+        | FieldKind::KeyValue
+        | FieldKind::Structured => {
             let value = typing
                 .of(key)
                 .map_or_else(|| editing_text(field), |editing| editing.buffer.clone());

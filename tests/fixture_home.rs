@@ -69,6 +69,11 @@ pub fn tree(json: &serde_json::Value) -> Tree {
     }
 }
 
+/// The shape the fixture's structured setting declares: each name's chain of a provider and a model.
+pub fn routes_shape() -> serde_json::Value {
+    json!({"record": {"list": {"fields": {"provider": "non-empty-text", "model": "non-empty-text"}, "required": ["provider", "model"]}}})
+}
+
 pub fn manifest() -> serde_json::Value {
     json!({
         "id": PLUGIN,
@@ -79,7 +84,8 @@ pub fn manifest() -> serde_json::Value {
         "settings": {
             "greeting": {"type": "text", "label": "Greeting"},
             "loud": {"type": "toggle", "label": "Loud", "layer": "portable"},
-            "token": {"type": "secret", "label": "Token"}
+            "token": {"type": "secret", "label": "Token"},
+            "routes": {"type": "structured", "label": "Routes", "shape": routes_shape()}
         },
         "actions": {
             ACTION: {"label": "Greet", "call": {"service": "fixture.greeter", "method": "greet"}},
@@ -117,23 +123,26 @@ pub fn native_manifest() -> serde_json::Value {
     })
 }
 
+/// A declaration of `key` with no choices and no shape.
+pub fn declaration(key: &str, kind: &str, layer: SettingsLayer) -> SettingDeclaration {
+    SettingDeclaration {
+        key: key.to_owned(),
+        kind: Some(kind.to_owned()),
+        layer,
+        choices: None,
+        shape: None,
+    }
+}
+
 /// The declarations `manifest` makes, as the session's caller hands them to config.
-fn declarations() -> Vec<SettingDeclaration> {
+pub fn declarations() -> Vec<SettingDeclaration> {
     vec![
+        declaration("greeting", "text", SettingsLayer::Default),
+        declaration("loud", "toggle", SettingsLayer::Portable),
+        declaration("token", "secret", SettingsLayer::Default),
         SettingDeclaration {
-            key: "greeting".to_owned(),
-            kind: Some("text".to_owned()),
-            layer: SettingsLayer::Default,
-        },
-        SettingDeclaration {
-            key: "loud".to_owned(),
-            kind: Some("toggle".to_owned()),
-            layer: SettingsLayer::Portable,
-        },
-        SettingDeclaration {
-            key: "token".to_owned(),
-            kind: Some("secret".to_owned()),
-            layer: SettingsLayer::Default,
+            shape: Some(tree(&routes_shape())),
+            ..declaration("routes", "structured", SettingsLayer::Default)
         },
     ]
 }

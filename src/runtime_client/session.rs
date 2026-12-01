@@ -77,6 +77,8 @@ impl RuntimeClient {
             key: text(declaration, "key")?,
             kind: optional_text(declaration, "type"),
             layer: self.layer_of(number(declaration, "layer")?)?,
+            choices: tree(declaration, "choices"),
+            shape: tree(declaration, "shape"),
         })
     }
 

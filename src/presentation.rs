@@ -71,6 +71,15 @@ fn number_text(number: f64) -> String {
     }
 }
 
+/// A field's value as one line of text: JSON for a structured field, whose value a list or record of commas cannot
+/// spell, else as [`shown`] has it.
+pub fn shown_in(kind: FieldKind, value: &Tree) -> String {
+    match kind {
+        FieldKind::Structured => value.to_json().unwrap_or_else(|_| shown(value)),
+        _ => shown(value),
+    }
+}
+
 /// A value as one line of text: a list's items and a record's members separated by commas.
 pub fn shown(value: &Tree) -> String {
     match value {
@@ -128,6 +137,7 @@ pub fn field_kind_name(kind: FieldKind) -> &'static str {
         FieldKind::Path => "path",
         FieldKind::List => "list",
         FieldKind::KeyValue => "key=value",
+        FieldKind::Structured => "json",
     }
 }
 
@@ -159,12 +169,13 @@ pub fn field_value(field: &Field) -> ShownValue {
         component: Component::Empty,
         default: false,
     };
+    let kind = field.declaration.kind;
     match &field.value {
-        FieldValue::Plain(Some(set)) => value(shown(set)),
+        FieldValue::Plain(Some(set)) => value(shown_in(kind, set)),
         FieldValue::Plain(None) => match &field.declaration.default {
             Some(default) => ShownValue {
                 default: true,
-                ..value(shown(default))
+                ..value(shown_in(kind, default))
             },
             None => empty("(not set)"),
         },
@@ -187,7 +198,7 @@ pub fn current_value(field: &Field) -> Option<&Tree> {
 pub fn editing_text(field: &Field) -> String {
     match (field.declaration.kind, current_value(field)) {
         (FieldKind::Secret, _) | (_, None) => String::new(),
-        (_, Some(value)) => shown(value),
+        (kind, Some(value)) => shown_in(kind, value),
     }
 }
 
@@ -204,8 +215,13 @@ fn split_items(buffer: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The value a typed buffer stands for in a field of `kind`, or why it stands for none.
-pub fn typed_value(kind: FieldKind, buffer: &str) -> Result<Tree, String> {
+/// The value a typed buffer stands for in a field of `kind`, or why it stands for none; a structured field's buffer
+/// is JSON, which `read_json` reads.
+pub fn typed_value(
+    kind: FieldKind,
+    buffer: &str,
+    read_json: impl Fn(&str) -> Result<Tree, String>,
+) -> Result<Tree, String> {
     match kind {
         FieldKind::Text | FieldKind::Secret | FieldKind::Path | FieldKind::Choice => {
             Ok(Tree::Text(buffer.to_owned()))
@@ -235,6 +251,9 @@ pub fn typed_value(kind: FieldKind, buffer: &str) -> Result<Tree, String> {
             })
             .collect::<Result<Vec<_>, String>>()
             .map(Tree::Record),
+        FieldKind::Structured => {
+            read_json(buffer.trim()).map_err(|refused| format!("this is no JSON: {refused}"))
+        }
     }
 }
 
@@ -277,18 +296,22 @@ mod tests {
     use crate::runtime_client::FieldKind;
     use weivel_rust::host::Tree;
 
+    fn no_json(_text: &str) -> Result<Tree, String> {
+        Err("no JSON is read here".to_owned())
+    }
+
     #[test]
     fn a_typed_buffer_becomes_the_value_its_field_type_takes() {
         assert_eq!(
-            typed_value(FieldKind::Number, " 42 "),
+            typed_value(FieldKind::Number, " 42 ", no_json),
             Ok(Tree::Number(42.0))
         );
         assert_eq!(
-            typed_value(FieldKind::Number, "forty"),
+            typed_value(FieldKind::Number, "forty", no_json),
             Err("forty is not a number".to_owned())
         );
         assert_eq!(
-            typed_value(FieldKind::List, "a, b,,c"),
+            typed_value(FieldKind::List, "a, b,,c", no_json),
             Ok(Tree::List(vec![
                 Tree::Text("a".to_owned()),
                 Tree::Text("b".to_owned()),
@@ -296,19 +319,30 @@ mod tests {
             ]))
         );
         assert_eq!(
-            typed_value(FieldKind::KeyValue, "a=1, b = 2"),
+            typed_value(FieldKind::KeyValue, "a=1, b = 2", no_json),
             Ok(Tree::Record(vec![
                 ("a".to_owned(), Tree::Text("1".to_owned())),
                 ("b".to_owned(), Tree::Text("2".to_owned()))
             ]))
         );
         assert_eq!(
-            typed_value(FieldKind::KeyValue, "a=1, b"),
+            typed_value(FieldKind::KeyValue, "a=1, b", no_json),
             Err("b is not name=value".to_owned())
         );
         assert_eq!(
-            typed_value(FieldKind::Secret, "s"),
+            typed_value(FieldKind::Secret, "s", no_json),
             Ok(Tree::Text("s".to_owned()))
+        );
+        assert_eq!(
+            typed_value(FieldKind::Structured, " {\"a\": [1]} ", |text| {
+                assert_eq!(text, "{\"a\": [1]}");
+                Ok(Tree::Null)
+            }),
+            Ok(Tree::Null)
+        );
+        assert_eq!(
+            typed_value(FieldKind::Structured, "{", no_json),
+            Err("this is no JSON: no JSON is read here".to_owned())
         );
     }
 }

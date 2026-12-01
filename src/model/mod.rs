@@ -8,7 +8,7 @@ use weivel_rust::host::Tree;
 
 use crate::runtime_client::{
     CatalogSource, ConfigPlugin, EntryKind, Environment, FieldKind, InstallRequest, Installed,
-    NavigationEntry, PluginGroups, Problem, RunActionRequest, RuntimeClient,
+    JsonReader, NavigationEntry, PluginGroups, Problem, RunActionRequest, RuntimeClient,
 };
 
 pub use message::{Command, Message};
@@ -77,6 +77,7 @@ pub struct Model {
     /// Why the last message could not do what it asked; none once a later one did.
     pub failure: Option<String>,
     session: Session,
+    json: JsonReader,
 }
 
 impl Model {
@@ -89,9 +90,15 @@ impl Model {
             pending: None,
             failure: None,
             session,
+            json: client.json_reader(),
         };
         model.navigate(client)?;
         Ok(model)
+    }
+
+    /// The value `text` is as JSON, as a structured field's typed text is read.
+    pub fn read_json(&self, text: &str) -> Result<Tree, String> {
+        self.json.read(text)
     }
 
     /// The session the model was last built over.

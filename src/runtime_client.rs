@@ -14,7 +14,7 @@ use weivel_rust::host::{
     BoundDefinition, DescribedAnswer, DescribedCallError, DescribedHandle, Host, HostOptions,
     Inputs, Members, Tree, Value,
 };
-use weivel_rust::standard::Standard;
+use weivel_rust::standard::{Standard, StandardJson};
 
 use read::{
     elements, entry_name, entry_number, flag, members, number, optional_text, text, texts, tree,
@@ -206,10 +206,31 @@ impl Cancel {
     }
 }
 
+/// The standard's JSON reader, which reads a structured field's typed text into the value it stands for. Every reader
+/// reads alike, so two are always equal.
+#[derive(Debug, Clone)]
+pub struct JsonReader(StandardJson);
+
+impl PartialEq for JsonReader {
+    fn eq(&self, _other: &JsonReader) -> bool {
+        true
+    }
+}
+
+impl JsonReader {
+    /// The value `text` is as one JSON document, or where it is none.
+    pub fn read(&self, text: &str) -> Result<Tree, String> {
+        self.0
+            .parse_in_order(text.as_bytes())
+            .map_err(|refusal| refusal.to_string())
+    }
+}
+
 /// runtime, loaded on a host of the client's own until the client is dropped.
 pub struct RuntimeClient {
     host: Host,
     services: Services,
+    json: JsonReader,
 }
 
 impl Drop for RuntimeClient {
@@ -232,12 +253,20 @@ impl RuntimeClient {
         })?;
         let host = host_checked_by(&standard, &weivel.core)?;
         match services_of(&host, &standard, runtime_library) {
-            Ok(services) => Ok(RuntimeClient { host, services }),
+            Ok(services) => Ok(RuntimeClient {
+                host,
+                services,
+                json: JsonReader(standard.json().clone()),
+            }),
             Err(failure) => {
                 host.destroy().wait();
                 Err(failure)
             }
         }
+    }
+
+    pub fn json_reader(&self) -> JsonReader {
+        self.json.clone()
     }
 
     fn answered(
@@ -365,6 +394,7 @@ impl RuntimeClient {
                 "RUNTIME_UI_FIELD_PATH" => FieldKind::Path,
                 "RUNTIME_UI_FIELD_LIST" => FieldKind::List,
                 "RUNTIME_UI_FIELD_KEY_VALUE" => FieldKind::KeyValue,
+                "RUNTIME_UI_FIELD_STRUCTURED" => FieldKind::Structured,
                 other => {
                     return Err(format!(
                         "ui answered a field type this program cannot edit: {other}"
@@ -390,11 +420,18 @@ impl RuntimeClient {
             .settings
             .iter()
             .map(|declaration| {
-                Ok(Value::Struct(Members::from([
+                let mut members = Members::from([
                     ("key", text_value(&declaration.key)),
                     ("type", optional_text_value(declaration.kind.as_deref())),
                     ("layer", Value::U32(self.layer_number(declaration.layer)?)),
-                ])))
+                ]);
+                if let Some(choices) = &declaration.choices {
+                    members.insert("choices", Value::Tree(choices.clone()));
+                }
+                if let Some(shape) = &declaration.shape {
+                    members.insert("shape", Value::Tree(shape.clone()));
+                }
+                Ok(Value::Struct(members))
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut members = Members::from([

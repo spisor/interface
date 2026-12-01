@@ -55,6 +55,7 @@ pub enum FieldKind {
     Path,
     List,
     KeyValue,
+    Structured,
 }
 
 /// One field of a settings view: the setting's key, its label, its type, its choices and its default.
@@ -82,12 +83,15 @@ pub enum SettingsLayer {
     Portable,
 }
 
-/// One setting a plugin declares, as `runtime_setting_declaration` carries it.
+/// One setting a plugin declares, as `runtime_setting_declaration` carries it, its choices and shape what config's set
+/// checks a value against.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingDeclaration {
     pub key: String,
     pub kind: Option<String>,
     pub layer: SettingsLayer,
+    pub choices: Option<Tree>,
+    pub shape: Option<Tree>,
 }
 
 /// Where secrets live, as places' resolve answers them.

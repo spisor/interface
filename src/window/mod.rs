@@ -82,7 +82,11 @@ impl Typing {
             self.drafts.remove(position);
             return None;
         };
-        match typed_value(field.declaration.kind, &self.drafts[position].buffer) {
+        match typed_value(
+            field.declaration.kind,
+            &self.drafts[position].buffer,
+            |text| model.read_json(text),
+        ) {
             Ok(value) => {
                 self.drafts.remove(position);
                 Some(model::Message::Edit {

@@ -1,10 +1,10 @@
 mod fixture_home;
 
-use fixture_home::{FixtureHome, PLUGIN, client, manifest, tree};
+use fixture_home::{FixtureHome, PLUGIN, client, declarations, manifest, tree};
 use spisor_interface::model::{Model, Session};
 use std::ffi::OsString;
 
-use spisor_interface::runtime_client::{EntryKind, SettingDeclaration, SettingsLayer};
+use spisor_interface::runtime_client::{EntryKind, SettingDeclaration};
 use spisor_interface::theme::ColourDepth;
 
 #[test]
@@ -19,28 +19,14 @@ fn the_session_c_answers_holds_the_installed_plugin_its_description_and_its_conf
         .find(|plugin| plugin.config.plugin == PLUGIN)
         .unwrap_or_else(|| panic!("the session holds no {PLUGIN}: {session:?}"));
     assert_eq!(plugin.description, tree(&manifest()));
+    let by_key = |declarations: &mut Vec<SettingDeclaration>| {
+        declarations.sort_by(|left, right| left.key.cmp(&right.key));
+    };
     let mut declared = plugin.config.settings.clone();
-    declared.sort_by(|left, right| left.key.cmp(&right.key));
-    assert_eq!(
-        declared,
-        vec![
-            SettingDeclaration {
-                key: "greeting".to_owned(),
-                kind: Some("text".to_owned()),
-                layer: SettingsLayer::Default,
-            },
-            SettingDeclaration {
-                key: "loud".to_owned(),
-                kind: Some("toggle".to_owned()),
-                layer: SettingsLayer::Portable,
-            },
-            SettingDeclaration {
-                key: "token".to_owned(),
-                kind: Some("secret".to_owned()),
-                layer: SettingsLayer::Default,
-            },
-        ]
-    );
+    by_key(&mut declared);
+    let mut expected = declarations();
+    by_key(&mut expected);
+    assert_eq!(declared, expected);
     assert_eq!(plugin.config.home, home.application_home);
     assert_eq!(
         session.install.environment.0, home.variables,

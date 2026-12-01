@@ -167,6 +167,7 @@ fn the_settings_screen_carries_the_field_types_c_answered() {
                 Some(&text("hello"))
             ),
             ("loud", FieldKind::Toggle, Some("Loud"), None),
+            ("routes", FieldKind::Structured, Some("Routes"), None),
             ("token", FieldKind::Secret, Some("Token"), None),
         ]
     );
@@ -267,6 +268,30 @@ fn an_edit_message_never_shows_its_value_in_debug_output() {
             "{field}: {message:?}"
         );
     }
+}
+
+#[test]
+fn a_structured_value_off_its_declared_shape_is_refused_in_c_s_words_naming_the_place_inside_it() {
+    let home = FixtureHome::lay_out("model-structured");
+    let client = client();
+    let mut model = model_in(&home, &client);
+    let config = home.session(&client).plugins[0].config.clone();
+    open_settings(&mut model, &client);
+    let off_shape = model
+        .read_json(r#"{"opus": [{"provider": "alpha"}]}"#)
+        .expect("the text is JSON");
+    edit(&mut model, &client, "routes", off_shape);
+    model.update(Message::Save, &client);
+    let failure = model.failure.clone().expect("the refusal is shown");
+    assert!(failure.contains("opus[0]"), "{failure}");
+    assert_eq!(client.config_get(&config, "routes"), Ok(None));
+    let routes = model
+        .read_json(r#"{"opus": [{"provider": "alpha", "model": "claude-opus"}]}"#)
+        .expect("the text is JSON");
+    edit(&mut model, &client, "routes", routes.clone());
+    model.update(Message::Save, &client);
+    assert_eq!(model.failure, None);
+    assert_eq!(client.config_get(&config, "routes"), Ok(Some(routes)));
 }
 
 #[test]

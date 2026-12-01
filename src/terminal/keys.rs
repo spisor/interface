@@ -109,7 +109,9 @@ fn while_editing(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
                 cursor.editing = None;
                 return Outcome::Nothing;
             };
-            match typed_value(field.declaration.kind, &editing.buffer) {
+            match typed_value(field.declaration.kind, &editing.buffer, |text| {
+                model.read_json(text)
+            }) {
                 Ok(value) => {
                     cursor.editing = None;
                     return edit(field, value);
