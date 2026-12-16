@@ -80,7 +80,8 @@ pub fn shown_in(kind: FieldKind, value: &Tree) -> String {
     }
 }
 
-/// A value as one line of text: a list's items and a record's members separated by commas.
+/// A value as one line of text: a list's items and a record's members separated by commas, and a definition, which no
+/// settings value holds, by what it is.
 pub fn shown(value: &Tree) -> String {
     match value {
         Tree::Null => "null".to_owned(),
@@ -94,6 +95,7 @@ pub fn shown(value: &Tree) -> String {
             .map(|(name, value)| format!("{name}={}", shown(value)))
             .collect::<Vec<_>>()
             .join(", "),
+        Tree::Definition(_) => "(definition)".to_owned(),
     }
 }
 

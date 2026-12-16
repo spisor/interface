@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   test:
-    uses: intisy/workflows/.github/workflows/test.yml@main
+    uses: naula/workflows/.github/workflows/test.yml@main
     with:
       toolchains: cmake cargo
       runners: '["ubuntu-latest","windows-latest","macos-latest","macos-15-intel"]'
@@ -20,7 +20,7 @@ jobs:
       cargo_args: '--locked'
 
   size:
-    uses: intisy/workflows/.github/workflows/test.yml@main
+    uses: naula/workflows/.github/workflows/test.yml@main
     with:
       toolchains: cmake cargo
       runners: '["ubuntu-latest","windows-latest","macos-latest","macos-15-intel"]'
