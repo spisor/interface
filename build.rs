@@ -59,7 +59,7 @@ fn refuse(header: &Path, line: &str, why: &str) -> ! {
 fn read_components(header: &Path) -> Vec<ReadComponent> {
     let text = std::fs::read_to_string(header).unwrap_or_else(|error| {
         panic!(
-            "{} could not be read ({error}): check spisor/library out at siblings/library at the commit repo.json pins",
+            "{} could not be read ({error}): check the library out at siblings/library at the commit repo.json pins",
             header.display()
         )
     });
