@@ -275,6 +275,10 @@ fn slots(model: &Model) -> &[String] {
 fn models_summary(model: &Model) -> (String, Role) {
     match &model.mapping {
         Err(why) => (first_line(why).to_owned(), Role::DangerText),
+        Ok(mapping) if mapping.is_empty() && !model.providers().is_empty() => (
+            "none chosen yet, choose at least one".to_owned(),
+            Role::WarningText,
+        ),
         Ok(mapping) => {
             let chosen = slots(model)
                 .iter()

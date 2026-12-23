@@ -1,0 +1,24 @@
+┌ Example Code / Models ───────────────────────────────────────────────────────┐
+│                                                                              │
+│  What Example Code asks for, and the model that answers. Enter chooses one.  │
+│                                                                              │
+│› Opus                        Your example login (limited until 14:00), then  │
+│                              work large                                      │
+│  Haiku                       not chosen: Your example login (limited until   │
+│                              14:00) answers                                  │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc back

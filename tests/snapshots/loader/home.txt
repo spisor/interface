@@ -3,7 +3,7 @@
 │› Start Example Code                                                          │
 │  Providers                   2 on, 1 needs attention                         │
 │  Accounts                    4, 1 limited until 14:30                        │
-│  Models                      0 of 2 chosen                                   │
+│  Models                      none chosen yet, choose at least one            │
 │  Settings                                                                    │
 │  Leave                                                                       │
 │                                                                              │

@@ -1,0 +1,24 @@
+┌ Example Code / Accounts ─────────────────────────────────────────────────────┐
+│                                                                              │
+│  Your example login          limited until 14:00                             │
+│                                                                              │
+│  Custom endpoints  none yet                                                  │
+│                                                                              │
+│  Example accounts  none yet                                                  │
+│› + Add an account                                                            │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  r check again  esc back

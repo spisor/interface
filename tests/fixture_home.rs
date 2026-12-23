@@ -69,9 +69,13 @@ pub fn tree(json: &serde_json::Value) -> Tree {
     }
 }
 
-/// The shape the fixture's structured setting declares: each name's chain of a provider and a model.
+/// The shape the fixture's structured setting declares: each name's chain of the own login or a
+/// provider and a model.
 pub fn routes_shape() -> serde_json::Value {
-    json!({"record": {"list": {"fields": {"provider": "non-empty-text", "model": "non-empty-text"}, "required": ["provider", "model"]}}})
+    json!({"record": {"list": {"any": [
+        {"fields": {"ownLogin": "on"}, "required": ["ownLogin"]},
+        {"fields": {"provider": "non-empty-text", "model": "non-empty-text"}, "required": ["provider", "model"]}
+    ]}}})
 }
 
 pub fn manifest() -> serde_json::Value {
