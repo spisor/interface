@@ -732,7 +732,7 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
         Block::new().style(painter.component(Component::Stack)),
         area,
     );
-    if area.height < 3 || area.width < 3 {
+    if area.height < 3 {
         return;
     }
     let section_area = Rect {
@@ -793,7 +793,10 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
         Paragraph::new(Line::from(painter.span(
             format!(
                 " {}",
-                cut(keys::hints(model, cursor), usize::from(area.width) - 1)
+                cut(
+                    keys::hints(model, cursor),
+                    usize::from(area.width).saturating_sub(1)
+                )
             ),
             Component::Badge,
         ))),

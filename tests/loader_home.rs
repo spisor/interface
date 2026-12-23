@@ -376,6 +376,47 @@ fn an_answer_a_later_one_overtook_is_dropped() {
 }
 
 #[test]
+fn a_listing_stopped_with_a_cancelled_action_is_asked_for_again() {
+    let mut home = Home::with_providers("loader-cancelled-listing");
+    let Command::List(requests) = home.model.list_all() else {
+        panic!("no listing is asked for");
+    };
+    let stopped = requests
+        .iter()
+        .find(|request| request.run.plugin == PROVIDER)
+        .expect("the provider is asked");
+    let again = home.send(Message::Listed {
+        plugin: PROVIDER.to_owned(),
+        round: stopped.round,
+        result: ActionResult::Cancelled("stopped".to_owned()),
+    });
+    assert!(
+        matches!(&again, Command::List(asked) if asked.len() == 1 && asked[0].run.plugin == PROVIDER),
+        "{again:?}"
+    );
+    assert!(home.model.item(PROVIDER, "work").is_some());
+}
+
+#[test]
+fn the_application_is_not_started_over_an_action_that_still_runs() {
+    let mut home = Home::with_providers("loader-busy");
+    home.send(Message::Show(Page::Accounts));
+    home.choose("work");
+    action_of(home.choose("Pause"));
+    home.send(Message::Start);
+    assert_eq!(home.model.left, None);
+    assert!(
+        home.model
+            .failure
+            .as_deref()
+            .is_some_and(|why| why.contains("still running"))
+    );
+    home.send(Message::Finished(ActionResult::Answered(Tree::Null)));
+    home.send(Message::Start);
+    assert_eq!(home.model.left, Some(Left::Start));
+}
+
+#[test]
 fn accounts_show_until_when_a_limit_holds_and_offer_what_fits_their_state() {
     let mut home = Home::with_providers("loader-accounts");
     home.choose("Accounts");
@@ -662,12 +703,20 @@ fn a_page_sets_no_colour_where_the_terminal_shows_none_and_still_marks_its_row()
 }
 
 #[test]
-fn every_page_draws_in_the_smallest_window_without_a_fault() {
-    let mut home = Home::with_providers("loader-tiny");
+fn every_window_size_draws_and_a_low_one_keeps_the_chosen_row_in_sight() {
+    let mut home = Home::with_providers("loader-sizes");
     for page in [Page::Home, Page::Accounts, Page::Models, Page::Add] {
         home.send(Message::Show(page));
-        for (width, height) in [(1, 1), (3, 3), (12, 5), (57, 6)] {
-            home.buffer(width, height, ColourDepth::Ansi16);
+        for width in 0..64 {
+            for height in 0..12 {
+                home.buffer(width, height, ColourDepth::Ansi16);
+            }
         }
     }
+    home.send(Message::Show(Page::Accounts));
+    for _ in 0..10 {
+        home.press(KeyCode::Down);
+    }
+    let drawn = text_of(&home.buffer(80, 6, ColourDepth::Ansi16));
+    assert!(drawn.contains("\u{203a} + Add an account"), "{drawn}");
 }

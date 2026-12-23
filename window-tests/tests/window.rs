@@ -433,6 +433,27 @@ fn a_running_action_offers_cancel_and_shows_its_cancel() {
     );
 }
 
+#[test]
+fn what_was_typed_and_left_unsaved_is_forgotten_with_its_screen() {
+    let home = FixtureHome::lay_out("window-left-typing");
+    let mut window = window_on_the_settings(&home);
+    let _ = window.update(Message::Typed {
+        field: TOKEN.to_owned(),
+        text: Redacted(Tree::Text(SECRET_TEXT.to_owned())),
+    });
+    let _ = window.update(Message::Model(ModelMessage::Back));
+    let settings = window
+        .model()
+        .navigation
+        .iter()
+        .find(|entry| entry.kind == EntryKind::Settings)
+        .cloned()
+        .expect("the settings are listed");
+    let _ = window.update(Message::Model(ModelMessage::Open(settings)));
+    let _ = window.update(Message::Save);
+    assert_eq!(token(&window), &FieldValue::SecretUnread);
+}
+
 /// A window over the session of the loader whose action hangs, its run already asked for and started on a worker
 /// under the window's own actions, as the window's task starts it.
 fn window_running_a_hung_action(
