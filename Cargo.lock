@@ -2480,6 +2480,7 @@ name = "spisor-interface"
 version = "0.1.0"
 dependencies = [
  "iced",
+ "libc",
  "ratatui",
  "serde_json",
  "signal-hook",
