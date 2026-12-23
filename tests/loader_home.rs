@@ -660,6 +660,7 @@ fn the_own_login_can_answer_first_and_shows_its_limit_where_it_is_known() {
     home.choose("Your example login");
     home.choose("+ Add one behind it");
     home.choose("work large");
+    home.assert_snapshot("slot-own-login");
     home.press(KeyCode::Esc);
     let drawn = home.drawn();
     assert!(
@@ -978,6 +979,51 @@ fn a_removal_names_the_address_and_who_answers_then_and_runs_only_agreed_to() {
     home.assert_snapshot("remove-asks");
     let request = action_of(home.choose("Yes: Remove place"));
     assert_eq!(request.approved_reach.as_deref(), Some(PLACE));
+}
+
+#[test]
+fn a_removal_says_that_the_own_login_left_alone_in_a_chain_answers_for_all() {
+    let mut home = home_with_a_place("loader-remove-login-left");
+    home.choose("Models");
+    home.choose("Opus");
+    home.choose("+ Add one behind it");
+    home.choose("Your example login");
+    home.press(KeyCode::Esc);
+    home.press(KeyCode::Esc);
+    home.choose("Accounts");
+    home.choose("work");
+    home.choose("Remove place");
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("Opus and Haiku: Your example login answers then."),
+        "{drawn}"
+    );
+}
+
+#[test]
+fn the_settings_few_need_stand_below_the_others_under_a_heading() {
+    let mut home = Home::with_providers("loader-advanced");
+    let mut session = home.model.session().clone();
+    let front_door = session
+        .plugins
+        .iter_mut()
+        .find(|plugin| plugin.config.plugin == PLUGIN)
+        .expect("the front door is on");
+    let mut manifest = fixture_home::manifest();
+    manifest["settings"]["greeting"]["advanced"] = json!(true);
+    front_door.description = tree(&manifest);
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.cursor = Cursor::default();
+    home.choose("Settings");
+    home.choose("fixture-plugin");
+    let drawn = home.drawn();
+    let at = |part: &str| {
+        drawn
+            .find(part)
+            .unwrap_or_else(|| panic!("no {part}: {drawn}"))
+    };
+    assert!(at("Loud") < at("Advanced"), "{drawn}");
+    assert!(at("Advanced") < at("Greeting"), "{drawn}");
 }
 
 #[test]
