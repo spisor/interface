@@ -61,7 +61,7 @@ impl Row {
     }
 
     /// Tells beneath the row what the user can do about how it stands.
-    fn to_do(self, fix: Option<&String>) -> Row {
+    fn advising(self, fix: Option<&String>) -> Row {
         self.telling(fix.map(|fix| format!("To do: {fix}")))
     }
 }
@@ -354,7 +354,8 @@ fn problem_rows(model: &Model) -> Vec<Row> {
     let mut rows = vec![Row::heading("Cannot start", "")];
     for problem in problems {
         rows.push(
-            Row::told(&problem.id, &problem.detail, Role::DangerText).to_do(problem.fix.as_ref()),
+            Row::told(&problem.id, &problem.detail, Role::DangerText)
+                .advising(problem.fix.as_ref()),
         );
     }
     rows
@@ -424,7 +425,7 @@ fn item_row(model: &Model, plugin: &str, item: &Item) -> Row {
     };
     Row::choice(&item.label, said, Message::Show(page))
         .standing(role)
-        .to_do(item.fix.as_ref())
+        .advising(item.fix.as_ref())
 }
 
 fn act(plugin: &str, action: &Declared, item: Option<Chosen>) -> Row {
@@ -563,7 +564,7 @@ fn add(model: &Model) -> Shown {
 fn own_login_account(model: &Model) -> Option<Row> {
     let item = model.own_login_item()?;
     let (said, role) = standing_of(model, item);
-    Some(Row::told(own_login_name(model), said, role).to_do(item.fix.as_ref()))
+    Some(Row::told(own_login_name(model), said, role).advising(item.fix.as_ref()))
 }
 
 fn accounts(model: &Model) -> Vec<Row> {
