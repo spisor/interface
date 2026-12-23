@@ -39,6 +39,8 @@ pub const GARBAGE_ACTION: &str = "garbage";
 pub const HANG_ACTION: &str = "hang";
 /// Takes a place out of the plugin's access setting and then hangs, as a removal its user stops.
 pub const REMOVE_ACTION: &str = "remove";
+/// Puts a place into the plugin's access setting.
+pub const ADD_ACTION: &str = "add";
 pub const FAILURE: &str = "the fixture's action failed";
 
 pub fn weivel() -> WeivelLibraries {
@@ -125,6 +127,15 @@ pub fn native_manifest() -> serde_json::Value {
             FAILING_ACTION: action("Fail", FAILING_ACTION),
             GARBAGE_ACTION: action("Garbage", GARBAGE_ACTION),
             HANG_ACTION: action("Hang", HANG_ACTION),
+            ADD_ACTION: {
+                "label": "Add place",
+                "call": {"service": "fixture.native", "method": HANG_ACTION},
+                "inputs": {
+                    "place": {"type": "text", "label": "Name"},
+                    "url": {"type": "text", "label": "Address"}
+                },
+                "setting": {"key": "places", "add": {"id": "place", "url": "url"}}
+            },
             REMOVE_ACTION: {
                 "label": "Remove place",
                 "call": {"service": "fixture.native", "method": HANG_ACTION},

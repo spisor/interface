@@ -745,6 +745,23 @@ fn a_provider_is_switched_off_only_after_saying_who_answers_then() {
 }
 
 #[test]
+fn a_provider_that_is_off_says_what_open_windows_get_once_it_is_on() {
+    let mut home = Home::with_providers("loader-switched-off");
+    let mut session = home.model.session().clone();
+    session.plugin_groups.detected.push(tree(&json!({
+        "id": "far-provider",
+        "displayName": "Far away",
+        "provides": [CAPABILITY],
+        "switchedOff": true
+    })));
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.cursor = Cursor::default();
+    home.choose("Providers");
+    home.choose("Far away");
+    home.assert_snapshot("switched-off");
+}
+
+#[test]
 fn a_model_that_is_gone_is_said_to_be_so_before_the_application_starts() {
     let mut home = Home::with_providers("loader-gone");
     home.choose("Models");
@@ -1024,6 +1041,25 @@ fn the_settings_few_need_stand_below_the_others_under_a_heading() {
     };
     assert!(at("Loud") < at("Advanced"), "{drawn}");
     assert!(at("Advanced") < at("Greeting"), "{drawn}");
+}
+
+#[test]
+fn an_address_that_is_none_stays_in_the_form_and_nobody_is_asked_to_allow_it() {
+    let mut home = home_with_a_place("loader-wrong-address");
+    home.send(Message::Show(Page::Add));
+    home.choose("Add place");
+    home.type_text("far");
+    home.enter();
+    home.type_text("htp://wrong");
+    home.enter();
+    assert_eq!(home.enter(), Command::None);
+    assert!(matches!(
+        home.model.screen,
+        spisor_interface::model::Screen::Form(_)
+    ));
+    let failure = home.model.failure.clone().expect("it says why");
+    assert!(failure.starts_with("the address is neither"), "{failure}");
+    assert!(home.drawn().contains("htp://wrong"), "{}", home.drawn());
 }
 
 #[test]

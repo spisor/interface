@@ -4,11 +4,11 @@
 │  It is used for Opus and Haiku.                                              │
 │  Opus: Your example login answers then.                                      │
 │  Haiku: the requests are refused then.                                       │
-│  Example Code windows already open keep it until all of them are closed.     │
+│  From now on no Example Code window sends it anything, open ones included.   │
+│  An answer that is running ends as it is.                                    │
 │                                                                              │
 │› No, leave it                                                                │
 │  Yes: Switch it off                                                          │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

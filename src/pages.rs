@@ -468,13 +468,19 @@ fn settings_row(plugin: &SessionPlugin, label: String) -> Option<Row> {
     })
 }
 
-/// What a provider that was switched off or on means where the application is open already.
+/// What switching a provider off or on means for the windows of the application, open ones too.
 fn on_open_windows(model: &Model, on: bool) -> String {
     let application = application(model);
     if on {
-        format!("{application} windows already open get it once all of them are closed.")
+        format!(
+            "Open {application} windows that had it before use it again at once. Others get it once all of them are \
+             closed."
+        )
     } else {
-        format!("{application} windows already open keep it until all of them are closed.")
+        format!(
+            "From now on no {application} window sends it anything, open ones included. An answer that is running ends \
+             as it is."
+        )
     }
 }
 
