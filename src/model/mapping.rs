@@ -21,6 +21,24 @@ pub enum Target {
 }
 
 impl Target {
+    /// Whether both are answered by the same model, whatever name each was stored with.
+    fn is_same_as(&self, other: &Target) -> bool {
+        match (self, other) {
+            (Target::OwnLogin, Target::OwnLogin) => true,
+            (
+                Target::Model {
+                    provider, model, ..
+                },
+                Target::Model {
+                    provider: other_provider,
+                    model: other_model,
+                    ..
+                },
+            ) => provider == other_provider && model == other_model,
+            _ => false,
+        }
+    }
+
     fn of(entry: &Tree) -> Option<Target> {
         if member(entry, OWN_LOGIN_MEMBER) == Some(&Tree::Boolean(true)) {
             return Some(Target::OwnLogin);
@@ -139,13 +157,20 @@ impl Mapping {
         self.slots.retain(|(_, chain)| !chain.is_empty());
     }
 
-    /// Puts `target` at `position` of `slot`'s chain, in the place of the one there, or at its end.
+    /// Puts `target` at `position` of `slot`'s chain, in the place of the one there, or at its end, and out of any other
+    /// place it had.
     pub fn choose(&mut self, slot: &str, position: usize, target: Target) {
         let chain = self.chain_mut(slot);
-        match chain.get_mut(position) {
-            Some(replaced) => *replaced = target,
-            None => chain.push(target),
-        }
+        let position = position.min(chain.len());
+        let behind = chain.split_off(position);
+        chain.retain(|other| !other.is_same_as(&target));
+        let kept: Vec<Target> = behind
+            .into_iter()
+            .skip(1)
+            .filter(|other| !other.is_same_as(&target))
+            .collect();
+        chain.push(target);
+        chain.extend(kept);
     }
 
     /// Takes the target at `position` out of `slot`'s chain, and the slot out of the map once its chain is empty.
@@ -208,6 +233,23 @@ mod tests {
         mapping.take_out("opus", 0);
         assert!(mapping.is_empty());
         assert_eq!(mapping.to_tree(), Tree::Record(Vec::new()));
+    }
+
+    #[test]
+    fn a_target_chosen_again_moves_and_never_stands_twice() {
+        let mut mapping = Mapping::default();
+        for (position, model) in ["a", "b", "c"].into_iter().enumerate() {
+            mapping.choose("opus", position, target(model));
+        }
+        let renamed = Target::Model {
+            provider: "one".to_owned(),
+            model: "c".to_owned(),
+            name: Some("C".to_owned()),
+        };
+        mapping.choose("opus", 0, renamed);
+        assert_eq!(models(&mapping, "opus"), ["c", "b"]);
+        mapping.choose("opus", 2, target("c"));
+        assert_eq!(models(&mapping, "opus"), ["b", "c"]);
     }
 
     #[test]
