@@ -2,11 +2,11 @@
 │                                                                              │
 │  Which model should answer for Opus?                                         │
 │                                                                              │
+│› Your example login          the model Example Code asks for                 │
 │                                                                              │
 │  Custom endpoints                                                            │
-│› work large                                                                  │
+│  work large                                                                  │
 │  home small                                                                  │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

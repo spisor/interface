@@ -239,6 +239,7 @@ fn accounts_summary(model: &Model) -> (String, Role) {
         .into_iter()
         .filter_map(|plugin| answered(model, plugin))
         .flat_map(|items| &items.items)
+        .chain(model.own_login_item())
         .collect();
     let limited: Vec<&&Item> = items
         .iter()
@@ -464,8 +465,14 @@ fn add(model: &Model) -> Shown {
     }
 }
 
+fn own_login_account(model: &Model) -> Option<Row> {
+    let item = model.own_login_item()?;
+    let (said, role) = standing_of(model, item);
+    Some(Row::told(own_login_name(model), said, role).telling(item.fix.clone()))
+}
+
 fn accounts(model: &Model) -> Vec<Row> {
-    let mut rows = Vec::new();
+    let mut rows: Vec<Row> = own_login_account(model).into_iter().collect();
     for plugin in model.providers() {
         let id = &plugin.config.plugin;
         let name = plugin_name(&plugin.description);
@@ -516,24 +523,73 @@ fn item(model: &Model, plugin: &str, id: &str) -> Shown {
     }
 }
 
-/// What the user knows a target as: the name the map or the provider's listing gives it, else the model's id.
-fn target_name(model: &Model, target: &Target) -> String {
-    let listed = model.providers().into_iter().find_map(|plugin| {
+/// What the provider's listing calls one of its models.
+fn listed_name(model: &Model, provider: &str, id: &str) -> Option<String> {
+    model.providers().into_iter().find_map(|plugin| {
         let items = answered(model, plugin)?;
-        let provider = items.provider.as_ref().unwrap_or(&plugin.config.plugin);
-        (*provider == target.provider)
-            .then(|| {
-                items
-                    .models
-                    .iter()
-                    .find(|offered| offered.id == target.model)
-            })
+        let name = items.provider.as_ref().unwrap_or(&plugin.config.plugin);
+        (name == provider)
+            .then(|| items.models.iter().find(|offered| offered.id == id))
             .flatten()
             .map(|offered| offered.name.clone())
-    });
-    listed
-        .or_else(|| target.name.clone())
-        .unwrap_or_else(|| format!("{} ({})", target.model, target.provider))
+    })
+}
+
+fn own_login_name(model: &Model) -> String {
+    model
+        .own_login()
+        .map_or_else(|| "its own login".to_owned(), str::to_owned)
+}
+
+/// What the user knows a target as: the name the provider's listing or the map gives it, else the model's id; and
+/// until when the application's own login is limited, where the front door knows.
+fn target_name(model: &Model, target: &Target) -> String {
+    match target {
+        Target::OwnLogin => {
+            let until = model
+                .own_login_item()
+                .and_then(|item| limited_until(model, item));
+            let limit = until.map_or_else(String::new, |until| format!(" (limited until {until})"));
+            own_login_name(model) + &limit
+        }
+        Target::Model {
+            provider,
+            model: id,
+            name,
+        } => listed_name(model, provider, id)
+            .or_else(|| name.clone())
+            .unwrap_or_else(|| format!("{id} ({provider})")),
+    }
+}
+
+/// What is said of a slot nothing is chosen for: who answers it, as routing decides that, by a model whose id holds the
+/// slot's name before the one that stands in for every unset slot, and no name while that is not known for sure.
+fn unset(model: &Model, slot: &str) -> String {
+    if is_asking(model) {
+        return "not chosen".to_owned();
+    }
+    let alike: Vec<String> = model
+        .providers()
+        .into_iter()
+        .filter_map(|plugin| answered(model, plugin))
+        .flat_map(|items| &items.models)
+        .filter(|offered| offered.id.to_lowercase().contains(&slot.to_lowercase()))
+        .map(|offered| offered.name.clone())
+        .collect();
+    let stand_in = || {
+        let mapping = model.mapping.as_ref().ok()?;
+        let target = mapping.stand_in(slots(model))?;
+        Some(target_name(model, target))
+    };
+    let answers = match alike.as_slice() {
+        [] => stand_in(),
+        [only] => Some(only.clone()),
+        _ => Some(format!("a model with {slot} in its name")),
+    };
+    answers.map_or_else(
+        || "not chosen".to_owned(),
+        |answers| format!("not chosen: {answers} answers"),
+    )
 }
 
 fn models(model: &Model) -> Shown {
@@ -546,11 +602,6 @@ fn models(model: &Model) -> Shown {
             };
         }
     };
-    let unset = if mapping.is_empty() {
-        "not chosen"
-    } else {
-        "not chosen, so another chosen model answers"
-    };
     let rows = slots(model)
         .iter()
         .map(|slot| {
@@ -560,7 +611,7 @@ fn models(model: &Model) -> Shown {
                 .map(|target| target_name(model, target))
                 .collect();
             let (said, role) = if names.is_empty() {
-                (unset.to_owned(), Role::WarningText)
+                (unset(model, slot), Role::WarningText)
             } else {
                 (names.join(", then "), Role::SuccessText)
             };
@@ -623,8 +674,15 @@ fn slot(model: &Model, slot: &str) -> Shown {
     }
 }
 
+/// The application's own login as the first thing to pick, with what answers through it.
+fn own_login_row(model: &Model) -> Option<Row> {
+    let name = model.own_login()?;
+    let told = format!("the model {} asks for", application(model));
+    Some(Row::choice(name, told, Message::Choose(Target::OwnLogin)))
+}
+
 fn pick(model: &Model, slot: &str, position: usize) -> Shown {
-    let mut rows = Vec::new();
+    let mut rows: Vec<Row> = own_login_row(model).into_iter().collect();
     for plugin in model.providers() {
         let Some(items) = answered(model, plugin).filter(|items| !items.models.is_empty()) else {
             continue;
@@ -632,7 +690,7 @@ fn pick(model: &Model, slot: &str, position: usize) -> Shown {
         rows.push(Row::heading(plugin_name(&plugin.description), ""));
         let provider = items.provider.as_ref().unwrap_or(&plugin.config.plugin);
         rows.extend(items.models.iter().map(|offered| {
-            let target = Target {
+            let target = Target::Model {
                 provider: provider.clone(),
                 model: offered.id.clone(),
                 name: Some(offered.name.clone()),

@@ -426,8 +426,9 @@ fn the_plugins_screen_installs_only_a_row_c_marks_installable_and_refreshes_from
     assert_eq!(request.requested, vec![AVAILABLE_PLUGIN.to_owned()]);
     let installed = client.install(&request);
     assert!(
-        installed.as_ref().is_err_and(|refused| refused
-            .starts_with("ecosystem answered Returned(3): no catalog source yields a catalog")),
+        installed
+            .as_ref()
+            .is_err_and(|refused| refused.starts_with("no catalog source yields a catalog")),
         "{installed:?}"
     );
     model.update(

@@ -78,6 +78,7 @@ fn loader_of(answer: &Members) -> Result<Option<LoaderFacts>, String> {
                 setting,
             }),
         slots: texts(loader, "slots")?,
+        own_login: optional_text(loader, "own_login"),
     }))
 }
 

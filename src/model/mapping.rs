@@ -3,19 +3,29 @@
 
 use weivel_rust::host::Tree;
 
-use super::declared::text;
+use super::declared::{member, text};
 
-/// One model of one provider, as a map's entry names both.
+/// The slot routing reads for whatever no other slot names.
+const DEFAULT_SLOT: &str = "default";
+const OWN_LOGIN_MEMBER: &str = "ownLogin";
+
+/// What answers a request: one model of one provider, or the application's own login with the model it asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Target {
-    pub provider: String,
-    pub model: String,
-    pub name: Option<String>,
+pub enum Target {
+    Model {
+        provider: String,
+        model: String,
+        name: Option<String>,
+    },
+    OwnLogin,
 }
 
 impl Target {
     fn of(entry: &Tree) -> Option<Target> {
-        Some(Target {
+        if member(entry, OWN_LOGIN_MEMBER) == Some(&Tree::Boolean(true)) {
+            return Some(Target::OwnLogin);
+        }
+        Some(Target::Model {
             provider: text(entry, "provider")?.to_owned(),
             model: text(entry, "model")?.to_owned(),
             name: text(entry, "name").map(str::to_owned),
@@ -24,12 +34,18 @@ impl Target {
 
     fn to_tree(&self) -> Tree {
         let named = |name: &str, value: &str| (name.to_owned(), Tree::Text(value.to_owned()));
-        let mut members = vec![
-            named("provider", &self.provider),
-            named("model", &self.model),
-        ];
-        members.extend(self.name.as_deref().map(|name| named("name", name)));
-        Tree::Record(members)
+        Tree::Record(match self {
+            Target::OwnLogin => vec![(OWN_LOGIN_MEMBER.to_owned(), Tree::Boolean(true))],
+            Target::Model {
+                provider,
+                model,
+                name,
+            } => {
+                let mut members = vec![named("provider", provider), named("model", model)];
+                members.extend(name.as_deref().map(|name| named("name", name)));
+                members
+            }
+        })
     }
 }
 
@@ -91,6 +107,16 @@ impl Mapping {
         self.slots.iter().all(|(_, chain)| chain.is_empty())
     }
 
+    /// The target that answers a slot nothing is chosen for: the first one of `default`'s chain, else of the first of
+    /// `slots` with one, else of any other.
+    pub fn stand_in(&self, slots: &[String]) -> Option<&Target> {
+        std::iter::once(DEFAULT_SLOT)
+            .chain(slots.iter().map(String::as_str))
+            .map(|slot| self.chain(slot))
+            .chain(self.slots.iter().map(|(_, chain)| chain.as_slice()))
+            .find_map(<[Target]>::first)
+    }
+
     /// Puts `target` at `position` of `slot`'s chain, in the place of the one there, or at its end.
     pub fn choose(&mut self, slot: &str, position: usize, target: Target) {
         let chain = self.chain_mut(slot);
@@ -128,7 +154,7 @@ mod tests {
     use weivel_rust::host::Tree;
 
     fn target(model: &str) -> Target {
-        Target {
+        Target::Model {
             provider: "one".to_owned(),
             model: model.to_owned(),
             name: None,
@@ -139,7 +165,10 @@ mod tests {
         mapping
             .chain(slot)
             .iter()
-            .map(|target| target.model.clone())
+            .map(|target| match target {
+                Target::Model { model, .. } => model.clone(),
+                Target::OwnLogin => "own login".to_owned(),
+            })
             .collect()
     }
 
@@ -157,6 +186,25 @@ mod tests {
         mapping.take_out("opus", 0);
         assert!(mapping.is_empty());
         assert_eq!(mapping.to_tree(), Tree::Record(Vec::new()));
+    }
+
+    #[test]
+    fn the_own_login_is_stored_by_its_member_alone_and_stands_in_only_from_the_front() {
+        let slots = ["opus".to_owned(), "haiku".to_owned()];
+        let mut mapping = Mapping::default();
+        assert_eq!(mapping.stand_in(&slots), None);
+        mapping.choose("haiku", 0, target("a"));
+        mapping.choose("haiku", 1, Target::OwnLogin);
+        let stored = mapping.to_tree();
+        assert_eq!(Mapping::read(Some(&stored)), Ok(mapping.clone()));
+        assert_eq!(mapping.stand_in(&slots), Some(&target("a")));
+        mapping.choose("opus", 0, Target::OwnLogin);
+        assert_eq!(mapping.stand_in(&slots), Some(&Target::OwnLogin));
+        mapping.choose("default", 0, target("b"));
+        assert_eq!(mapping.stand_in(&slots), Some(&target("b")));
+        let entry = Tree::Record(vec![("ownLogin".to_owned(), Tree::Boolean(false))]);
+        let stored = Tree::Record(vec![("opus".to_owned(), Tree::List(vec![entry]))]);
+        assert!(Mapping::read(Some(&stored)).is_err());
     }
 
     #[test]

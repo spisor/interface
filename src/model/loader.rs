@@ -11,6 +11,9 @@ use super::{
 };
 use crate::runtime_client::{FieldKind, ModelMapPlace, RunActionRequest, RuntimeClient};
 
+/// The item a front door lists the application's own login under.
+pub const OWN_LOGIN_ITEM: &str = "own-login";
+
 /// One page of a loader's home, each built anew from the session and the listings whenever it is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Page {
@@ -228,11 +231,13 @@ impl Model {
         Some(self.request(&plugin.config.plugin, &action.id, Vec::new()))
     }
 
-    /// Asks every provider that lists its items to list them, on the renderer's worker.
-    pub fn list_providers(&mut self) -> Command {
+    /// Asks every plugin that lists its items to list them, on the renderer's worker: the providers, and a front door
+    /// that knows how the application's own login stands.
+    pub fn list_all(&mut self) -> Command {
         let runs: Vec<RunActionRequest> = self
-            .providers()
-            .into_iter()
+            .session()
+            .plugins
+            .iter()
             .filter_map(|plugin| self.listing_request(plugin))
             .collect();
         self.list(runs)
@@ -506,6 +511,17 @@ impl Model {
             self.push(Screen::Form(form));
         }
         Ok(())
+    }
+
+    /// What the application's own login is called, none where a map cannot name it.
+    pub fn own_login(&self) -> Option<&str> {
+        self.model_map_place()?;
+        self.session().loader.as_ref()?.own_login.as_deref()
+    }
+
+    /// How the application's own login stands, as the front door lists it.
+    pub fn own_login_item(&self) -> Option<&declared::Item> {
+        self.item(&self.model_map_place()?.front_door, OWN_LOGIN_ITEM)
     }
 
     fn model_map_place(&self) -> Option<&ModelMapPlace> {

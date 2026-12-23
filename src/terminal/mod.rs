@@ -272,7 +272,7 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
         if let Some(page) = request.screen.clone() {
             model.open_on(page, &client);
         }
-        let listings = model.list_providers();
+        let listings = model.list_all();
         work.take(listings, &model);
     }
     run_until_quit(&work, || {

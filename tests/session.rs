@@ -57,9 +57,9 @@ fn a_loader_that_is_not_registered_is_refused_with_c_s_reason() {
     let client = client();
     let refused = Session::read(&client, &home.variables, Some("claude-code-loader"));
     assert!(
-        refused.as_ref().is_err_and(
-            |why| why.starts_with("session answered ") && why.contains("claude-code-loader")
-        ),
+        refused
+            .as_ref()
+            .is_err_and(|why| why.starts_with("the host claude-code-loader is not registered")),
         "{refused:?}"
     );
 }

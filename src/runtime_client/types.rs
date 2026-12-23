@@ -233,6 +233,8 @@ pub struct LoaderFacts {
     pub model_map: Option<ModelMapPlace>,
     /// What the application asks for by name, each to be mapped to models.
     pub slots: Vec<String>,
+    /// What the application's own login is called, none when a map cannot name it.
+    pub own_login: Option<String>,
 }
 
 /// An item an install could not install, and why.

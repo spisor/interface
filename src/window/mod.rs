@@ -330,7 +330,7 @@ fn show(window: Window) -> Result<(), String> {
     iced::application(
         move || {
             let mut window = prepared.take().expect("the window boots once");
-            let listings = window.model.list_providers();
+            let listings = window.model.list_all();
             let started = Task::batch([
                 window.task_of(listings),
                 iced::system::theme().map(|mode| Message::System(window_scheme(mode))),

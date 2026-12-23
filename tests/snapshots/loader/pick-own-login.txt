@@ -1,0 +1,24 @@
+┌ Example Code / Models / Opus ────────────────────────────────────────────────┐
+│                                                                              │
+│  Which model should answer for Opus?                                         │
+│                                                                              │
+│› Your example login          the model Example Code asks for                 │
+│                                                                              │
+│  Custom endpoints                                                            │
+│  work large                                                                  │
+│  home small                                                                  │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc back

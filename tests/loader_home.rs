@@ -13,6 +13,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
 use serde_json::{Value, json};
 use spisor_interface::clock::Clock;
+use spisor_interface::model::mapping::Target;
 use spisor_interface::model::{ActionResult, Command, Left, Message, Model, Page, SessionPlugin};
 use spisor_interface::runtime_client::{
     LoaderFacts, ModelMapPlace, Problem, RunActionRequest, RuntimeClient,
@@ -124,6 +125,7 @@ impl Home {
                 setting: "routes".to_owned(),
             }),
             slots: vec!["opus".to_owned(), "haiku".to_owned()],
+            own_login: Some("Your example login".to_owned()),
         });
         let mut model = Model::open(&client, session).expect("the model opens");
         model.can_start = true;
@@ -155,7 +157,7 @@ impl Home {
 
     /// Asks every provider and answers for `plugin` alone.
     fn listed(&mut self, plugin: &str, result: ActionResult) {
-        let Command::List(requests) = self.model.list_providers() else {
+        let Command::List(requests) = self.model.list_all() else {
             panic!("the providers are asked for no listing");
         };
         let request = requests
@@ -347,7 +349,7 @@ fn providers_say_how_they_stand_and_a_silent_one_is_not_said_to_work() {
 #[test]
 fn an_answer_a_later_one_overtook_is_dropped() {
     let mut home = Home::with_providers("loader-overtaken");
-    let Command::List(first) = home.model.list_providers() else {
+    let Command::List(first) = home.model.list_all() else {
         panic!("no listing is asked for");
     };
     home.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
@@ -515,7 +517,12 @@ fn a_model_gets_a_target_and_the_next_one_and_both_are_stored() {
     assert_eq!(
         chain
             .iter()
-            .map(|target| (target.provider.as_str(), target.model.as_str()))
+            .map(|target| match target {
+                Target::Model {
+                    provider, model, ..
+                } => (provider.as_str(), model.as_str()),
+                Target::OwnLogin => panic!("no login was chosen"),
+            })
             .collect::<Vec<_>>(),
         [("custom", "work/large"), ("custom", "home/small")]
     );
@@ -523,6 +530,72 @@ fn a_model_gets_a_target_and_the_next_one_and_both_are_stored() {
     home.choose("First");
     home.choose("Take it out");
     assert_eq!(home.model.mapping.as_ref().unwrap().chain("opus").len(), 1);
+}
+
+#[test]
+fn the_own_login_can_answer_first_and_shows_its_limit_where_it_is_known() {
+    let mut home = Home::with_providers("loader-own-login");
+    home.choose("Models");
+    home.choose("Opus");
+    home.choose("+ Choose a model");
+    home.assert_snapshot("pick-own-login");
+    home.choose("Your example login");
+    home.choose("+ Add one behind it");
+    home.choose("work large");
+    home.press(KeyCode::Esc);
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("Your example login, then work large"),
+        "{drawn}"
+    );
+    assert!(
+        drawn.contains("not chosen: Your example login answers"),
+        "{drawn}"
+    );
+    let mut session = home.model.session().clone();
+    let front_door = session
+        .plugins
+        .iter_mut()
+        .find(|plugin| plugin.config.plugin == PLUGIN)
+        .expect("the front door is on");
+    let mut manifest = fixture_home::manifest();
+    manifest["actions"]["logins"] =
+        json!({"label": "Logins", "answers": "items", "call": {"service": "a", "method": "b"}});
+    front_door.description = tree(&manifest);
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.model.clock = Clock::Fixed {
+        now: NOON,
+        offset_minutes: 60,
+    };
+    home.cursor = Cursor::default();
+    for plugin in [PROVIDER, SIGN_IN] {
+        home.listed(plugin, ActionResult::Answered(tree(&json!({"items": []}))));
+    }
+    home.listed(
+        PLUGIN,
+        ActionResult::Answered(tree(&json!({"items": [
+            {"id": "own-login", "state": "limited", "until": NOON + HOUR}
+        ]}))),
+    );
+    home.choose("Accounts");
+    home.assert_snapshot("accounts-own-login");
+    home.press(KeyCode::Esc);
+    home.choose("Models");
+    home.assert_snapshot("models-own-login");
+}
+
+#[test]
+fn an_unset_model_names_the_one_that_is_called_like_it() {
+    let mut home = Home::with_providers("loader-alike");
+    let mut answer = endpoints();
+    answer["models"] = json!([{"id": "work/large", "name": "work large"}, {"id": "home/my-haiku", "name": "home my-haiku"}]);
+    home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
+    home.choose("Models");
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("not chosen: home my-haiku answers"),
+        "{drawn}"
+    );
 }
 
 #[test]

@@ -17,7 +17,7 @@ use crate::runtime_client::{
     RuntimeClient,
 };
 
-pub use loader::{Chosen, Confirmation, Form, Listing, Page};
+pub use loader::{Chosen, Confirmation, Form, Listing, OWN_LOGIN_ITEM, Page};
 pub use message::{Command, ListRequest, Message};
 pub use screen::{ActionResult, Field, FieldValue, Redacted, Screen};
 
@@ -245,7 +245,7 @@ impl Model {
             } => self.act(&plugin, &action, item),
             Message::Refresh => {
                 self.notice = Some("Checking again...".to_owned());
-                Ok(self.list_providers())
+                Ok(self.list_all())
             }
             Message::Confirmed => self.confirmed(),
             Message::Submit => self.submit(),
@@ -488,7 +488,7 @@ impl Model {
             )),
             None if self.session.loader.is_some() => {
                 self.notice = Some(format!("{}: installed", self.name_of(&plugin)));
-                Ok(self.list_providers())
+                Ok(self.list_all())
             }
             None => Ok(Command::None),
         }

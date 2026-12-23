@@ -132,7 +132,8 @@ fn a_loader_c_does_not_know_exits_1_with_the_session_s_refusal() {
     );
     assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
     assert!(
-        standard_error(&output).starts_with("spisor-interface ui: session answered "),
+        standard_error(&output)
+            .starts_with("spisor-interface ui: the host claude-code-loader is not registered"),
         "{}",
         standard_error(&output)
     );
@@ -158,7 +159,8 @@ fn the_window_reads_the_session_before_it_opens_and_exits_1_with_its_refusal() {
     );
     assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
     assert!(
-        standard_error(&output).starts_with("spisor-interface ui: session answered "),
+        standard_error(&output)
+            .starts_with("spisor-interface ui: the host claude-code-loader is not registered"),
         "{}",
         standard_error(&output)
     );

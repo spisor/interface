@@ -90,8 +90,7 @@ fn a_run_c_refuses_shows_c_s_reason() {
         panic!("a refused run shows no failure: {:?}", model.screen);
     };
     assert!(
-        failure.starts_with("run_action answered ")
-            && failure.contains("could not be read as JSON"),
+        failure.starts_with("the result the action's run wrote could not be read as JSON"),
         "{failure}"
     );
 }

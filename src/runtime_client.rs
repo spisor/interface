@@ -137,18 +137,15 @@ fn services_of(
     })
 }
 
+/// A refusal in C's own words, what repairs it on a line of its own; a failure C says nothing of by where it came from.
 fn refused(error: DescribedCallError) -> String {
-    let mut said = format!("{} answered {:?}", error.operation, error.status);
-    if let Some(detail) = error.detail {
-        said.push_str(": ");
-        said.push_str(&detail);
+    let said = error
+        .detail
+        .unwrap_or_else(|| format!("{} answered {:?}", error.operation, error.status));
+    match error.fix {
+        Some(fix) => format!("{said}\nTo do: {fix}"),
+        None => said,
     }
-    if let Some(fix) = error.fix {
-        said.push_str(" (");
-        said.push_str(&fix);
-        said.push(')');
-    }
-    said
 }
 
 fn argument(members: Members) -> Inputs {
