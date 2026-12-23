@@ -11,11 +11,12 @@ use fixture_home::{
 use iced_test::{Simulator, simulator};
 use spisor_interface::components::Component;
 use spisor_interface::model::{
-    ActionResult, Command, FieldValue, Message as ModelMessage, Model, Redacted, Screen,
+    ActionResult, Chosen, Command, FieldValue, Message as ModelMessage, Model, Page, Redacted,
+    Screen,
 };
 use spisor_interface::presentation::{SECRET_MASK, field_value};
 use spisor_interface::runtime_client::{
-    EntryKind, Environment, NavigationEntry, Problem, RuntimeClient,
+    EntryKind, Environment, LoaderFacts, NavigationEntry, Problem, RuntimeClient,
 };
 use spisor_interface::theme::{Scheme, Theme};
 use spisor_interface::window::{Message, Typing, Window, component, run_until_closed, view};
@@ -79,7 +80,7 @@ fn the_navigation_screen_shows_the_host_every_entry_and_what_cannot_be_drawn() {
         &Typing::default(),
         &[
             "spisor-host",
-            "Settings",
+            "fixture-plugin settings",
             "Greet",
             "Wave",
             "Plugins",
@@ -130,7 +131,7 @@ fn the_settings_screen_shows_its_title_and_every_label_and_never_a_secret() {
         })
         .collect();
     assert_eq!(labels, ["Greeting", "Loud", "Routes", "Token"]);
-    let mut shown = vec!["Settings", "hello"];
+    let mut shown = vec!["fixture-plugin settings", "hello"];
     shown.extend(labels.iter().map(String::as_str));
     assert_shows(&model, &Typing::default(), &shown);
     model.update(
@@ -482,4 +483,72 @@ fn the_window_returns_only_once_a_running_action_was_stopped() {
         .expect("the window returned")
         .expect("the window ran");
     assert!(hung.all_stopped(), "still running: {:?}", hung.0);
+}
+
+/// The home of a loader whose one provider lists an account and signs in with a code.
+fn loader_home(home: &FixtureHome, client: &RuntimeClient) -> Model {
+    let mut session = home.session(client);
+    session.loader = Some(LoaderFacts {
+        application: "Example Code".to_owned(),
+        provider_capability: Some("fixture:models".to_owned()),
+        model_map: None,
+        slots: Vec::new(),
+        own_login: None,
+    });
+    let mut manifest = fixture_home::manifest();
+    manifest["displayName"] = serde_json::json!("Example accounts");
+    manifest["capabilities"] = serde_json::json!({"provides": ["fixture:models"]});
+    manifest["actions"] = serde_json::json!({
+        "list": {"label": "List", "answers": "items", "call": {"service": "a", "method": "list"}},
+        "remove": {"label": "Remove", "item": "id", "confirm": "Remove this account?", "call": {"service": "a", "method": "remove"},
+            "inputs": {"id": {"type": "text"}}},
+        "rename": {"label": "Rename", "call": {"service": "a", "method": "rename"}, "inputs": {"name": {"type": "text", "label": "New name", "help": "any"}}}
+    });
+    session.plugins[0].description = fixture_home::tree(&manifest);
+    Model::open(client, session).expect("the model opens")
+}
+
+#[test]
+fn a_loaders_home_is_drawn_with_its_accounts_its_question_and_its_form_and_offers_no_start() {
+    let home = FixtureHome::lay_out("window-loader-home");
+    let client = client();
+    let mut model = loader_home(&home, &client);
+    let typing = Typing::default();
+    assert_shows(&model, &typing, &["Example Code", "Providers", "Accounts"]);
+    assert_never_shows(&model, &typing, "Start Example Code");
+    let Command::List(requests) = model.list_all() else {
+        panic!("the provider is not asked");
+    };
+    let answer = serde_json::json!({"items": [{"id": "one", "label": "one@example.com", "state": "ready", "said": "signed in"}]});
+    let listed = ModelMessage::Listed {
+        plugin: requests[0].run.plugin.clone(),
+        round: requests[0].round,
+        result: ActionResult::Answered(fixture_home::tree(&answer)),
+    };
+    model.update(listed, &client);
+    model.update(ModelMessage::Show(Page::Accounts), &client);
+    assert_shows(
+        &model,
+        &typing,
+        &[
+            "Example accounts",
+            "one@example.com",
+            "signed in",
+            "Check again",
+        ],
+    );
+    let act = |action: &str, item: Option<Chosen>| ModelMessage::Act {
+        plugin: PLUGIN.to_owned(),
+        action: action.to_owned(),
+        item,
+    };
+    let one = Chosen {
+        id: "one".to_owned(),
+        label: "one@example.com".to_owned(),
+    };
+    model.update(act("remove", Some(one)), &client);
+    assert_shows(&model, &typing, &["Remove this account?", "No, leave it"]);
+    model.update(ModelMessage::Back, &client);
+    model.update(act("rename", None), &client);
+    assert_shows(&model, &typing, &["New name", "any", "Send"]);
 }
