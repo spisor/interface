@@ -1,0 +1,24 @@
+┌ Example Code / Models ───────────────────────────────────────────────────────┐
+│                                                                              │
+│  What Example Code asks for, and the model that answers. Enter chooses one.  │
+│                                                                              │
+│› Opus                        work large, then home small                     │
+│  Haiku                       not chosen, so another chosen model answers     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc back

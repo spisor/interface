@@ -9,7 +9,8 @@ use support::{Scratch, core_library, runtime_library, standard_library};
 use weivel_rust::host::{DescribedAnswer, Inputs, Members, Tree, Value};
 use weivel_rust::testing::{DescribedLibraryOptions, described_library};
 
-const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
+const USAGE: &str =
+    "usage: spisor-interface ui <runtime library> [<loader>] [--window] [--screen <screen>]";
 const NO_TERMINAL: &str =
     "spisor-interface ui: the terminal interface needs a terminal, and standard output is not one";
 

@@ -1,0 +1,24 @@
+┌ Example Code / Custom endpoints / work ──────────────────────────────────────┐
+│                                                                              │
+│  Remove this endpoint? Its key stays saved.                                  │
+│                                                                              │
+│› No, leave it                                                                │
+│  Yes: Remove                                                                 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc no

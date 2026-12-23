@@ -1,0 +1,24 @@
+┌ Example Code / Custom endpoints / A… ┐
+│                                      │
+│  Its address gets the key and every  │
+│  prompt sent to it.                  │
+│                                      │
+│› Short name                          │
+│    _                                 │
+│    such as work                      │
+│  Address                             │
+│    -                                 │
+│    such as                           │
+│    https://api.example.com/v1        │
+│  Format                              │
+│    [openai]  gemini                  │
+│  Models (optional)                   │
+│    -                                 │
+│    with commas between them          │
+│  Key                                 │
+│    -                                 │
+│                                      │
+│  Send                                │
+│                                      │
+└──────────────────────────────────────┘
+ type  enter next  up/down move  esc ba…

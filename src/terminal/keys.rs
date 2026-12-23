@@ -4,7 +4,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use weivel_rust::host::Tree;
 
 use super::Cursor;
-use crate::model::{Field, Message, Model, Redacted, Screen};
+use crate::model::{Field, Form, Message, Model, Page, Redacted, Screen};
+use crate::pages::{Shown, shown as shown_page};
 use crate::presentation::{
     Editing, current_value, editing_text, flipped, navigation_rows, shows_a_running_action,
     typed_value,
@@ -17,14 +18,33 @@ pub enum Outcome {
     Nothing,
     Quit,
     Send(Message),
+    /// Opens an address in the user's browser.
+    Browse(String),
 }
 
 /// The keys the screen takes, as its footer lists them.
 pub fn hints(model: &Model, cursor: &Cursor) -> &'static str {
+    let busy = model.pending.is_some();
+    match &model.screen {
+        Screen::Form(_) if busy => return "ctrl+s stop  esc back",
+        Screen::Form(form) => return form_hints(form, cursor),
+        _ => {}
+    }
     if cursor.editing.is_some() {
         return "type to change  enter keep  esc cancel";
     }
-    match model.screen {
+    match &model.screen {
+        Screen::Page(_) if busy => "c stop  up/down move  enter choose  esc back",
+        Screen::Page(Page::Home) => "up/down move  enter choose  q leave",
+        Screen::Page(Page::Providers | Page::Provider { .. } | Page::Accounts) => {
+            "up/down move  enter choose  r check again  esc back"
+        }
+        Screen::Page(_) => "up/down move  enter choose  esc back",
+        Screen::Confirm(_) => "up/down move  enter choose  esc no",
+        Screen::Form(_) => "",
+        Screen::Settings { .. } if cursor.warned => {
+            "NOT SAVED YET:  s save  esc leave without saving"
+        }
         Screen::Navigation => "up/down move  enter open  q quit",
         Screen::Settings { .. } => "up/down move  enter change  s save  esc back",
         Screen::Action { .. } if shows_a_running_action(model) => "c cancel  esc back",
@@ -33,8 +53,21 @@ pub fn hints(model: &Model, cursor: &Cursor) -> &'static str {
     }
 }
 
+fn form_hints(form: &Form, cursor: &Cursor) -> &'static str {
+    let has_address = form.asked.as_ref().is_some_and(|asked| asked.url.is_some());
+    match form.fields.get(cursor.selected) {
+        _ if has_address => "ctrl+o open the browser  enter next  esc back",
+        None => "enter send  up/down move  esc back",
+        Some(field) if field.declaration.kind == FieldKind::Choice => {
+            "space change  enter next  up/down move  esc back"
+        }
+        Some(_) => "type  enter next  up/down move  esc back",
+    }
+}
+
 fn row_count(model: &Model) -> usize {
     match &model.screen {
+        Screen::Page(_) | Screen::Confirm(_) | Screen::Form(_) => 0,
         Screen::Navigation => navigation_rows(model).len(),
         Screen::Settings { fields, .. } => fields.len(),
         Screen::Action { .. } => 0,
@@ -124,13 +157,139 @@ fn while_editing(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
     Outcome::Nothing
 }
 
+/// What was pasted, put into the field being typed as one line, since no field takes more.
+pub fn paste(text: &str, cursor: &mut Cursor) {
+    if let Some(editing) = cursor.editing.as_mut() {
+        editing.buffer.extend(
+            text.trim()
+                .chars()
+                .filter(|character| !character.is_control()),
+        );
+        editing.problem = None;
+    }
+}
+
+fn on_a_page(key: KeyCode, page: &Shown, model: &Model, cursor: &mut Cursor) -> Outcome {
+    let at_home = matches!(model.screen, Screen::Page(Page::Home));
+    let refreshes = matches!(
+        model.screen,
+        Screen::Page(Page::Providers | Page::Provider { .. } | Page::Accounts)
+    );
+    match key {
+        KeyCode::Up | KeyCode::Char('k') => cursor.selected = page.moved(cursor.selected, false),
+        KeyCode::Down | KeyCode::Char('j') => cursor.selected = page.moved(cursor.selected, true),
+        KeyCode::Char('q') | KeyCode::Esc if at_home => return Outcome::Quit,
+        KeyCode::Esc => return Outcome::Send(Message::Back),
+        KeyCode::Char('r') if refreshes => return Outcome::Send(Message::Refresh),
+        KeyCode::Char('c') if model.pending.is_some() => return Outcome::Send(Message::Cancel),
+        KeyCode::Enter => {
+            return page
+                .rows
+                .get(page.settled(cursor.selected))
+                .and_then(|row| row.message.clone())
+                .map_or(Outcome::Nothing, Outcome::Send);
+        }
+        _ => {}
+    }
+    Outcome::Nothing
+}
+
+/// What typing in a form's field gives it, nothing when the text is as it was; or why the text stands for no value.
+fn typed_in(field: &Field, editing: &Editing, model: &Model) -> Result<Option<Tree>, String> {
+    if editing.buffer == editing_text(field) {
+        return Ok(None);
+    }
+    typed_value(field.declaration.kind, &editing.buffer, |text| {
+        model.read_json(text)
+    })
+    .map(Some)
+}
+
+/// Moves on from the field the cursor stands on, handing over what was typed in it; staying there when that stands for
+/// no value.
+fn leave_field(form: &Form, to: usize, model: &Model, cursor: &mut Cursor) -> Outcome {
+    let field = form.fields.get(cursor.selected);
+    let mut kept = Outcome::Nothing;
+    if let (Some(field), Some(editing)) = (field, cursor.editing.as_mut()) {
+        match typed_in(field, editing, model) {
+            Ok(Some(value)) => kept = edit(field, value),
+            Ok(None) => {}
+            Err(why) => {
+                editing.problem = Some(why);
+                return Outcome::Nothing;
+            }
+        }
+    }
+    cursor.editing = None;
+    cursor.selected = to.min(form.fields.len());
+    kept
+}
+
+fn on_a_form(key: KeyEvent, form: &Form, model: &Model, cursor: &mut Cursor) -> Outcome {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Esc => return Outcome::Send(Message::Back),
+        KeyCode::Char('s') if control && model.pending.is_some() => {
+            return Outcome::Send(Message::Cancel);
+        }
+        KeyCode::Char('o') if control => {
+            return form
+                .asked
+                .as_ref()
+                .and_then(|asked| asked.url.clone())
+                .map_or(Outcome::Nothing, Outcome::Browse);
+        }
+        _ if model.pending.is_some() => return Outcome::Nothing,
+        KeyCode::Enter if cursor.selected >= form.fields.len() => {
+            return Outcome::Send(Message::Submit);
+        }
+        KeyCode::Enter | KeyCode::Down | KeyCode::Tab => {
+            return leave_field(form, cursor.selected + 1, model, cursor);
+        }
+        KeyCode::Up | KeyCode::BackTab => {
+            return leave_field(form, cursor.selected.saturating_sub(1), model, cursor);
+        }
+        KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right if cursor.editing.is_none() => {
+            return form
+                .fields
+                .get(cursor.selected)
+                .map_or(Outcome::Nothing, |field| change(field, cursor));
+        }
+        _ => {}
+    }
+    if let Some(editing) = cursor.editing.as_mut() {
+        match key.code {
+            KeyCode::Backspace => {
+                editing.buffer.pop();
+            }
+            KeyCode::Char(character) if !control => editing.buffer.push(character),
+            _ => return Outcome::Nothing,
+        }
+        editing.problem = None;
+    }
+    Outcome::Nothing
+}
+
+fn leaves_edits(fields: &[Field], cursor: &mut Cursor) -> bool {
+    !std::mem::replace(&mut cursor.warned, true) && fields.iter().any(|field| field.edited)
+}
+
 /// What `key` asks of `model` on its screen, moving `cursor` itself where the key only moves it.
 pub fn handle(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         return Outcome::Quit;
     }
+    if let Screen::Form(form) = &model.screen {
+        return on_a_form(key, form, model, cursor);
+    }
     if cursor.editing.is_some() {
         return while_editing(key, model, cursor);
+    }
+    if let Some(page) = shown_page(model) {
+        return on_a_page(key.code, &page, model, cursor);
+    }
+    if key.code != KeyCode::Esc {
+        cursor.warned = false;
     }
     if moved(cursor, model, key.code) {
         return Outcome::Nothing;
@@ -142,6 +301,9 @@ pub fn handle(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
             .map_or(Outcome::Nothing, |entry| {
                 Outcome::Send(Message::Open(entry.clone()))
             }),
+        (Screen::Settings { fields, .. }, KeyCode::Esc) if leaves_edits(fields, cursor) => {
+            Outcome::Nothing
+        }
         (_, KeyCode::Esc) => Outcome::Send(Message::Back),
         (Screen::Settings { fields, .. }, KeyCode::Enter) => fields
             .get(cursor.selected)

@@ -1,0 +1,24 @@
+┌ Example Code / Models ───────────────────────────────────────────────────────┐
+│                                                                              │
+│  What Example Code asks for, and the model that answers. Enter chooses one.  │
+│  Choose at least one: a provider is on, and a request no model is chosen     │
+│  for can fail.                                                               │
+│                                                                              │
+│› Opus                        not chosen                                      │
+│  Haiku                       not chosen                                      │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc back

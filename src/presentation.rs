@@ -7,6 +7,7 @@ use weivel_rust::host::Tree;
 
 use crate::components::Component;
 use crate::model::{Field, FieldValue, Model, Pending, Redacted, Screen};
+use crate::pages::{form_title, shown as shown_page};
 use crate::runtime_client::{EntryKind, FieldKind, ListState, NavigationEntry};
 use crate::theme::Role;
 
@@ -289,6 +290,10 @@ pub fn title_of(model: &Model) -> String {
         Screen::Navigation => model.session().host.clone(),
         Screen::Settings { title, .. } | Screen::Plugins { title, .. } => title.clone(),
         Screen::Action { title, action, .. } => title.clone().unwrap_or_else(|| action.clone()),
+        Screen::Page(_) | Screen::Confirm(_) => {
+            shown_page(model).map_or_else(String::new, |page| page.title())
+        }
+        Screen::Form(form) => form_title(model, form),
     }
 }
 

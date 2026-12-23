@@ -4,6 +4,7 @@ use std::fmt;
 
 use weivel_rust::host::Tree;
 
+use super::loader::{Confirmation, Form, Page};
 use crate::runtime_client::{FieldDeclaration, PluginRow};
 
 /// A value the user typed into a secret field, which its Debug output never shows.
@@ -61,4 +62,8 @@ pub enum Screen {
         title: String,
         rows: Vec<PluginRow>,
     },
+    /// A page of a loader's home.
+    Page(Page),
+    Form(Form),
+    Confirm(Confirmation),
 }

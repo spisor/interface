@@ -1,15 +1,20 @@
 //! The long work a [`Command`](crate::model::Command) names, done the same way off either renderer's drawing thread.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 use weivel_rust::host::Tree;
 
-use crate::model::{ActionResult, Message, Session};
+use crate::model::{ActionResult, ListRequest, Message, Session};
 use crate::runtime_client::{
     Cancel, Environment, InstallRequest, RunActionAnswer, RunActionRequest, RuntimeClient,
     WeivelLibraries,
 };
+
+/// How long a provider may take to list what it has before it is said to give no answer.
+pub const LISTING_PATIENCE: Duration = Duration::from_secs(20);
 
 /// The process's environment, each variable whose name and value are text.
 pub fn environment() -> Environment {
@@ -199,6 +204,37 @@ impl Worker {
             let cancel = client.open_cancel()?;
             stop.holding(cancel, |cancel| client.run_action(request, cancel))
         }))
+    }
+
+    /// A provider's listing, answered as [`Message::Listed`] within [`LISTING_PATIENCE`]: a provider that hangs is
+    /// stopped then and said to be silent, so one broken provider never keeps the others or the user waiting.
+    pub fn listed(&self, request: &ListRequest, started: Started) -> Message {
+        let (done, waited) = channel::<()>();
+        let stop = started.stop.clone();
+        let timer = std::thread::spawn(move || {
+            let silent = waited.recv_timeout(LISTING_PATIENCE) == Err(RecvTimeoutError::Timeout);
+            if silent {
+                stop.request();
+            }
+            silent
+        });
+        let finished = self.action_finished(&request.run, started);
+        drop(done);
+        let silent = timer.join().unwrap_or(false);
+        Message::Listed {
+            plugin: request.run.plugin.clone(),
+            round: request.round,
+            result: match finished {
+                Message::Finished(ActionResult::Cancelled(_)) if silent => {
+                    ActionResult::Failed(format!(
+                        "it gave no answer within {} seconds",
+                        LISTING_PATIENCE.as_secs()
+                    ))
+                }
+                Message::Finished(result) => result,
+                other => ActionResult::Failed(format!("it answered {other:?}")),
+            },
+        }
     }
 
     /// The install and the session read again after it, on a client of the worker's own, answered as the model

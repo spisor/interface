@@ -1,5 +1,5 @@
 ┌ spisor-host ─────────────────────────────────────────────────────────────────┐
-│› Settings                      fixture-plugin        settings                │
+│› fixture-plugin settings       fixture-plugin        settings                │
 │  Greet                         fixture-plugin        action                  │
 │  Wave                          fixture-plugin        action                  │
 │  Plugins                                             host                    │

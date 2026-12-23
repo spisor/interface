@@ -1,0 +1,24 @@
+┌ Example Code ────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│› Start Example Code                                                          │
+│  Providers                   none, Example Code uses its own login           │
+│  Accounts                    none yet                                        │
+│  Models                      0 of 2 chosen                                   │
+│  Settings                                                                    │
+│  Leave                                                                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  q leave

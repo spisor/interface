@@ -3,6 +3,7 @@
 
 mod draw;
 pub mod keys;
+mod wrap;
 
 use std::io::IsTerminal;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -10,16 +11,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind,
+};
+use ratatui::crossterm::execute;
 use weivel_rust::host::Tree;
 
 pub use draw::draw;
 use keys::Outcome;
 
+use crate::browser::browse;
 use crate::command_line::UiRequest;
-use crate::model::{Command, Message, Model, Session};
-use crate::presentation::Editing;
-use crate::runtime_client::{RuntimeClient, WeivelLibraries};
+use crate::model::{Command, Left, Message, Model, Screen, Session};
+use crate::pages::shown as shown_page;
+use crate::presentation::{Editing, editing_text, title_of};
+use crate::runtime_client::{FieldKind, RuntimeClient, WeivelLibraries};
 use crate::signals::{end_after, stop_actions_on_signal};
 use crate::theme::{ColourDepth, Theme, terminal_scheme};
 use crate::work::{Actions, Worker, environment};
@@ -33,6 +39,69 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub struct Cursor {
     pub selected: usize,
     pub editing: Option<Editing>,
+    /// Whether the user was told that leaving the settings drops what is not saved.
+    pub warned: bool,
+    /// The rows the screens under this one are returned to at.
+    pub under: Vec<usize>,
+}
+
+/// What tells one screen of the model from another, so the cursor starts anew on each.
+type Place = (usize, String, Option<String>);
+
+fn place_of(model: &Model) -> Place {
+    let asked = match &model.screen {
+        Screen::Form(form) => form.asked.as_ref().map(|asked| asked.input.clone()),
+        _ => None,
+    };
+    (model.depth(), title_of(model), asked)
+}
+
+impl Cursor {
+    /// Follows the model from the screen at `before` to the one it shows now: to the top of a new screen, and back to
+    /// the row it left on one it returns to.
+    fn follow(&mut self, before: &Place, model: &Model) {
+        let now = place_of(model);
+        if now == *before {
+            return;
+        }
+        self.editing = None;
+        self.warned = false;
+        if now.0 > before.0 {
+            self.under.push(self.selected);
+            self.selected = 0;
+        } else if now.0 < before.0 {
+            let left = self.under.get(now.0).copied();
+            self.under.truncate(now.0);
+            self.selected = left.unwrap_or(0);
+        } else {
+            self.selected = 0;
+        }
+    }
+
+    /// Hands `message` to the model and follows it to the screen it then shows.
+    pub fn send(&mut self, model: &mut Model, message: Message, client: &RuntimeClient) -> Command {
+        let before = place_of(model);
+        let command = model.update(message, client);
+        self.follow(&before, model);
+        command
+    }
+
+    /// Puts the cursor on a row that can be chosen, and starts the typing of a form's field it stands on.
+    pub fn settle(&mut self, model: &Model) {
+        if let Some(page) = shown_page(model) {
+            self.selected = page.settled(self.selected);
+        }
+        if let Screen::Form(form) = &model.screen {
+            self.selected = self.selected.min(form.fields.len());
+            if self.editing.is_none()
+                && let Some(field) = form.fields.get(self.selected)
+                && field.declaration.kind != FieldKind::Choice
+            {
+                let key = field.declaration.key.clone();
+                self.editing = Some(Editing::new(key, editing_text(field)));
+            }
+        }
+    }
 }
 
 /// The terminal's long work: each command run on a thread of its own, its answer sent back to the event loop.
@@ -54,6 +123,16 @@ impl Work {
                 std::thread::spawn(move || {
                     let _ = sender.send(worker.action_finished(&request, started));
                 });
+            }
+            Command::List(requests) => {
+                for request in requests {
+                    let worker = self.worker.clone();
+                    let sender = self.sender.clone();
+                    let started = self.actions.start();
+                    std::thread::spawn(move || {
+                        let _ = sender.send(worker.listed(&request, started));
+                    });
+                }
             }
             Command::CancelAction => self.actions.cancel_all(),
             Command::Install(request) => {
@@ -82,10 +161,7 @@ fn dispatch(
     client: &RuntimeClient,
     work: &Work,
 ) {
-    if matches!(message, Message::Open(_) | Message::Back) {
-        *cursor = Cursor::default();
-    }
-    let command = model.update(message, client);
+    let command = cursor.send(model, message, client);
     work.take(command, model);
 }
 
@@ -96,7 +172,7 @@ fn event_loop(
     work: &Work,
     receiver: &Receiver<Message>,
     screen: &Mutex<()>,
-) -> Result<(), String> {
+) -> Result<Left, String> {
     let depth = ColourDepth::of_terminal(model.session().no_color, |name| std::env::var_os(name));
     let system = terminal_scheme(|name| std::env::var_os(name));
     let mut cursor = Cursor::default();
@@ -110,6 +186,7 @@ fn event_loop(
             themed = Some((model.preferences.0.clone(), theme));
         }
         let theme = themed.as_ref().expect("the theme was just chosen").1;
+        cursor.settle(model);
         {
             let _drawing = screen.lock().unwrap_or_else(PoisonError::into_inner);
             terminal
@@ -124,24 +201,38 @@ fn event_loop(
         {
             continue;
         }
-        let Event::Key(key) = event::read()
+        let outcome = match event::read()
             .map_err(|error| format!("the terminal's events could not be read: {error}"))?
-        else {
-            continue;
+        {
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                keys::handle(key, model, &mut cursor)
+            }
+            Event::Paste(text) => {
+                keys::paste(&text, &mut cursor);
+                Outcome::Nothing
+            }
+            _ => Outcome::Nothing,
         };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
-        match keys::handle(key, model, &mut cursor) {
+        match outcome {
             Outcome::Nothing => {}
-            Outcome::Quit => return Ok(()),
+            Outcome::Quit => return Ok(Left::Quit),
+            Outcome::Browse(address) => browse(&address),
             Outcome::Send(message) => dispatch(message, model, &mut cursor, client, work),
+        }
+        if let Some(left) = model.left {
+            return Ok(left);
         }
     }
 }
 
-/// Draws the session of the request's loader, or spisor-host's own, in this terminal until the user quits.
-pub fn run(request: &UiRequest) -> Result<(), String> {
+fn restore() {
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+    ratatui::restore();
+}
+
+/// Draws the session of the request's loader, or spisor-host's own, in this terminal until the user leaves, and answers
+/// how.
+pub fn run(request: &UiRequest) -> Result<Left, String> {
     let environment = environment();
     let weivel = WeivelLibraries::beside_the_program()?;
     let client = RuntimeClient::open_with(&request.runtime_library, &weivel)?;
@@ -158,7 +249,7 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
         let _drawing = restored_by_the_signal
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        ratatui::restore();
+        restore();
         end_after(signal);
     })?;
     let work = Work {
@@ -175,6 +266,15 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
         ratatui::restore();
         format!("the terminal could not be set up: {error}")
     })?;
+    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    if model.session().loader.is_some() {
+        model.can_start = true;
+        if let Some(page) = request.screen.clone() {
+            model.open_on(page, &client);
+        }
+        let listings = model.list_providers();
+        work.take(listings, &model);
+    }
     run_until_quit(&work, || {
         let outcome = event_loop(
             &mut terminal,
@@ -185,7 +285,7 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
             &screen,
         );
         let _drawing = screen.lock().unwrap_or_else(PoisonError::into_inner);
-        ratatui::restore();
+        restore();
         outcome
     })
 }

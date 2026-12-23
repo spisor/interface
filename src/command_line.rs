@@ -1,22 +1,29 @@
-//! The command line every interface item accepts, `ui <runtime library> [<loader>] [--window]`.
+//! The command line every interface item accepts, `ui <runtime library> [<loader>] [--window] [--screen <screen>]`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use crate::model::{Left, Page};
 use crate::{terminal, window};
 
-pub const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--window]";
+pub const USAGE: &str =
+    "usage: spisor-interface ui <runtime library> [<loader>] [--window] [--screen <screen>]";
 pub const USAGE_EXIT: u8 = 2;
 pub const FAILED_EXIT: u8 = 1;
+/// How the interface has spisor-host start the loader's application in its place, `RUNTIME_INTERFACE_START_EXIT` in C.
+pub const START_EXIT: u8 = 90;
 
 const UI_WORD: &str = "ui";
 const WINDOW_FLAG: &str = "--window";
+const SCREEN_FLAG: &str = "--screen";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiRequest {
     pub runtime_library: PathBuf,
     pub loader: Option<String>,
     pub window: bool,
+    /// The page a loader's home opens on, none for the home itself.
+    pub screen: Option<Page>,
 }
 
 fn is_flag(word: &OsString) -> bool {
@@ -35,17 +42,26 @@ pub fn request_of(command_line: Vec<OsString>) -> Option<UiRequest> {
         runtime_library: PathBuf::from(runtime_library),
         loader: None,
         window: false,
+        screen: None,
     };
-    for word in words {
-        if word.to_str() == Some(WINDOW_FLAG) && !request.window {
-            request.window = true;
-        } else if !is_flag(&word) && request.loader.is_none() && !request.window {
-            request.loader = Some(word.into_string().ok()?);
-        } else {
-            return None;
+    while let Some(word) = words.next() {
+        match word.to_str() {
+            Some(WINDOW_FLAG) if !request.window => request.window = true,
+            Some(SCREEN_FLAG) if request.screen.is_none() => {
+                request.screen = Some(Page::named(words.next()?.to_str()?)?);
+            }
+            Some(loader)
+                if !is_flag(&word)
+                    && request.loader.is_none()
+                    && !request.window
+                    && request.screen.is_none() =>
+            {
+                request.loader = Some(loader.to_owned());
+            }
+            _ => return None,
         }
     }
-    Some(request)
+    (request.screen.is_none() || request.loader.is_some()).then_some(request)
 }
 
 /// Runs the interface from its command line, without the program's own name, and answers the code to exit with.
@@ -55,12 +71,13 @@ pub fn main(command_line: Vec<OsString>) -> u8 {
         return USAGE_EXIT;
     };
     let outcome = if request.window {
-        window::run(&request)
+        window::run(&request).map(|()| Left::Quit)
     } else {
         terminal::run(&request)
     };
     match outcome {
-        Ok(()) => 0,
+        Ok(Left::Quit) => 0,
+        Ok(Left::Start) => START_EXIT,
         Err(failure) => {
             eprintln!("spisor-interface ui: {failure}");
             FAILED_EXIT
@@ -71,6 +88,7 @@ pub fn main(command_line: Vec<OsString>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{UiRequest, request_of};
+    use crate::model::Page;
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -86,6 +104,7 @@ mod tests {
                 runtime_library: PathBuf::from("runtime.dll"),
                 loader: Some("claude-code-loader".to_owned()),
                 window: true,
+                screen: None,
             })
         );
         assert_eq!(
@@ -94,6 +113,22 @@ mod tests {
                 runtime_library: PathBuf::from("runtime.dll"),
                 loader: None,
                 window: false,
+                screen: None,
+            })
+        );
+        assert_eq!(
+            request(&[
+                "ui",
+                "runtime.dll",
+                "claude-code-loader",
+                "--screen",
+                "models"
+            ]),
+            Some(UiRequest {
+                runtime_library: PathBuf::from("runtime.dll"),
+                loader: Some("claude-code-loader".to_owned()),
+                window: false,
+                screen: Some(Page::Models),
             })
         );
     }
@@ -119,6 +154,7 @@ mod tests {
                 runtime_library: PathBuf::from(&path),
                 loader: None,
                 window: true,
+                screen: None,
             })
         );
         assert_eq!(
@@ -139,6 +175,18 @@ mod tests {
             &["ui", "runtime.dll", "--window", "--window"],
             &["ui", "runtime.dll", "one", "two"],
             &["ui", "runtime.dll", "--terminal"],
+            &["ui", "runtime.dll", "--screen", "models"],
+            &["ui", "runtime.dll", "loader", "--screen"],
+            &["ui", "runtime.dll", "loader", "--screen", "nowhere"],
+            &[
+                "ui",
+                "runtime.dll",
+                "loader",
+                "--screen",
+                "models",
+                "--screen",
+                "models",
+            ],
         ] {
             assert_eq!(request(words), None, "{words:?}");
         }

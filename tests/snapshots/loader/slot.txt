@@ -1,0 +1,24 @@
+┌ Example Code / Models / Opus ────────────────────────────────────────────────┐
+│                                                                              │
+│  The first model answers. When it is limited or fails, the next one does.    │
+│                                                                              │
+│  First                       work large                                      │
+│› Then                        home small                                      │
+│  + Add one behind it                                                         │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│ Saved.                                                                       │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc back

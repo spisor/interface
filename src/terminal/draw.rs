@@ -6,13 +6,15 @@ use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
+use super::wrap::{column, cut, cut_start, width_of, wrapped};
 use super::{Cursor, keys};
 use crate::components::Component;
-use crate::model::{ActionResult, Field, Model, Screen};
+use crate::model::{ActionResult, Field, FieldValue, Form, Model, Screen};
+use crate::pages::{Row, Shown, form_lead, shown as shown_page, under_way};
 use crate::presentation::{
     ACTION_LABEL, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, Editing, FAILED, NO_PLUGIN_LISTED,
     NO_SETTINGS, NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK,
-    STATE_LABEL, UNAVAILABLE, UNSAVED, action_running, entry_kind_name, entry_title,
+    STATE_LABEL, UNAVAILABLE, UNSAVED, action_running, current_value, entry_kind_name, entry_title,
     field_kind_name, field_label, field_value, navigation_rows, nothing_enabled, shown, state_name,
     title_of,
 };
@@ -22,6 +24,12 @@ use crate::theme::{ColourDepth, Role, Theme};
 const SELECTED_MARKER: &str = "\u{203a} ";
 const UNSELECTED_MARKER: &str = "  ";
 const EDITING_CARET: &str = "_";
+/// The columns below which a row's second part stands under its first instead of beside it.
+const NARROW: usize = 56;
+const LABEL_COLUMN: usize = 28;
+const KIND_COLUMN: usize = 11;
+const INDENT: &str = "    ";
+const SEND: &str = "Send";
 const NAME_COLUMN: usize = 30;
 const SECOND_COLUMN: usize = 22;
 
@@ -164,11 +172,6 @@ impl Painter {
     }
 }
 
-fn column(text: &str, width: usize) -> String {
-    let shortened: String = text.chars().take(width.saturating_sub(1)).collect();
-    format!("{shortened:<width$}")
-}
-
 /// The navigation's lines, and how many lines come before its first row.
 fn navigation_lines(
     painter: &Painter,
@@ -237,13 +240,14 @@ fn field_value_spans(
     painter: &Painter,
     field: &Field,
     editing: Option<&Editing>,
+    width: usize,
 ) -> Vec<Span<'static>> {
     let secret = field.declaration.kind == FieldKind::Secret;
     if let Some(editing) = editing {
         let typed = if secret {
             SECRET_MASK.to_owned()
         } else {
-            editing.buffer.clone()
+            cut_start(&editing.buffer, width.saturating_sub(1))
         };
         let mut spans = vec![painter.span(typed + EDITING_CARET, Component::Field)];
         if let Some(problem) = &editing.problem {
@@ -252,7 +256,7 @@ fn field_value_spans(
         return spans;
     }
     let value = field_value(field);
-    let mut spans = vec![painter.span(value.text, value.component)];
+    let mut spans = vec![painter.span(cut(&value.text, width), value.component)];
     if value.default {
         spans.push(painter.muted(format!("  {DEFAULT_NOTE}"), Role::Background));
     }
@@ -262,31 +266,263 @@ fn field_value_spans(
     spans
 }
 
-fn settings_lines(painter: &Painter, fields: &[Field], cursor: &Cursor) -> Vec<Line<'static>> {
-    if fields.is_empty() {
-        return vec![Line::from(
-            painter.span(format!("  {NO_SETTINGS}"), Component::Empty),
-        )];
+/// Lines with the first one of the row the cursor is on, none where there is no row to choose.
+struct Lines {
+    lines: Vec<Line<'static>>,
+    selected: Option<usize>,
+}
+
+impl Lines {
+    fn new() -> Lines {
+        Lines {
+            lines: Vec::new(),
+            selected: None,
+        }
     }
-    fields
-        .iter()
-        .enumerate()
-        .map(|(index, field)| {
-            let editing = cursor
-                .editing
-                .as_ref()
-                .filter(|editing| editing.key == field.declaration.key);
-            let mut spans = vec![
-                painter.span(column(field_label(field), NAME_COLUMN), Component::Form),
-                painter.span(
-                    column(field_kind_name(field.declaration.kind), SECOND_COLUMN - 10),
-                    Component::Badge,
-                ),
-            ];
-            spans.extend(field_value_spans(painter, field, editing));
-            painter.row(index == cursor.selected, spans)
-        })
-        .collect()
+
+    fn told(&mut self, painter: &Painter, text: &str, component: Component, width: usize) {
+        for line in wrapped(text, width.saturating_sub(4)) {
+            self.lines.push(Line::from(vec![
+                Span::raw(UNSELECTED_MARKER),
+                painter.span(line, component),
+            ]));
+        }
+    }
+
+    fn beneath(&mut self, spans: Vec<Span<'static>>) {
+        let mut line = vec![Span::raw(INDENT)];
+        line.extend(spans);
+        self.lines.push(Line::from(line));
+    }
+
+    fn row(&mut self, painter: &Painter, selected: bool, spans: Vec<Span<'static>>) {
+        if selected {
+            self.selected = Some(self.lines.len());
+        }
+        self.lines.push(painter.row(selected, spans));
+    }
+}
+
+/// A row's label and what stands beside it, or beneath it in a narrow window: every line of `values` shown whole.
+fn row_lines(
+    painter: &Painter,
+    lines: &mut Lines,
+    selected: bool,
+    label: Span<'static>,
+    values: Vec<Vec<Span<'static>>>,
+    width: usize,
+) {
+    if width < NARROW {
+        let label = Span::styled(cut(&label.content, width.saturating_sub(3)), label.style);
+        lines.row(painter, selected, vec![label]);
+        for value in values {
+            lines.beneath(value);
+        }
+        return;
+    }
+    let is_long = width_of(&label.content) >= LABEL_COLUMN;
+    let mut values = values.into_iter();
+    let label = if is_long {
+        Span::styled(cut(&label.content, width - 3), label.style)
+    } else {
+        Span::styled(column(&label.content, LABEL_COLUMN), label.style)
+    };
+    let mut first = vec![label];
+    if !is_long {
+        first.extend(values.next().unwrap_or_default());
+    }
+    lines.row(painter, selected, first);
+    for value in values {
+        let mut line = vec![Span::raw(" ".repeat(LABEL_COLUMN + 2))];
+        line.extend(value);
+        lines.lines.push(Line::from(line));
+    }
+}
+
+/// The columns a row's second part has in a window of `width`.
+fn value_width(width: usize) -> usize {
+    if width < NARROW {
+        width.saturating_sub(INDENT.len() + 1)
+    } else {
+        width - LABEL_COLUMN - 3
+    }
+}
+
+fn settings_lines(painter: &Painter, fields: &[Field], cursor: &Cursor, width: usize) -> Lines {
+    let mut lines = Lines::new();
+    if fields.is_empty() {
+        lines.told(painter, NO_SETTINGS, Component::Empty, width);
+        return lines;
+    }
+    for (index, field) in fields.iter().enumerate() {
+        let editing = cursor
+            .editing
+            .as_ref()
+            .filter(|editing| editing.key == field.declaration.key);
+        let label = painter.span(field_label(field), Component::Form);
+        let kind = painter.span(
+            column(field_kind_name(field.declaration.kind), KIND_COLUMN),
+            Component::Badge,
+        );
+        let room = value_width(width).saturating_sub(KIND_COLUMN + UNSAVED.len() + 4);
+        let mut value = vec![kind];
+        value.extend(field_value_spans(painter, field, editing, room));
+        row_lines(
+            painter,
+            &mut lines,
+            index == cursor.selected,
+            label,
+            vec![value],
+            width,
+        );
+    }
+    lines
+}
+
+fn page_row(painter: &Painter, lines: &mut Lines, selected: bool, row: &Row, width: usize) {
+    if row.heading {
+        lines.lines.push(Line::default());
+        lines.lines.push(Line::from(vec![
+            Span::raw(UNSELECTED_MARKER),
+            painter.span(row.label.clone(), Component::Section),
+            painter.muted(format!("  {}", row.detail), Role::Background),
+        ]));
+        return;
+    }
+    let label = painter.span(
+        row.label.clone(),
+        if row.message.is_some() {
+            Component::List
+        } else {
+            Component::Text
+        },
+    );
+    let detail = painter.style(row.role, Role::Background);
+    let is_danger = row.detail.is_empty() && row.role == Role::DangerText;
+    let label = if is_danger {
+        Span::styled(label.content, detail)
+    } else {
+        label
+    };
+    let room = value_width(width);
+    let mut values: Vec<Vec<Span<'static>>> = Vec::new();
+    if !row.detail.is_empty() {
+        values.extend(
+            wrapped(&row.detail, room)
+                .into_iter()
+                .map(|line| vec![Span::styled(line, detail)]),
+        );
+    }
+    if let Some(more) = &row.more {
+        values.extend(
+            wrapped(&format!("To do: {more}"), room)
+                .into_iter()
+                .map(|line| vec![painter.muted(line, Role::Background)]),
+        );
+    }
+    row_lines(painter, lines, selected, label, values, width);
+}
+
+fn page_lines(painter: &Painter, page: &Shown, cursor: &Cursor, width: usize) -> Lines {
+    let mut lines = Lines::new();
+    lines.lines.push(Line::default());
+    for text in &page.lead {
+        lines.told(painter, text, Component::Text, width);
+    }
+    if !page.lead.is_empty() {
+        lines.lines.push(Line::default());
+    }
+    for (index, row) in page.rows.iter().enumerate() {
+        let selected = index == cursor.selected && row.message.is_some();
+        page_row(painter, &mut lines, selected, row, width);
+    }
+    lines
+}
+
+fn form_lines(painter: &Painter, form: &Form, cursor: &Cursor, width: usize) -> Lines {
+    let mut lines = Lines::new();
+    lines.lines.push(Line::default());
+    let lead = form_lead(form);
+    for text in &lead {
+        lines.told(painter, text, Component::Text, width);
+    }
+    if !lead.is_empty() {
+        lines.lines.push(Line::default());
+    }
+    let room = value_width(width);
+    for (index, field) in form.fields.iter().enumerate() {
+        let editing = cursor
+            .editing
+            .as_ref()
+            .filter(|editing| editing.key == field.declaration.key);
+        let label = painter.span(form.label(field), Component::Form);
+        let mut values = vec![form_value_spans(painter, field, editing, room)];
+        if let Some(problem) = editing.and_then(|editing| editing.problem.as_ref()) {
+            values.extend(
+                wrapped(problem, room)
+                    .into_iter()
+                    .map(|line| vec![painter.span(line, Component::Error)]),
+            );
+        }
+        if let Some(help) = form.help(&field.declaration.key) {
+            values.extend(
+                wrapped(help, room)
+                    .into_iter()
+                    .map(|line| vec![painter.muted(line, Role::Background)]),
+            );
+        }
+        row_lines(
+            painter,
+            &mut lines,
+            index == cursor.selected,
+            label,
+            values,
+            width,
+        );
+    }
+    lines.lines.push(Line::default());
+    let send = painter.span(SEND, Component::List);
+    lines.row(painter, cursor.selected >= form.fields.len(), vec![send]);
+    lines
+}
+
+/// A form's field as its user fills it in: what was typed, a choice's every option with the one taken marked.
+fn form_value_spans(
+    painter: &Painter,
+    field: &Field,
+    editing: Option<&Editing>,
+    room: usize,
+) -> Vec<Span<'static>> {
+    if field.declaration.kind == FieldKind::Choice {
+        let current = current_value(field).map(shown);
+        return field
+            .declaration
+            .choices
+            .iter()
+            .map(|choice| {
+                if current.as_ref() == Some(choice) {
+                    painter.span(format!("[{choice}] "), Component::Field)
+                } else {
+                    painter.muted(format!(" {choice}  "), Role::Background)
+                }
+            })
+            .collect();
+    }
+    if let Some(editing) = editing {
+        let typed = match (field.declaration.kind, editing.buffer.is_empty()) {
+            (_, true) => String::new(),
+            (FieldKind::Secret, false) => SECRET_MASK.to_owned(),
+            _ => cut_start(&editing.buffer, room.saturating_sub(1)),
+        };
+        return vec![painter.span(typed + EDITING_CARET, Component::Field)];
+    }
+    match &field.value {
+        FieldValue::SecretEdited(_) => vec![painter.span(SECRET_MASK, Component::Field)],
+        FieldValue::Plain(Some(value)) => {
+            vec![painter.span(cut(&shown(value), room), Component::Field)]
+        }
+        _ => vec![painter.span("-", Component::Empty)],
+    }
 }
 
 fn action_lines(
@@ -414,16 +650,26 @@ fn content(
     painter: &Painter,
     model: &Model,
     cursor: &Cursor,
+    width: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
+    if let Some(page) = shown_page(model) {
+        let page = page_lines(painter, &page, cursor, width);
+        return (page.lines, page.selected);
+    }
     match &model.screen {
+        Screen::Page(_) | Screen::Confirm(_) => (Vec::new(), None),
+        Screen::Form(form) => {
+            let form = form_lines(painter, form, cursor, width);
+            (form.lines, form.selected)
+        }
         Screen::Navigation => {
             let (lines, first_row) = navigation_lines(painter, model, cursor);
             (lines, Some(first_row + cursor.selected))
         }
-        Screen::Settings { fields, .. } => (
-            settings_lines(painter, fields, cursor),
-            Some(cursor.selected),
-        ),
+        Screen::Settings { fields, .. } => {
+            let settings = settings_lines(painter, fields, cursor, width);
+            (settings.lines, settings.selected)
+        }
         Screen::Action {
             plugin,
             action,
@@ -440,6 +686,39 @@ fn content(
     }
 }
 
+/// What stands beneath the rows: the work under way or what the last message did, then why it failed, each wrapped and
+/// together at most `limit` rows.
+fn bottom_lines(
+    painter: &Painter,
+    model: &Model,
+    width: usize,
+    limit: usize,
+) -> Vec<Line<'static>> {
+    let on_a_page = matches!(
+        model.screen,
+        Screen::Page(_) | Screen::Form(_) | Screen::Confirm(_)
+    );
+    let line = |text: String, component| Line::from(painter.span(format!(" {text}"), component));
+    let status = under_way(model)
+        .filter(|_| on_a_page)
+        .map(|text| (text, Component::Spinner))
+        .or_else(|| model.notice.clone().map(|text| (text, Component::Progress)));
+    let mut lines: Vec<Line<'static>> = status
+        .into_iter()
+        .map(|(text, component)| line(cut(&text, width.saturating_sub(2)), component))
+        .collect();
+    if let Some(failure) = &model.failure {
+        let failure = wrapped(failure, width.saturating_sub(2)).join("\n");
+        let room = limit.saturating_sub(lines.len()).max(1);
+        lines.extend(
+            toast_lines(&failure, room)
+                .into_iter()
+                .map(|text| line(text, Component::Toast)),
+        );
+    }
+    lines
+}
+
 /// Draws the model's screen into the whole frame: a framed section titled by C's answer, the screen's rows, a toast
 /// for the last failure, and the keys the screen takes.
 pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, depth: ColourDepth) {
@@ -452,7 +731,7 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
         Block::new().style(painter.component(Component::Stack)),
         area,
     );
-    if area.height < 3 {
+    if area.height < 3 || area.width < 3 {
         return;
     }
     let section_area = Rect {
@@ -466,16 +745,17 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
     };
     let section = Block::bordered()
         .border_style(painter.border(Component::Section))
-        .title(Line::from(
-            painter.span(format!(" {} ", title_of(model)), Component::Section),
-        ));
+        .title(Line::from(painter.span(
+            format!(
+                " {} ",
+                cut(&title_of(model), usize::from(area.width.saturating_sub(4)))
+            ),
+            Component::Section,
+        )));
     let inner = section.inner(section_area);
     frame.render_widget(section, section_area);
-    let toast_lines = model
-        .failure
-        .as_deref()
-        .map(|failure| toast_lines(failure, usize::from(inner.height / 2).max(1)))
-        .unwrap_or_default();
+    let width = usize::from(inner.width);
+    let toast_lines = bottom_lines(&painter, model, width, usize::from(inner.height / 2).max(1));
     let toast_height = u16::try_from(toast_lines.len())
         .unwrap_or(u16::MAX)
         .min(inner.height);
@@ -483,7 +763,7 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
         height: inner.height.saturating_sub(toast_height),
         ..inner
     };
-    let (lines, selected_line) = content(&painter, model, cursor);
+    let (lines, selected_line) = content(&painter, model, cursor, width);
     let first = first_shown(selected_line, usize::from(rows_area.height));
     let shown_lines: Vec<Line<'static>> = lines.into_iter().skip(first).collect();
     frame.render_widget(Paragraph::new(shown_lines), rows_area);
@@ -506,16 +786,16 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
             height: toast_height,
             ..inner
         };
-        let shown_lines: Vec<Line<'static>> = toast_lines
-            .iter()
-            .map(|line| Line::from(painter.span(format!(" {line}"), Component::Toast)))
-            .collect();
-        frame.render_widget(Paragraph::new(shown_lines), toast_area);
+        frame.render_widget(Paragraph::new(toast_lines), toast_area);
     }
     frame.render_widget(
-        Paragraph::new(Line::from(
-            painter.span(format!(" {}", keys::hints(model, cursor)), Component::Badge),
-        )),
+        Paragraph::new(Line::from(painter.span(
+            format!(
+                " {}",
+                cut(keys::hints(model, cursor), usize::from(area.width) - 1)
+            ),
+            Component::Badge,
+        ))),
         footer_area,
     );
 }

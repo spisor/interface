@@ -7,8 +7,10 @@ use iced::{Background, Border, Color, Element, Length};
 use weivel_rust::host::Tree;
 
 use super::{Message, Typing};
+use crate::browser::is_web_address;
 use crate::components::Component;
-use crate::model::{self, ActionResult, Field, Model, Redacted, Screen};
+use crate::model::{self, ActionResult, Field, Form, Model, Redacted, Screen};
+use crate::pages::{self, Shown, form_lead, shown as shown_page, under_way};
 use crate::presentation::{
     ACTION_LABEL, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, FAILED, NO_PLUGIN_LISTED, NO_SETTINGS,
     NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK, STATE_LABEL,
@@ -25,6 +27,10 @@ pub const RUN: &str = "Run";
 pub const CANCEL: &str = "Cancel";
 pub const INSTALL: &str = "Install";
 pub const CLEAR: &str = "Clear";
+pub const SEND: &str = "Send";
+pub const STOP: &str = "Stop";
+pub const REFRESH: &str = "Check again";
+pub const OPEN_BROWSER: &str = "Open in the browser";
 
 /// The type size of body text, a section's title and small print, as indexes of [`FONT_SIZES`].
 #[derive(Clone, Copy)]
@@ -540,10 +546,96 @@ fn plugins<'a>(painter: Painter, rows: &'a [PluginRow]) -> Column<'a, Message> {
     lines
 }
 
+/// One row of a page: a button where choosing it does something, and what to do about it beneath.
+fn page_row<'a>(painter: Painter, line: &pages::Row) -> Element<'a, Message> {
+    if line.heading {
+        return row![
+            painter.component(Component::Section, line.label.clone()),
+            painter.muted(line.detail.clone()),
+        ]
+        .spacing(spacing(2))
+        .into();
+    }
+    let label = if line.detail.is_empty() && line.role == Role::DangerText {
+        painter.text(line.label.clone(), Role::DangerText, Size::Body)
+    } else {
+        painter.component(Component::List, line.label.clone())
+    };
+    let cells = row![
+        container(label).width(Length::FillPortion(2)),
+        container(painter.text(line.detail.clone(), line.role, Size::Body))
+            .width(Length::FillPortion(3)),
+    ]
+    .spacing(spacing(2));
+    let shown: Element<'a, Message> = match &line.message {
+        Some(message) => painter.row_button(cells, model_message(message.clone())),
+        None => container(cells).padding([spacing(0), spacing(1)]).into(),
+    };
+    match &line.more {
+        Some(more) => column![shown, painter.muted(format!("To do: {more}"))].into(),
+        None => shown,
+    }
+}
+
+fn page<'a>(painter: Painter, shown: &Shown) -> Column<'a, Message> {
+    let mut lines = Column::new().spacing(spacing(0));
+    for text in &shown.lead {
+        lines = lines.push(painter.component(Component::Text, text.clone()));
+    }
+    for line in &shown.rows {
+        lines = lines.push(page_row(painter, line));
+    }
+    lines
+}
+
+fn form<'a>(painter: Painter, form: &'a Form, typing: &'a Typing) -> Column<'a, Message> {
+    let mut rows = Column::new().spacing(spacing(1));
+    for text in form_lead(form) {
+        rows = rows.push(painter.component(Component::Text, text));
+    }
+    let address = form.asked.as_ref().and_then(|asked| asked.url.as_ref());
+    if let Some(address) = address.filter(|address| is_web_address(address)) {
+        rows = rows.push(painter.labelled_button(OPEN_BROWSER, Message::Browse(address.clone())));
+    }
+    for field in &form.fields {
+        let key = field.declaration.key.as_str();
+        rows = rows.push(
+            row![
+                container(painter.component(Component::Form, form.label(field)))
+                    .width(Length::FillPortion(2)),
+                container(field_input(painter, field, typing)).width(Length::FillPortion(4)),
+            ]
+            .spacing(spacing(2)),
+        );
+        if let Some(help) = form.help(key) {
+            rows = rows.push(painter.muted(help));
+        }
+        if let Some(problem) = typing
+            .of(key)
+            .and_then(|editing| editing.problem.as_deref())
+        {
+            rows = rows.push(painter.component(Component::Error, problem));
+        }
+    }
+    rows
+}
+
 /// The buttons the screen takes, as the terminal's footer lists its keys.
 fn controls<'a>(painter: Painter, model: &Model) -> Row<'a, Message> {
     let back = || painter.labelled_button(BACK, model_message(model::Message::Back));
+    let stop = || painter.labelled_button(STOP, model_message(model::Message::Cancel));
+    let is_running = matches!(model.pending, Some(model::Pending::Action { .. }));
     let buttons = match &model.screen {
+        Screen::Page(model::Page::Home) => Row::new(),
+        Screen::Page(_) | Screen::Form(_) if is_running => row![stop(), back()],
+        Screen::Page(
+            model::Page::Providers | model::Page::Provider { .. } | model::Page::Accounts,
+        ) => row![
+            painter.labelled_button(REFRESH, model_message(model::Message::Refresh)),
+            back()
+        ],
+        Screen::Page(_) | Screen::Confirm(_) => row![back()],
+        Screen::Form(_) => row![painter.labelled_button(SEND, Message::Send), back()],
         Screen::Navigation => Row::new(),
         Screen::Settings { .. } => row![painter.labelled_button(SAVE, Message::Save), back()],
         Screen::Action { .. } if shows_a_running_action(model) => row![
@@ -564,6 +656,10 @@ fn controls<'a>(painter: Painter, model: &Model) -> Row<'a, Message> {
 pub fn view<'a>(model: &'a Model, typing: &'a Typing, theme: &Theme) -> Element<'a, Message> {
     let painter = Painter { theme: *theme };
     let content = match &model.screen {
+        Screen::Page(_) | Screen::Confirm(_) => {
+            page(painter, &shown_page(model).unwrap_or_default())
+        }
+        Screen::Form(shown) => form(painter, shown, typing),
         Screen::Navigation => navigation(painter, model),
         Screen::Settings { fields, .. } => settings(painter, fields, typing),
         Screen::Action {
@@ -580,6 +676,15 @@ pub fn view<'a>(model: &'a Model, typing: &'a Typing, theme: &Theme) -> Element<
     ]
     .spacing(spacing(3))
     .padding(spacing(4));
+    let on_a_page = matches!(
+        model.screen,
+        Screen::Page(_) | Screen::Form(_) | Screen::Confirm(_)
+    );
+    if let Some(working) = under_way(model).filter(|_| on_a_page) {
+        page = page.push(painter.component(Component::Spinner, working));
+    } else if let Some(notice) = &model.notice {
+        page = page.push(painter.component(Component::Progress, notice.as_str()));
+    }
     if let Some(failure) = &model.failure {
         page = page.push(painter.component(Component::Toast, failure.as_str()));
     }

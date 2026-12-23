@@ -34,6 +34,7 @@ impl Session {
                 platform: None,
             },
             no_color: answer.no_color,
+            loader: answer.loader,
         })
     }
 }

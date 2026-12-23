@@ -1,0 +1,24 @@
+┌ Example Code / Add ──────────────────────────────────────────────────────────┐
+│                                                                              │
+│  What do you want to add?                                                    │
+│                                                                              │
+│› Add an endpoint             Custom endpoints                                │
+│  Sign in                     Example accounts                                │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc back

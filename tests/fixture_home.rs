@@ -422,6 +422,7 @@ impl FixtureHome {
                 config: manifest.get("config").map(tree),
                 settings,
                 places: Some(places.secrets.clone()),
+                access: None,
             },
             description: tree(&manifest),
         }
@@ -464,6 +465,7 @@ impl FixtureHome {
                 platform: None,
             },
             no_color: false,
+            loader: None,
         }
     }
 }

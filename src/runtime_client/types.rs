@@ -111,6 +111,8 @@ pub struct ConfigPlugin {
     pub config: Option<Tree>,
     pub settings: Vec<SettingDeclaration>,
     pub places: Option<SecretPlaces>,
+    /// The manifest's access list, by which config keeps a setting naming what the plugin may reach apart.
+    pub access: Option<Tree>,
 }
 
 /// Every place as places' resolve answers it for an environment.
@@ -169,7 +171,8 @@ pub struct CatalogSource {
     pub location: String,
 }
 
-/// An install of the ecosystem the sources describe, with the plugins `requested` beside its defaults.
+/// An install of the plugins `requested`: for `host` alone, or, with none, of the ecosystem the sources describe with
+/// them beside its defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallRequest {
     pub sources: Vec<CatalogSource>,
@@ -178,6 +181,7 @@ pub struct InstallRequest {
     pub cache: String,
     pub environment: Environment,
     pub requested: Vec<String>,
+    pub host: Option<String>,
     pub platform: Option<String>,
 }
 
@@ -210,6 +214,25 @@ pub struct SessionAnswer {
     pub sources: Vec<CatalogSource>,
     /// Whether the environment the session was read in asks for no colour, as C decides it for every colour it draws.
     pub no_color: bool,
+    /// What a loader says of its application, none for a host that is none.
+    pub loader: Option<LoaderFacts>,
+}
+
+/// Where the models an application asks for are mapped: the front door's setting holding the map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelMapPlace {
+    pub front_door: String,
+    pub setting: String,
+}
+
+/// What a loader says of its application, as `ui.session` answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoaderFacts {
+    pub application: String,
+    pub provider_capability: Option<String>,
+    pub model_map: Option<ModelMapPlace>,
+    /// What the application asks for by name, each to be mapped to models.
+    pub slots: Vec<String>,
 }
 
 /// An item an install could not install, and why.

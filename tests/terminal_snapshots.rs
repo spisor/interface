@@ -145,6 +145,7 @@ fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
     let cursor = Cursor {
         selected: 3,
         editing: None,
+        ..Cursor::default()
     };
     let buffer = buffer_of(&model, &cursor, ColourDepth::TrueColour);
     assert_snapshot("settings", &buffer);
@@ -152,6 +153,7 @@ fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
     let typing = Cursor {
         selected: 2,
         editing: Some(Editing::new("token".to_owned(), SECRET_TEXT.to_owned())),
+        ..Cursor::default()
     };
     let typed = text_of(&buffer_of(&model, &typing, ColourDepth::TrueColour));
     assert!(!typed.contains(SECRET_TEXT), "{typed}");
@@ -162,6 +164,7 @@ fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
     let typing_less = Cursor {
         selected: 2,
         editing: Some(Editing::new("token".to_owned(), "ab".to_owned())),
+        ..Cursor::default()
     };
     assert_eq!(
         text_of(&buffer_of(&model, &typing_less, ColourDepth::TrueColour)),
@@ -327,6 +330,7 @@ fn the_plugins_screen_equals_its_snapshot() {
             &Cursor {
                 selected: 1,
                 editing: None,
+                ..Cursor::default()
             },
             ColourDepth::TrueColour,
         ),
@@ -449,6 +453,7 @@ fn in_truecolour_the_selected_row_lies_on_the_selection_role_and_the_rest_on_the
         &Cursor {
             selected: 1,
             editing: None,
+            ..Cursor::default()
         },
         ColourDepth::TrueColour,
     );
@@ -479,6 +484,7 @@ fn the_debug_output_of_the_terminal_s_state_never_shows_what_was_typed() {
     let cursor = Cursor {
         selected: 2,
         editing: Some(Editing::new("token".to_owned(), SECRET_TEXT.to_owned())),
+        ..Cursor::default()
     };
     let printed = format!("{cursor:?} {:?}", cursor.editing);
     assert!(!printed.contains(SECRET_TEXT), "{printed}");

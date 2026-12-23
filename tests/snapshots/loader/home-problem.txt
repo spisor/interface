@@ -1,0 +1,24 @@
+┌ Example Code ────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│› Providers                   none, Example Code uses its own login           │
+│  Accounts                    none yet                                        │
+│  Models                      0 of 2 chosen                                   │
+│  Settings                                                                    │
+│  Leave                                                                       │
+│                                                                              │
+│  Cannot start                                                                │
+│  fixture-broken              its manifest could not be read                  │
+│                              To do: install the plugin again                 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  q leave

@@ -1,0 +1,24 @@
+┌ Example Code / Custom endpoints / Add an endpoint ───────────────────────────┐
+│                                                                              │
+│  Its address gets the key and every prompt sent to it.                       │
+│                                                                              │
+│  Short name                  quark                                           │
+│                              such as work                                    │
+│  Address                     http://127.0.0.1:1/v1                           │
+│                              such as https://api.example.com/v1              │
+│  Format                       openai  [gemini]                               │
+│  Models (optional)           -                                               │
+│                              with commas between them                        │
+│  Key                         ••••••••                                        │
+│                                                                              │
+│› Send                                                                        │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ enter send  up/down move  esc back

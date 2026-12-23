@@ -9,8 +9,9 @@ use weivel_rust::host::Tree;
 
 pub use view::{component, view};
 
+use crate::browser::browse;
 use crate::command_line::UiRequest;
-use crate::model::{self, Command, Model, Redacted, Screen, Session};
+use crate::model::{self, Command, Form, Model, Redacted, Screen, Session};
 use crate::presentation::{Editing, typed_value};
 use crate::runtime_client::{RuntimeClient, WeivelLibraries};
 use crate::signals::{end_after, stop_actions_on_signal};
@@ -35,6 +36,10 @@ pub enum Message {
     },
     /// The settings screen's save: every typed field submitted first, and the save only once each stands for a value.
     Save,
+    /// The form's send, after the same submits.
+    Send,
+    /// Opens an address in the user's browser.
+    Browse(String),
     System(Scheme),
 }
 
@@ -74,7 +79,8 @@ impl Typing {
     /// stands for no value of the field's type.
     pub fn submit(&mut self, model: &Model, key: &str) -> Option<model::Message> {
         let position = self.drafts.iter().position(|editing| editing.key == key)?;
-        let Screen::Settings { fields, .. } = &model.screen else {
+        let (Screen::Settings { fields, .. } | Screen::Form(Form { fields, .. })) = &model.screen
+        else {
             self.drafts.remove(position);
             return None;
         };
@@ -177,6 +183,14 @@ impl Window {
                     Message::Model,
                 )
             }
+            Command::List(requests) => Task::batch(requests.into_iter().map(|request| {
+                let worker = self.worker.clone();
+                let started = self.actions.start();
+                Task::perform(
+                    async move { worker.listed(&request, started) },
+                    Message::Model,
+                )
+            })),
             Command::CancelAction => {
                 self.actions.cancel_all();
                 Task::none()
@@ -193,12 +207,30 @@ impl Window {
     }
 
     fn apply(&mut self, message: model::Message) -> Task<Message> {
-        if matches!(message, model::Message::Open(_) | model::Message::Back) {
+        let depth = self.model.depth();
+        let command = self.model.update(message, &self.client);
+        if self.model.depth() != depth {
             self.typing.clear();
         }
-        let command = self.model.update(message, &self.client);
+        if self.model.left.is_some() {
+            return iced::exit();
+        }
         self.rethemed();
         self.task_of(command)
+    }
+
+    /// Hands the model every typed field and then `last`, or nothing while a typed text stands for no value.
+    fn submit_then(&mut self, last: model::Message) -> Task<Message> {
+        match self.typing.submit_all(&self.model) {
+            Some(edits) => Task::batch(
+                edits
+                    .into_iter()
+                    .chain([last])
+                    .map(|message| self.apply(message))
+                    .collect::<Vec<_>>(),
+            ),
+            None => Task::none(),
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -221,17 +253,12 @@ impl Window {
                 Some(edit) => self.apply(edit),
                 None => Task::none(),
             },
-            Message::Save => match self.typing.submit_all(&self.model) {
-                Some(edits) => {
-                    let tasks: Vec<Task<Message>> = edits
-                        .into_iter()
-                        .chain([model::Message::Save])
-                        .map(|message| self.apply(message))
-                        .collect();
-                    Task::batch(tasks)
-                }
-                None => Task::none(),
-            },
+            Message::Save => self.submit_then(model::Message::Save),
+            Message::Send => self.submit_then(model::Message::Submit),
+            Message::Browse(address) => {
+                browse(&address);
+                Task::none()
+            }
             Message::System(scheme) => {
                 self.system = scheme;
                 self.rethemed();
@@ -269,7 +296,10 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     let weivel = WeivelLibraries::beside_the_program()?;
     let client = RuntimeClient::open_with(&request.runtime_library, &weivel)?;
     let session = Session::read(&client, &environment.0, request.loader.as_deref())?;
-    let model = Model::open(&client, session)?;
+    let mut model = Model::open(&client, session)?;
+    if let Some(page) = request.screen.clone() {
+        model.open_on(page, &client);
+    }
     let window = Window::new(
         model,
         client,
@@ -299,11 +329,13 @@ fn show(window: Window) -> Result<(), String> {
     let prepared = Cell::new(Some(window));
     iced::application(
         move || {
-            let window = prepared.take().expect("the window boots once");
-            (
-                window,
+            let mut window = prepared.take().expect("the window boots once");
+            let listings = window.model.list_providers();
+            let started = Task::batch([
+                window.task_of(listings),
                 iced::system::theme().map(|mode| Message::System(window_scheme(mode))),
-            )
+            ]);
+            (window, started)
         },
         Window::update,
         Window::view,

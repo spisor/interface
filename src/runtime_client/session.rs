@@ -2,10 +2,11 @@
 
 use weivel_rust::host::{Members, Tree, Value};
 
-use super::read::{elements, entry_name, flag, members, number, optional_text, text, tree};
+use super::read::{elements, entry_name, flag, members, number, optional_text, text, texts, tree};
 use super::types::{
-    CatalogSource, CatalogSourceKind, ConfigPlugin, Places, PluginGroups, Problem, SecretPlaces,
-    SessionAnswer, SessionAnswerPlugin, SettingDeclaration, SettingsLayer,
+    CatalogSource, CatalogSourceKind, ConfigPlugin, LoaderFacts, ModelMapPlace, Places,
+    PluginGroups, Problem, SecretPlaces, SessionAnswer, SessionAnswerPlugin, SettingDeclaration,
+    SettingsLayer,
 };
 use super::{
     CATALOG_SOURCE_KIND, RuntimeClient, SETTINGS_LAYER, argument, optional_text_value, text_value,
@@ -59,6 +60,27 @@ fn problem_of(problem: &Tree) -> Result<Problem, String> {
     })
 }
 
+/// The answer's loader, none when it leaves it out, as it does for a host that is none.
+fn loader_of(answer: &Members) -> Result<Option<LoaderFacts>, String> {
+    let Some(loader @ Value::Struct(_)) = answer.get("loader") else {
+        return Ok(None);
+    };
+    let loader = members(Some(loader), "a session's loader")?;
+    let front_door = optional_text(loader, "front_door");
+    let setting = optional_text(loader, "model_map");
+    Ok(Some(LoaderFacts {
+        application: text(loader, "application")?,
+        provider_capability: optional_text(loader, "provider_capability"),
+        model_map: front_door
+            .zip(setting)
+            .map(|(front_door, setting)| ModelMapPlace {
+                front_door,
+                setting,
+            }),
+        slots: texts(loader, "slots")?,
+    }))
+}
+
 impl RuntimeClient {
     fn layer_of(&self, number: u32) -> Result<SettingsLayer, String> {
         match entry_name(&self.services.config, SETTINGS_LAYER, number)?.as_str() {
@@ -104,6 +126,7 @@ impl RuntimeClient {
                 .map(|declaration| self.declaration_of(declaration))
                 .collect::<Result<Vec<_>, String>>()?,
             places,
+            access: tree(config, "access"),
         })
     }
 
@@ -177,6 +200,7 @@ impl RuntimeClient {
                 .map(|source| self.source_of(source))
                 .collect::<Result<Vec<_>, String>>()?,
             no_color: flag(&answer, "no_color")?,
+            loader: loader_of(&answer)?,
         })
     }
 }

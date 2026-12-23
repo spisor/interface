@@ -21,10 +21,10 @@ use read::{
 };
 pub use types::{
     CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, Environment, FieldDeclaration,
-    FieldKind, InstallRequest, Installed, ListState, Navigation, NavigationEntry, Places,
-    PluginGroups, PluginList, PluginRow, Problem, RunActionAnswer, RunActionRequest, SecretPlaces,
-    SessionAnswer, SessionAnswerPlugin, SettingDeclaration, SettingsLayer, SettingsView,
-    Unavailable,
+    FieldKind, InstallRequest, Installed, ListState, LoaderFacts, ModelMapPlace, Navigation,
+    NavigationEntry, Places, PluginGroups, PluginList, PluginRow, Problem, RunActionAnswer,
+    RunActionRequest, SecretPlaces, SessionAnswer, SessionAnswerPlugin, SettingDeclaration,
+    SettingsLayer, SettingsView, Unavailable,
 };
 
 const DECLARATION_FILE_NAME: &str = "library.json";
@@ -446,6 +446,9 @@ impl RuntimeClient {
         if let Some(config) = &plugin.config {
             members.insert("config", Value::Tree(config.clone()));
         }
+        if let Some(access) = &plugin.access {
+            members.insert("access", Value::Tree(access.clone()));
+        }
         if let Some(places) = &plugin.places {
             members.insert(
                 "places",
@@ -559,8 +562,31 @@ impl RuntimeClient {
         })
     }
 
-    /// Installs the ecosystem the request's sources describe, with its requested plugins.
+    /// Installs what the request asks for: its plugins for one host, or the ecosystem its sources describe with them.
     pub fn install(&self, request: &InstallRequest) -> Result<Installed, String> {
+        match &request.host {
+            Some(host) => self.install_plugins(request, host),
+            None => self.install_ecosystem(request),
+        }
+    }
+
+    fn install_plugins(&self, request: &InstallRequest, host: &str) -> Result<Installed, String> {
+        let answer = RuntimeClient::struct_answer(
+            &self.services.install,
+            "plugins",
+            &argument(Members::from([
+                ("portable", text_value(&request.portable)),
+                ("state", text_value(&request.state)),
+                ("cache", text_value(&request.cache)),
+                ("environment", variables_value(&request.environment.0)),
+                ("host", text_value(host)),
+                ("plugins", texts_value(&request.requested)),
+            ])),
+        )?;
+        installed_of(&answer)
+    }
+
+    fn install_ecosystem(&self, request: &InstallRequest) -> Result<Installed, String> {
         let install = &self.services.install;
         let sources = request
             .sources

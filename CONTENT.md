@@ -2,13 +2,35 @@
 
 spisor's interface: one Rust program, `spisor-interface`, that draws `runtime`'s `ui` service, in a terminal and in a
 window, from one model. It is an interface item in the catalog like any other, started by `spisor-host ui` with the
-command line every interface item accepts, `ui <runtime library> [<loader>] [--window]`, and it reads every fact
+command line every interface item accepts, `ui <runtime library> [<loader>] [--window] [--screen <screen>]`, and it reads every fact
 through `runtime`, which it loads through `weivel-rust` from the path it is given. Running it needs only the binary
 and the `weivel_core` and `weivel_standard` shared libraries beside it.
 
-The `ui` word reads the session C answers for the loader it is given (or spisor-host's own) and shows the navigation,
-a plugin's settings, an action and the Plugins screen, in the terminal, refusing when its output is no terminal, or
-with `--window` in a window. Running an action asks `runtime`'s child start for it on a worker thread, with a cancel,
+The `ui` word reads the session C answers for the loader it is given (or spisor-host's own) and draws it in the
+terminal, refusing when its output is no terminal, or with `--window` in a window. For spisor-host itself it shows the
+navigation, a plugin's settings, an action and the Plugins screen.
+
+**A loader's home** is a list of pages, each opened over the one before and left by Esc: Start, Providers, Accounts,
+Models, Settings and Leave, and beneath them each plugin that cannot start, with why and what to do. `--screen` opens on
+`providers`, `accounts`, `models` or `settings`. `src/pages.rs` decides what each page says for both renderers, and names
+no plugin and no application: the application's name, what its providers provide and where its models are mapped come
+with the session, and what can be done with an account comes from what the plugin's manifest declares of its actions
+(the library's CONTENT.md has the members).
+
+- **Start** ends the interface with exit code 90, on which spisor-host starts the application in the same terminal. A
+  window has none to hand over, so it offers no start.
+- Each provider that lists its items is asked on a thread of its own when the home opens, after each action and on `r`,
+  and one that answers nothing for 20 seconds is stopped and said to be silent, while everything else stays usable. A page
+  says only what the provider told: a key it saved is "key saved" and never "works".
+- An action with a `confirm` asks first and stands on No. A secret is masked at one length, kept in no history, and in no
+  Debug output.
+- **Models** shows the chain chosen for each model the application asks for, "then" between a target and the one tried
+  after it, and writes the front door's setting whole, slots it does not show kept.
+
+A text too long for the window is wrapped, or cut with a mark that says so, and below 56 columns what stands beside a row
+stands beneath it.
+
+Running an action asks `runtime`'s child start for it on a worker thread, with a cancel,
 and shows the result or the failure C answers. The user's cancel, a quit and a terminal's signal (SIGHUP, SIGINT,
 SIGQUIT or SIGTERM; a console's Ctrl+C, Ctrl+Break or close) each request it, and the interface ends only once every
 running action was stopped: a POSIX action leads a process group of its own, so the signal never reaches it. The
@@ -18,7 +40,7 @@ truecolour, the 256 or the 16 colour palette, or none at all when the session C 
 
 ## What it is not
 
-It decides nothing C can answer and starts no child process: every decision, every child start and every file it
+It decides nothing C can answer and starts no child process but the user's browser, for the address a sign-in names: every decision, every child start and every file it
 shows is `runtime`'s. It reads no manifest and no settings file. It is not the only interface: another renderer
 replaces it by being chosen in spisor-host's settings.
 

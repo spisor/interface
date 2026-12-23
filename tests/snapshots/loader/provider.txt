@@ -1,0 +1,24 @@
+┌ Example Code / Providers / Custom endpoints ─────────────────────────────────┐
+│                                                                              │
+│› work                        key saved                                       │
+│  home                        limited until 14:30                             │
+│  old                         the key was refused                             │
+│                              To do: Set a new key                            │
+│  lab                         paused                                          │
+│  Add an endpoint                                                             │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  r check again  esc back

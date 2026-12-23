@@ -1,17 +1,24 @@
 //! The program's model: the screen state and its messages, built from runtime's answers, with no drawing type in it.
 
+pub mod declared;
+mod loader;
+pub mod mapping;
 mod message;
 mod screen;
 mod session;
 
+use mapping::Mapping;
 use weivel_rust::host::Tree;
 
+use crate::clock::Clock;
 use crate::runtime_client::{
     CatalogSource, ConfigPlugin, EntryKind, Environment, FieldKind, InstallRequest, Installed,
-    JsonReader, NavigationEntry, PluginGroups, Problem, RunActionRequest, RuntimeClient,
+    JsonReader, LoaderFacts, NavigationEntry, PluginGroups, Problem, RunActionRequest,
+    RuntimeClient,
 };
 
-pub use message::{Command, Message};
+pub use loader::{Chosen, Confirmation, Form, Listing, Page};
+pub use message::{Command, ListRequest, Message};
 pub use screen::{ActionResult, Field, FieldValue, Redacted, Screen};
 
 /// One plugin the session shows: its manifest as `ui` takes it, and the scope `config` reads and writes it in.
@@ -46,6 +53,8 @@ pub struct Session {
     pub install: InstallScope,
     /// Whether the user's environment asks for no colour, as C answered it.
     pub no_color: bool,
+    /// What the loader says of its application, none for spisor-host's own home.
+    pub loader: Option<LoaderFacts>,
 }
 
 /// Everything under the user's ui settings but its plugins, as navigation answers it.
@@ -68,6 +77,13 @@ impl Pending {
     }
 }
 
+/// How the user left the interface: for good, or to have the application started in its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    Quit,
+    Start,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     pub screen: Screen,
@@ -76,6 +92,25 @@ pub struct Model {
     pub pending: Option<Pending>,
     /// Why the last message could not do what it asked; none once a later one did.
     pub failure: Option<String>,
+    /// What the last message did, until a later one says otherwise.
+    pub notice: Option<String>,
+    /// How the user left the interface, none while it runs.
+    pub left: Option<Left>,
+    /// What each provider's listing says, as far as they were asked.
+    pub listings: Vec<(String, Listing)>,
+    /// How often listings were asked for, and which time each provider was asked last, so an answer that a later one
+    /// overtook is dropped.
+    rounds: u32,
+    awaited: Vec<(String, u32)>,
+    /// The models chosen for what the application asks for, or why they cannot be read.
+    pub mapping: Result<Mapping, String>,
+    pub clock: Clock,
+    /// Whether the user can leave for the application, which only a terminal the application can take over offers.
+    pub can_start: bool,
+    /// The screens under the one shown, the last the one `Back` returns to.
+    trail: Vec<Screen>,
+    /// Work a failed message still asks for.
+    after_failure: Option<Command>,
     session: Session,
     json: JsonReader,
 }
@@ -89,11 +124,63 @@ impl Model {
             preferences: Preferences(Tree::Record(Vec::new())),
             pending: None,
             failure: None,
+            notice: None,
+            left: None,
+            listings: Vec::new(),
+            rounds: 0,
+            awaited: Vec::new(),
+            mapping: Ok(Mapping::default()),
+            clock: Clock::System,
+            can_start: false,
+            trail: Vec::new(),
+            after_failure: None,
             session,
             json: client.json_reader(),
         };
         model.navigate(client)?;
+        if model.session.loader.is_some() {
+            model.screen = Screen::Page(Page::Home);
+            model.read_mapping(client);
+        }
         Ok(model)
+    }
+
+    /// How many screens lie under the one shown.
+    pub fn depth(&self) -> usize {
+        self.trail.len()
+    }
+
+    /// Opens on `page` instead of the home, which lies under it.
+    pub fn open_on(&mut self, page: Page, client: &RuntimeClient) {
+        self.show(page, client);
+    }
+
+    fn push(&mut self, screen: Screen) {
+        self.trail.push(std::mem::replace(&mut self.screen, screen));
+    }
+
+    /// Returns to the screen under this one, the home when there is none.
+    fn back(&mut self) {
+        let home = if self.session.loader.is_some() {
+            Screen::Page(Page::Home)
+        } else {
+            Screen::Navigation
+        };
+        self.screen = self.trail.pop().unwrap_or(home);
+    }
+
+    fn refuse_while_busy(&self) -> Result<(), String> {
+        match &self.pending {
+            Some(pending) => Err(format!("{} is still running", pending.what())),
+            None => Ok(()),
+        }
+    }
+
+    fn show(&mut self, page: Page, client: &RuntimeClient) {
+        if page == Page::Models {
+            self.read_mapping(client);
+        }
+        self.push(Screen::Page(page));
     }
 
     /// The value `text` is as JSON, as a structured field's typed text is read.
@@ -120,6 +207,9 @@ impl Model {
     }
 
     pub fn update(&mut self, message: Message, client: &RuntimeClient) -> Command {
+        if !matches!(message, Message::Listed { .. }) {
+            self.notice = None;
+        }
         let outcome = match message {
             Message::Open(entry) => self.open_entry(&entry, client).map(|()| Command::None),
             Message::Edit {
@@ -133,12 +223,41 @@ impl Model {
             Message::Run => self.run(),
             Message::Cancel => self.cancel(),
             Message::Install { plugin } => self.install(&plugin),
-            Message::Finished(result) => self.finish(result).map(|()| Command::None),
-            Message::Installed { result, session } => self
-                .installed(result, session, client)
-                .map(|()| Command::None),
+            Message::Finished(result) => self.finish(result),
+            Message::Installed { result, session } => self.installed(result, session, client),
             Message::Back => {
-                self.screen = Screen::Navigation;
+                self.back();
+                Ok(Command::None)
+            }
+            Message::Show(page) => {
+                self.show(page, client);
+                Ok(Command::None)
+            }
+            Message::Listed {
+                plugin,
+                round,
+                result,
+            } => return self.take_listing(&plugin, round, result),
+            Message::Act {
+                plugin,
+                action,
+                item,
+            } => self.act(&plugin, &action, item),
+            Message::Refresh => {
+                self.notice = Some("Checking again...".to_owned());
+                Ok(self.list_providers())
+            }
+            Message::Confirmed => self.confirmed(),
+            Message::Submit => self.submit(),
+            Message::Choose(target) => self.choose(client, target),
+            Message::TakeOut => self.take_out(client),
+            Message::InstallProvider { plugin } => self.install_provider(&plugin),
+            Message::Start => self.refuse_while_busy().map(|()| {
+                self.left = Some(Left::Start);
+                Command::None
+            }),
+            Message::Leave => {
+                self.left = Some(Left::Quit);
                 Ok(Command::None)
             }
         };
@@ -149,7 +268,7 @@ impl Model {
             }
             Err(failure) => {
                 self.failure = Some(failure);
-                Command::None
+                self.after_failure.take().unwrap_or(Command::None)
             }
         }
     }
@@ -167,7 +286,7 @@ impl Model {
         entry: &NavigationEntry,
         client: &RuntimeClient,
     ) -> Result<(), String> {
-        self.screen = match (entry.kind, entry.plugin.as_deref()) {
+        let screen = match (entry.kind, entry.plugin.as_deref()) {
             (EntryKind::Settings, Some(plugin)) => self.settings_screen(plugin, client)?,
             (EntryKind::Action, Some(plugin)) => Screen::Action {
                 plugin: plugin.to_owned(),
@@ -187,6 +306,7 @@ impl Model {
             }
             _ => return Err(format!("no screen opens the entry {entry:?}")),
         };
+        self.push(screen);
         Ok(())
     }
 
@@ -217,15 +337,16 @@ impl Model {
     }
 
     fn edit(&mut self, key: &str, value: Tree) {
-        if let Screen::Settings { fields, .. } = &mut self.screen {
-            if let Some(field) = fields.iter_mut().find(|field| field.declaration.key == key) {
-                field.value = if field.declaration.kind == FieldKind::Secret {
-                    FieldValue::SecretEdited(Redacted(value))
-                } else {
-                    FieldValue::Plain(Some(value))
-                };
-                field.edited = true;
-            }
+        if let Screen::Settings { fields, .. } | Screen::Form(Form { fields, .. }) =
+            &mut self.screen
+            && let Some(field) = fields.iter_mut().find(|field| field.declaration.key == key)
+        {
+            field.value = if field.declaration.kind == FieldKind::Secret {
+                FieldValue::SecretEdited(Redacted(value))
+            } else {
+                FieldValue::Plain(Some(value))
+            };
+            field.edited = true;
         }
     }
 
@@ -241,6 +362,9 @@ impl Model {
             .try_for_each(|field| save_field(client, &config, field));
         if let Screen::Settings { fields, .. } = &mut self.screen {
             *fields = saved;
+        }
+        if outcome.is_ok() {
+            self.notice = Some("Saved.".to_owned());
         }
         outcome
     }
@@ -289,9 +413,11 @@ impl Model {
         if !rows.iter().any(|row| row.id == plugin && row.install) {
             return Err(format!("{plugin} is not a row that can be installed"));
         }
-        if let Some(pending) = &self.pending {
-            return Err(format!("{} is still running", pending.what()));
-        }
+        self.start_install(plugin)
+    }
+
+    fn start_install(&mut self, plugin: &str) -> Result<Command, String> {
+        self.refuse_while_busy()?;
         self.pending = Some(Pending::Install {
             plugin: plugin.to_owned(),
         });
@@ -303,13 +429,18 @@ impl Model {
             cache: scope.cache.clone(),
             environment: scope.environment.clone(),
             requested: vec![plugin.to_owned()],
+            host: self
+                .session
+                .loader
+                .is_some()
+                .then(|| self.session.host.clone()),
             platform: scope.platform.clone(),
         }))
     }
 
-    fn finish(&mut self, finished: ActionResult) -> Result<(), String> {
+    fn finish(&mut self, finished: ActionResult) -> Result<Command, String> {
         let Some(Pending::Action { plugin, action }) = self.pending.as_ref() else {
-            return unshown(finished);
+            return unshown(finished).map(|()| Command::None);
         };
         let ran = (plugin.clone(), action.clone());
         self.pending = None;
@@ -321,9 +452,10 @@ impl Model {
                 ..
             } if ran.0 == *shown && ran.1 == *shown_action => {
                 *result = Some(finished);
-                Ok(())
+                Ok(Command::None)
             }
-            _ => unshown(finished),
+            _ if self.session.loader.is_some() => self.finish_on_a_page(&ran.0, &ran.1, finished),
+            _ => unshown(finished).map(|()| Command::None),
         }
     }
 
@@ -332,9 +464,9 @@ impl Model {
         installed: Result<Installed, String>,
         session: Session,
         client: &RuntimeClient,
-    ) -> Result<(), String> {
+    ) -> Result<Command, String> {
         let Some(Pending::Install { plugin }) = self.pending.as_ref() else {
-            return installed.map(|_| ());
+            return installed.map(|_| Command::None);
         };
         let plugin = plugin.clone();
         self.pending = None;
@@ -354,7 +486,11 @@ impl Model {
                 "{plugin} was not installed: {}",
                 unavailable.detail.unwrap_or_default()
             )),
-            None => Ok(()),
+            None if self.session.loader.is_some() => {
+                self.notice = Some(format!("{}: installed", self.name_of(&plugin)));
+                Ok(self.list_providers())
+            }
+            None => Ok(Command::None),
         }
     }
 }

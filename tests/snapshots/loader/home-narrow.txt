@@ -1,0 +1,24 @@
+┌ Example Code ────────────────────────┐
+│                                      │
+│› Start Example Code                  │
+│  Providers                           │
+│    2 on, 1 needs attention           │
+│  Accounts                            │
+│    4, 1 limited until 14:30          │
+│  Models                              │
+│    0 of 2 chosen                     │
+│  Settings                            │
+│  Leave                               │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+│                                      │
+└──────────────────────────────────────┘
+ up/down move  enter choose  q leave

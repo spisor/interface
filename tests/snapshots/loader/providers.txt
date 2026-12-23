@@ -1,0 +1,24 @@
+┌ Example Code / Providers ────────────────────────────────────────────────────┐
+│                                                                              │
+│› Custom endpoints            old: the key was refused                        │
+│  Example accounts            on, nothing added yet                           │
+│  + Add a provider                                                            │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  r check again  esc back

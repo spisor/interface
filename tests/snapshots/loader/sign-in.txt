@@ -1,0 +1,24 @@
+┌ Example Code / Example accounts / Sign in ───────────────────────────────────┐
+│                                                                              │
+│  Sign in on this page, then paste the code it shows.                         │
+│  https://sign-in.example/authorize?client=fixture&state=0123456789abcdef012  │
+│  3456789abcdef                                                               │
+│                                                                              │
+│› Code                        _                                               │
+│                                                                              │
+│  Send                                                                        │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ ctrl+o open the browser  enter next  esc back
