@@ -1,11 +1,11 @@
 ┌ Example Code / Models / Opus ────────────────────────────────────────────────┐
 │                                                                              │
-│  The first model answers. When it is limited or fails, the next one does.    │
+│  The first model answers. The next one does while the first is limited or    │
+│  cannot be reached.                                                          │
 │                                                                              │
 │  First                       work large                                      │
 │› Then                        home small                                      │
 │  + Add one behind it                                                         │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

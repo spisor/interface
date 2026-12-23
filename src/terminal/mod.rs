@@ -23,7 +23,6 @@ use keys::Outcome;
 use crate::browser::browse;
 use crate::command_line::UiRequest;
 use crate::model::{Command, Left, Message, Model, Screen, Session};
-use crate::pages::shown as shown_page;
 use crate::presentation::{Editing, editing_text, title_of};
 use crate::runtime_client::{FieldKind, RuntimeClient, WeivelLibraries};
 use crate::signals::{end_after, stop_actions_on_signal};
@@ -86,11 +85,8 @@ impl Cursor {
         command
     }
 
-    /// Puts the cursor on a row that can be chosen, and starts the typing of a form's field it stands on.
+    /// Starts the typing of the form's field the cursor stands on.
     pub fn settle(&mut self, model: &Model) {
-        if let Some(page) = shown_page(model) {
-            self.selected = page.settled(self.selected);
-        }
         if let Screen::Form(form) = &model.screen {
             self.selected = self.selected.min(form.fields.len());
             if self.editing.is_none()

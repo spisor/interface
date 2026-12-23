@@ -209,10 +209,19 @@ impl Worker {
     /// A provider's listing, answered as [`Message::Listed`] within [`LISTING_PATIENCE`]: a provider that hangs is
     /// stopped then and said to be silent, so one broken provider never keeps the others or the user waiting.
     pub fn listed(&self, request: &ListRequest, started: Started) -> Message {
+        self.listed_within(request, started, LISTING_PATIENCE)
+    }
+
+    pub fn listed_within(
+        &self,
+        request: &ListRequest,
+        started: Started,
+        patience: Duration,
+    ) -> Message {
         let (done, waited) = channel::<()>();
         let stop = started.stop.clone();
         let timer = std::thread::spawn(move || {
-            let silent = waited.recv_timeout(LISTING_PATIENCE) == Err(RecvTimeoutError::Timeout);
+            let silent = waited.recv_timeout(patience) == Err(RecvTimeoutError::Timeout);
             if silent {
                 stop.request();
             }
@@ -225,12 +234,9 @@ impl Worker {
             plugin: request.run.plugin.clone(),
             round: request.round,
             result: match finished {
-                Message::Finished(ActionResult::Cancelled(_)) if silent => {
-                    ActionResult::Failed(format!(
-                        "it gave no answer within {} seconds",
-                        LISTING_PATIENCE.as_secs()
-                    ))
-                }
+                Message::Finished(ActionResult::Cancelled(_)) if silent => ActionResult::Failed(
+                    format!("it gave no answer within {} seconds", patience.as_secs()),
+                ),
                 Message::Finished(result) => result,
                 other => ActionResult::Failed(format!("it answered {other:?}")),
             },

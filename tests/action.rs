@@ -10,7 +10,9 @@ use fixture_home::{
     ACTION, FAILING_ACTION, FAILURE, FixtureHome, GARBAGE_ACTION, HANG_ACTION, LOADER,
     NATIVE_PLUGIN, PATIENCE, client, real_places_snapshot,
 };
-use spisor_interface::model::{ActionResult, Command, Message, Model, Screen, Session};
+use spisor_interface::model::{
+    ActionResult, Command, ListRequest, Message, Model, Screen, Session,
+};
 use spisor_interface::runtime_client::{EntryKind, RuntimeClient};
 use spisor_interface::work::Actions;
 use weivel_rust::host::Tree;
@@ -277,4 +279,25 @@ fn quitting_waits_for_an_action_started_after_it_began() {
     );
     drop(later);
     in_time(&home, &stopped, "the quit's return");
+}
+
+#[test]
+fn a_provider_that_lists_nothing_in_time_is_stopped_and_said_to_be_silent() {
+    let home = FixtureHome::lay_out_with_actions("action-silent-provider");
+    let client = client();
+    let (_, run) = home.running(&client, HANG_ACTION);
+    let request = ListRequest { round: 3, run };
+    let actions = Actions::default();
+    let answered = home
+        .worker()
+        .listed_within(&request, actions.start(), Duration::from_secs(2));
+    assert_eq!(
+        answered,
+        Message::Listed {
+            plugin: request.run.plugin.clone(),
+            round: 3,
+            result: ActionResult::Failed("it gave no answer within 2 seconds".to_owned()),
+        }
+    );
+    assert!(home.hung_processes().all_stopped());
 }

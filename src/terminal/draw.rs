@@ -432,8 +432,9 @@ fn page_lines(painter: &Painter, page: &Shown, cursor: &Cursor, width: usize) ->
     if !page.lead.is_empty() {
         lines.lines.push(Line::default());
     }
+    let settled = page.settled(cursor.selected);
     for (index, row) in page.rows.iter().enumerate() {
-        let selected = index == cursor.selected && row.message.is_some();
+        let selected = index == settled && row.message.is_some();
         page_row(painter, &mut lines, selected, row, width);
     }
     lines

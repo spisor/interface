@@ -515,7 +515,7 @@ fn item(model: &Model, plugin: &str, id: &str) -> Shown {
             && (action.states.is_empty() || action.states.contains(&item.state_name))
     };
     let mut lead = vec![capitalised(&standing_of(model, item).0)];
-    lead.extend(item.fix.clone());
+    lead.extend(item.fix.as_ref().map(|fix| format!("To do: {fix}")));
     Shown {
         lead,
         rows: actions(&session_plugin.description)
@@ -671,7 +671,7 @@ fn slot(model: &Model, slot: &str) -> Shown {
     ));
     Shown {
         lead: vec![
-            "The first model answers. When it is limited or fails, the next one does.".to_owned(),
+            "The first model answers. The next one does while the first is limited or cannot be reached.".to_owned(),
         ],
         rows,
         ..Shown::default()

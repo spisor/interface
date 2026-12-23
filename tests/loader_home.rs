@@ -347,6 +347,16 @@ fn providers_say_how_they_stand_and_a_silent_one_is_not_said_to_work() {
 }
 
 #[test]
+fn the_cursor_stands_on_the_first_account_once_the_accounts_arrive() {
+    let mut home = Home::lay_out("loader-arrive", &[provider_manifest()]);
+    home.send(Message::Show(Page::Accounts));
+    assert!(home.drawn().contains("\u{203a} + Add an account"));
+    home.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
+    let drawn = home.drawn();
+    assert!(drawn.contains("\u{203a} work"), "{drawn}");
+}
+
+#[test]
 fn an_answer_a_later_one_overtook_is_dropped() {
     let mut home = Home::with_providers("loader-overtaken");
     let Command::List(first) = home.model.list_all() else {
