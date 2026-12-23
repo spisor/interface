@@ -484,6 +484,23 @@ fn on_open_windows(model: &Model, on: bool) -> String {
     }
 }
 
+/// What a change of the models means for the windows that are open, which keep what they were started with.
+fn change_on_open_windows(model: &Model) -> String {
+    let application = application(model);
+    let kept = model.own_login().map_or_else(
+        || "shows the new name and takes the new model's size".to_owned(),
+        |login| {
+            format!(
+                "shows the new name, takes the new model's size or can start using \"{login}\""
+            )
+        },
+    );
+    format!(
+        "Open {application} windows follow a change with their next prompt, but only a new window {kept}. \
+         Shorten a long conversation before you choose a smaller model, since that one may no longer be able to."
+    )
+}
+
 fn switched_off(model: &Model, plugin: &str) -> Shown {
     let is_known = model
         .switched_off_providers()
@@ -803,8 +820,10 @@ fn models(model: &Model) -> Shown {
 /// What holds for the order of `chain`: when the next one answers, and what two of them have in common.
 fn order_lead(model: &Model, chain: &[Target]) -> Vec<String> {
     let mut lead = vec![
-        "The first model answers. The next one does while the first is limited or cannot be reached."
+        "The first model answers. The next one does while the first is limited, paused, cannot be reached or has its key \
+         refused."
             .to_owned(),
+        change_on_open_windows(model),
     ];
     let shared = chain.iter().enumerate().find_map(|(place, target)| {
         let item = model.item_behind(target)?;

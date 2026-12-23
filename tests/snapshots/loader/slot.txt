@@ -1,15 +1,15 @@
 ┌ Example Code / Models / Opus ────────────────────────────────────────────────┐
 │                                                                              │
-│  The first model answers. The next one does while the first is limited or    │
-│  cannot be reached.                                                          │
+│  The first model answers. The next one does while the first is limited,      │
+│  paused, cannot be reached or has its key refused.                           │
+│  Open Example Code windows follow a change with their next prompt, but only  │
+│  a new window shows the new name, takes the new model's size or can start    │
+│  using "Your example login". Shorten a long conversation before you choose   │
+│  a smaller model, since that one may no longer be able to.                   │
 │                                                                              │
 │  First                       work large                                      │
 │› Then                        home small                                      │
 │  + Add one behind it                                                         │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
