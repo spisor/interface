@@ -1,0 +1,24 @@
+┌ Example Code / Models / Opus ────────────────────────────────────────────────┐
+│                                                                              │
+│  The first model answers. The next one does while the first is limited or    │
+│  cannot be reached.                                                          │
+│  work large and work fast share one key: a limit stops both, so neither      │
+│  answers for the other then.                                                 │
+│                                                                              │
+│  First                       work large                                      │
+│  Then                        home small                                      │
+│› Then                        work fast                                       │
+│  + Add one behind it                                                         │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│ Saved.                                                                       │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc back

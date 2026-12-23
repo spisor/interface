@@ -22,10 +22,25 @@ with the session, and what can be done with an account comes from what the plugi
 - Each provider that lists its items is asked on a thread of its own when the home opens, after each action and on `r`,
   and one that answers nothing for 20 seconds is stopped and said to be silent, while everything else stays usable. A page
   says only what the provider told: a key it saved is "key saved" and never "works".
-- An action with a `confirm` asks first and stands on No. A secret is masked at one length, kept in no history, and in no
-  Debug output.
+- An action with a `confirm` asks first and stands on No, and so does every change of what a plugin may reach, by the
+  very address C answers (`action_reach`), which the run is handed as agreed to. A secret is masked at one length, kept in
+  no history, and in no Debug output.
+- A provider is switched off and on on its own page, for this loader alone. Before it goes, and before an item is taken
+  out, the page says who answers what it answered (`src/model/answering.rs`, which decides that as routing does). The
+  models of an item that is gone leave the map with it, also when its action was stopped halfway, which is then said.
+- The home and Models say when a request has nobody to answer it: with a provider on, the application no longer uses its
+  own login by itself.
 - **Models** shows the chain chosen for each model the application asks for, "then" between a target and the one tried
-  after it, and writes the front door's setting whole, slots it does not show kept.
+  after it, and writes the front door's setting whole, slots it does not show kept. It says when two of a chain are
+  served by one item, which a limit stops together. An application whose front door maps no models has no such page, and
+  `--screen models` says why.
+- A plugin's settings that its manifest calls `advanced` stand below the others.
+
+**A paste is one text on every page** and goes into a field alone, as one line: line breaks at its end are dropped, one
+within is refused. A Windows console hands a paste over as keys, so there `src/terminal/paste.rs` takes keys that come
+sooner after each other than a hand types them as one paste, with the marks a terminal puts around it or without. What
+still comes when the interface is left is dropped, so no part of it reaches the shell. Control with Alt is a character,
+since that is how a Windows console tells of AltGr.
 
 A text too long for the window is wrapped, or cut with a mark that says so, and below 56 columns what stands beside a row
 stands beneath it.

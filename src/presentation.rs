@@ -16,6 +16,8 @@ pub const SECRET_MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\
 pub const NOTHING_ENABLED: &str = "No plugin is enabled here yet.";
 pub const CANNOT_BE_DRAWN: &str = "Cannot be drawn";
 pub const NO_SETTINGS: &str = "This plugin declares no settings.";
+/// What stands above the settings few users need.
+pub const ADVANCED: &str = "Advanced";
 pub const UNSAVED: &str = "unsaved";
 pub const DEFAULT_NOTE: &str = "(default)";
 pub const PINNED: &str = "pinned";
@@ -38,6 +40,8 @@ pub struct Editing {
     pub buffer: String,
     /// Why the last submit kept the field open, until the text changes.
     pub problem: Option<String>,
+    /// How many characters stand behind the caret.
+    behind: usize,
 }
 
 impl Editing {
@@ -46,7 +50,59 @@ impl Editing {
             key,
             buffer,
             problem: None,
+            behind: 0,
         }
+    }
+
+    fn caret(&self) -> usize {
+        self.buffer
+            .char_indices()
+            .rev()
+            .take(self.behind)
+            .last()
+            .map_or(self.buffer.len(), |(place, _)| place)
+    }
+
+    /// The text before the caret and the one behind it.
+    pub fn around_the_caret(&self) -> (&str, &str) {
+        self.buffer.split_at(self.caret())
+    }
+
+    pub fn insert(&mut self, text: &str) {
+        self.buffer.insert_str(self.caret(), text);
+        self.problem = None;
+    }
+
+    pub fn delete_before(&mut self) {
+        let caret = self.caret();
+        if let Some(before) = self.buffer[..caret].chars().next_back() {
+            self.buffer.remove(caret - before.len_utf8());
+        }
+        self.problem = None;
+    }
+
+    pub fn delete_behind(&mut self) {
+        if self.behind > 0 {
+            self.buffer.remove(self.caret());
+            self.behind -= 1;
+        }
+        self.problem = None;
+    }
+
+    pub fn move_left(&mut self) {
+        self.behind = (self.behind + 1).min(self.buffer.chars().count());
+    }
+
+    pub fn move_right(&mut self) {
+        self.behind = self.behind.saturating_sub(1);
+    }
+
+    pub fn move_to_start(&mut self) {
+        self.behind = self.buffer.chars().count();
+    }
+
+    pub fn move_to_end(&mut self) {
+        self.behind = 0;
     }
 }
 
@@ -150,6 +206,11 @@ pub fn field_label(field: &Field) -> &str {
         .label
         .as_deref()
         .unwrap_or(&field.declaration.key)
+}
+
+/// Whether the field at `index` is the first few users need, below others.
+pub fn starts_the_advanced(fields: &[Field], index: usize) -> bool {
+    index > 0 && fields[index].advanced && !fields[index - 1].advanced
 }
 
 /// What a field shows while nobody types in it: its text, the component it is drawn as, and whether the text is
@@ -299,12 +360,33 @@ pub fn title_of(model: &Model) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::typed_value;
+    use super::{Editing, typed_value};
     use crate::runtime_client::FieldKind;
     use weivel_rust::host::Tree;
 
     fn no_json(_text: &str) -> Result<Tree, String> {
         Err("no JSON is read here".to_owned())
+    }
+
+    #[test]
+    fn a_text_is_changed_where_the_caret_stands() {
+        let mut editing = Editing::new("address".to_owned(), "htps://\u{e4}.test".to_owned());
+        editing.move_to_start();
+        editing.delete_before();
+        editing.move_right();
+        editing.move_right();
+        editing.insert("t");
+        assert_eq!(editing.around_the_caret(), ("htt", "ps://\u{e4}.test"));
+        editing.move_to_end();
+        for _ in 0..5 {
+            editing.move_left();
+        }
+        editing.delete_before();
+        assert_eq!(editing.buffer, "https://.test");
+        editing.delete_behind();
+        editing.move_to_end();
+        editing.delete_behind();
+        assert_eq!(editing.buffer, "https://test");
     }
 
     #[test]

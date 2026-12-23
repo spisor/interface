@@ -6,8 +6,8 @@
 │                                                                              │
 │  Custom endpoints                                                            │
 │  work large                                                                  │
+│  work fast                                                                   │
 │  home small                                                                  │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

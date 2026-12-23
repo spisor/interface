@@ -3,13 +3,16 @@
 
 use weivel_rust::host::Tree;
 
-use super::declared::{self, Asked, Declared, Items, actions, listed, plugin_name, provides, text};
+use super::answering::Gone;
+use super::declared::{
+    self, Asked, Declared, ItemState, Items, actions, listed, plugin_name, provides, text,
+};
 use super::mapping::{Mapping, Target};
 use super::{
-    ActionResult, Command, Field, FieldValue, ListRequest, Model, Pending, Redacted, Screen,
-    SessionPlugin,
+    ActionResult, CHECKING, Command, Field, FieldValue, ListRequest, Model, Pending, Redacted,
+    Screen, Session, SessionPlugin,
 };
-use crate::runtime_client::{FieldKind, ModelMapPlace, RunActionRequest, RuntimeClient};
+use crate::runtime_client::{FieldKind, ModelMapPlace, Reach, RunActionRequest, RuntimeClient};
 
 /// The item a front door lists the application's own login under.
 pub const OWN_LOGIN_ITEM: &str = "own-login";
@@ -110,13 +113,56 @@ impl Form {
     }
 }
 
-/// An action that asks first: nothing runs until the user says yes.
+/// What a yes does.
+#[derive(Debug, Clone, PartialEq)]
+enum Then {
+    /// Goes on to the form of what the action still needs.
+    Ask(Declared),
+    Run {
+        action: Declared,
+        input: Vec<(String, Redacted)>,
+        approved_reach: Option<String>,
+    },
+    SwitchOff,
+}
+
+/// Something that asks first: nothing is done until the user says yes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Confirmation {
     pub plugin: String,
-    pub action: Declared,
     pub item: Option<Chosen>,
     pub question: String,
+    /// What the yes lets the plugin reach, or no longer reach.
+    pub reach: Option<Reach>,
+    /// What the yes is called.
+    pub yes: String,
+    pub danger: bool,
+    then: Then,
+}
+
+impl Confirmation {
+    /// What is gone after a yes, none when nothing is.
+    pub fn gone(&self) -> Option<Gone> {
+        let plugin = self.plugin.clone();
+        match &self.then {
+            Then::SwitchOff => Some(Gone::Provider { plugin }),
+            Then::Ask(action) | Then::Run { action, .. } if action.takes_out => {
+                let item = self.item.as_ref()?.id.clone();
+                Some(Gone::Item { plugin, item })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// An item whose action takes it out of its plugin's settings, with the models that go with it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Leaving {
+    plugin: String,
+    item: Chosen,
+    targets: Vec<Target>,
+    /// Whether its action was stopped or failed, so that nobody knows yet what it did.
+    is_cut_short: bool,
 }
 
 fn field_of(input: &declared::Input) -> Field {
@@ -135,6 +181,7 @@ fn field_of(input: &declared::Input) -> Field {
         declaration,
         value,
         edited: false,
+        advanced: false,
     }
 }
 
@@ -157,6 +204,25 @@ fn given(field: &Field) -> Option<Redacted> {
         }
     };
     (!is_blank(&value)).then_some(Redacted(value))
+}
+
+/// The input that takes the item an action runs on, given that item.
+fn given_for(action: &Declared, item: Option<&Chosen>) -> Vec<(String, Redacted)> {
+    action
+        .item
+        .iter()
+        .zip(item)
+        .map(|(input, item)| (input.clone(), Redacted(Tree::Text(item.id.clone()))))
+        .collect()
+}
+
+/// The inputs of `action` its user still has to give.
+fn asked_of<'a>(action: &'a Declared, given: &[(String, Redacted)]) -> Vec<&'a declared::Input> {
+    action
+        .inputs
+        .iter()
+        .filter(|input| !given.iter().any(|(name, _)| *name == input.declaration.key))
+        .collect()
 }
 
 impl Model {
@@ -189,7 +255,14 @@ impl Model {
     /// What people call the plugin `id`.
     pub fn name_of(&self, id: &str) -> String {
         self.plugin_named(id)
-            .map_or_else(|| id.to_owned(), |plugin| plugin_name(&plugin.description))
+            .map(|plugin| plugin_name(&plugin.description))
+            .or_else(|| {
+                let off = self.switched_off_providers();
+                off.into_iter()
+                    .find(|(off, _)| off == id)
+                    .map(|(_, name)| name)
+            })
+            .unwrap_or_else(|| id.to_owned())
     }
 
     pub fn listing(&self, plugin: &str) -> Option<&Listing> {
@@ -216,11 +289,29 @@ impl Model {
             .detected
             .iter()
             .chain(&groups.available)
-            .filter(|row| declared::states_capability(row, capability))
+            .filter(|row| {
+                declared::states_capability(row, capability) && !declared::is_switched_off(row)
+            })
             .filter_map(|row| {
                 let id = text(row, "id")?.to_owned();
                 Some((id, plugin_name(row)))
             })
+            .collect()
+    }
+
+    /// The providers the user switched off, each with its name.
+    pub fn switched_off_providers(&self) -> Vec<(String, String)> {
+        let Some(capability) = self.provider_capability() else {
+            return Vec::new();
+        };
+        self.session()
+            .plugin_groups
+            .detected
+            .iter()
+            .filter(|row| {
+                declared::states_capability(row, capability) && declared::is_switched_off(row)
+            })
+            .filter_map(|row| Some((text(row, "id")?.to_owned(), plugin_name(row))))
             .collect()
     }
 
@@ -287,6 +378,7 @@ impl Model {
                     .map(|(name, Redacted(value))| (name, value))
                     .collect(),
             ),
+            approved_reach: None,
         }
     }
 
@@ -297,9 +389,15 @@ impl Model {
         plugin: &str,
         round: u32,
         result: ActionResult,
+        client: &RuntimeClient,
     ) -> Command {
-        if !self.awaited.contains(&(plugin.to_owned(), round)) {
+        let answered = (plugin.to_owned(), round);
+        if !self.awaited.contains(&answered) {
             return Command::None;
+        }
+        self.awaited.retain(|awaited| *awaited != answered);
+        if self.awaited.is_empty() && self.notice.as_deref() == Some(CHECKING) {
+            self.notice = None;
         }
         let listing = match result {
             ActionResult::Cancelled(_) => return self.list_provider(plugin),
@@ -310,12 +408,46 @@ impl Model {
             ),
         };
         self.set_listing(plugin, listing);
+        if self
+            .leaving
+            .as_ref()
+            .is_some_and(|leaving| leaving.plugin == plugin)
+        {
+            self.settle_leaving(client);
+        }
         if let Screen::Page(Page::Item { plugin, item }) = &self.screen
             && self.item(plugin, item).is_none()
         {
             self.back();
         }
         Command::None
+    }
+
+    /// Takes the models of an item that is out of its plugin's settings out of the map too, and says so of one whose
+    /// action was cut short, since the settings are changed before the action's call.
+    fn settle_leaving(&mut self, client: &RuntimeClient) {
+        let Some(leaving) = self.leaving.take() else {
+            return;
+        };
+        let is_known = matches!(self.listing(&leaving.plugin), Some(Listing::Answered(_)));
+        let is_out = self
+            .item(&leaving.plugin, &leaving.item.id)
+            .is_none_or(|item| item.state == ItemState::Unused);
+        if !is_known || !is_out {
+            return;
+        }
+        if leaving.is_cut_short {
+            let label = &leaving.item.label;
+            self.notice = Some(format!(
+                "{label} was removed all the same, before the stop."
+            ));
+        }
+        let targets = leaving.targets;
+        if !targets.is_empty()
+            && let Err(why) = self.change_mapping(client, |mapping| mapping.drop_targets(&targets))
+        {
+            self.failure = Some(why);
+        }
     }
 
     pub fn item(&self, plugin: &str, id: &str) -> Option<&declared::Item> {
@@ -342,51 +474,111 @@ impl Model {
         plugin: &str,
         action: &str,
         item: Option<Chosen>,
+        client: &RuntimeClient,
     ) -> Result<Command, String> {
         self.refuse_while_busy()?;
         let action = self.declared(plugin, action)?;
-        if let Some(question) = action.confirm.clone() {
-            self.push(Screen::Confirm(Confirmation {
-                plugin: plugin.to_owned(),
-                action,
-                item,
-                question,
-            }));
-            return Ok(Command::None);
+        let given = given_for(&action, item.as_ref());
+        let lacks_nothing = asked_of(&action, &given).iter().all(|input| input.optional);
+        let then = if lacks_nothing {
+            None
+        } else {
+            Some(Then::Ask(action.clone()))
+        };
+        if let Some(then) = then {
+            return match action.confirm.clone() {
+                Some(question) => {
+                    self.confirm(plugin, item, question, None, &action, then);
+                    Ok(Command::None)
+                }
+                None => {
+                    self.show_form(plugin.to_owned(), action, item);
+                    Ok(Command::None)
+                }
+            };
         }
-        self.proceed(plugin.to_owned(), action, item)
+        let question = action.confirm.clone();
+        self.run_once_agreed(plugin, action, item, given, question, client)
     }
 
-    pub(super) fn confirmed(&mut self) -> Result<Command, String> {
+    /// Runs `action` with all it needs, once the user answered its question and agreed to what it changes of what the
+    /// plugin may reach, where it has either.
+    fn run_once_agreed(
+        &mut self,
+        plugin: &str,
+        action: Declared,
+        item: Option<Chosen>,
+        input: Vec<(String, Redacted)>,
+        question: Option<String>,
+        client: &RuntimeClient,
+    ) -> Result<Command, String> {
+        self.refuse_while_busy()?;
+        let reach = if action.changes_a_setting {
+            client.action_reach(&self.request(plugin, &action.id, input.clone()))?
+        } else {
+            None
+        };
+        if question.is_none() && reach.is_none() {
+            return self.start_action(plugin, &action, item, input, None);
+        }
+        let question = question.unwrap_or_else(|| format!("{}?", action.label));
+        let then = Then::Run {
+            action: action.clone(),
+            input,
+            approved_reach: reach.as_ref().map(|reach| reach.places.clone()),
+        };
+        self.confirm(plugin, item, question, reach, &action, then);
+        Ok(Command::None)
+    }
+
+    fn confirm(
+        &mut self,
+        plugin: &str,
+        item: Option<Chosen>,
+        question: String,
+        reach: Option<Reach>,
+        action: &Declared,
+        then: Then,
+    ) {
+        self.push(Screen::Confirm(Confirmation {
+            plugin: plugin.to_owned(),
+            item,
+            question,
+            reach,
+            yes: action.label.clone(),
+            danger: action.danger,
+            then,
+        }));
+    }
+
+    pub(super) fn confirmed(&mut self, client: &RuntimeClient) -> Result<Command, String> {
         let Screen::Confirm(confirmation) = self.screen.clone() else {
             return Err("there is nothing to confirm".to_owned());
         };
         self.back();
-        self.proceed(confirmation.plugin, confirmation.action, confirmation.item)
+        let Confirmation {
+            plugin, item, then, ..
+        } = confirmation;
+        match then {
+            Then::Ask(action) => {
+                self.show_form(plugin, action, item);
+                Ok(Command::None)
+            }
+            Then::Run {
+                action,
+                input,
+                approved_reach,
+            } => self.start_action(&plugin, &action, item, input, approved_reach),
+            Then::SwitchOff => self.switch(client, &plugin, false),
+        }
     }
 
-    fn proceed(
-        &mut self,
-        plugin: String,
-        action: Declared,
-        item: Option<Chosen>,
-    ) -> Result<Command, String> {
-        let given: Vec<(String, Redacted)> = action
-            .item
-            .iter()
-            .zip(&item)
-            .map(|(input, item)| (input.clone(), Redacted(Tree::Text(item.id.clone()))))
+    fn show_form(&mut self, plugin: String, action: Declared, item: Option<Chosen>) {
+        let given = given_for(&action, item.as_ref());
+        let fields = asked_of(&action, &given)
+            .into_iter()
+            .map(field_of)
             .collect();
-        let asked: Vec<&declared::Input> = action
-            .inputs
-            .iter()
-            .filter(|input| !given.iter().any(|(name, _)| *name == input.declaration.key))
-            .collect();
-        let lacks_nothing = asked.iter().all(|input| input.optional);
-        let fields = asked.into_iter().map(field_of).collect();
-        if lacks_nothing {
-            return self.start_action(&plugin, &action, given);
-        }
         self.push(Screen::Form(Form {
             plugin,
             action,
@@ -395,25 +587,41 @@ impl Model {
             fields,
             asked: None,
         }));
-        Ok(Command::None)
     }
 
     fn start_action(
         &mut self,
         plugin: &str,
         action: &Declared,
+        item: Option<Chosen>,
         input: Vec<(String, Redacted)>,
+        approved_reach: Option<String>,
     ) -> Result<Command, String> {
         self.refuse_while_busy()?;
+        self.leaving = item.filter(|_| action.takes_out).map(|item| {
+            let gone = Gone::Item {
+                plugin: plugin.to_owned(),
+                item: item.id.clone(),
+            };
+            Leaving {
+                plugin: plugin.to_owned(),
+                targets: self.targets_of(&gone),
+                item,
+                is_cut_short: false,
+            }
+        });
         self.pending = Some(Pending::Action {
             plugin: plugin.to_owned(),
             action: action.id.clone(),
         });
-        Ok(Command::RunAction(self.request(plugin, &action.id, input)))
+        Ok(Command::RunAction(RunActionRequest {
+            approved_reach,
+            ..self.request(plugin, &action.id, input)
+        }))
     }
 
     /// Runs the form's action once everything it needs is filled in.
-    pub(super) fn submit(&mut self) -> Result<Command, String> {
+    pub(super) fn submit(&mut self, client: &RuntimeClient) -> Result<Command, String> {
         let Screen::Form(form) = &self.screen else {
             return Err("there is no form to send".to_owned());
         };
@@ -429,8 +637,66 @@ impl Model {
                 }
             }
         }
-        let (plugin, action) = (form.plugin.clone(), form.action.clone());
-        self.start_action(&plugin, &action, input)
+        let (plugin, action, item) = (form.plugin.clone(), form.action.clone(), form.item.clone());
+        self.run_once_agreed(&plugin, action, item, input, None, client)
+    }
+
+    pub(super) fn ask_to_switch_off(&mut self, plugin: &str) -> Result<Command, String> {
+        self.refuse_while_busy()?;
+        self.push(Screen::Confirm(Confirmation {
+            plugin: plugin.to_owned(),
+            item: None,
+            question: format!("Switch {} off?", self.name_of(plugin)),
+            reach: None,
+            yes: "Switch it off".to_owned(),
+            danger: false,
+            then: Then::SwitchOff,
+        }));
+        Ok(Command::None)
+    }
+
+    /// Switches a provider on or off for this loader alone, and reads the session anew.
+    pub(super) fn switch(
+        &mut self,
+        client: &RuntimeClient,
+        plugin: &str,
+        on: bool,
+    ) -> Result<Command, String> {
+        self.refuse_while_busy()?;
+        let session = self.session();
+        let beside = session
+            .plugins
+            .first()
+            .ok_or("nothing here is installed, so nothing can be switched")?;
+        client.switch_plugin(&beside.config, plugin, on)?;
+        let name = self.name_of(plugin);
+        let read = Session::read(
+            client,
+            &session.install.environment.0,
+            session.loader.is_some().then_some(session.host.as_str()),
+        )?;
+        self.take_session(read, client)?;
+        self.notice = Some(format!("{name} is {}.", if on { "on" } else { "off" }));
+        Ok(self.list_all())
+    }
+
+    /// Shows `session` from now on, with nothing kept of what a plugin that is gone from it said.
+    pub(super) fn take_session(
+        &mut self,
+        session: Session,
+        client: &RuntimeClient,
+    ) -> Result<(), String> {
+        self.session = session;
+        let plugins: Vec<String> = self
+            .session
+            .plugins
+            .iter()
+            .map(|plugin| plugin.config.plugin.clone())
+            .collect();
+        self.listings.retain(|(plugin, _)| plugins.contains(plugin));
+        self.awaited.retain(|(plugin, _)| plugins.contains(plugin));
+        self.read_mapping(client);
+        self.navigate(client)
     }
 
     fn shows_form_of(&self, plugin: &str, action: &str) -> bool {
@@ -446,6 +712,9 @@ impl Model {
         finished: ActionResult,
     ) -> Result<Command, String> {
         let again = self.list_provider(plugin);
+        if let Some(leaving) = &mut self.leaving {
+            leaving.is_cut_short = !matches!(finished, ActionResult::Answered(_));
+        }
         match finished {
             ActionResult::Answered(answer) => {
                 if let Some(asked) = declared::asked(&answer) {
@@ -528,6 +797,15 @@ impl Model {
         self.session().loader.as_ref()?.model_map.as_ref()
     }
 
+    /// Why `page` has nothing to show for this application, none for one that has.
+    pub fn refusal_of(&self, page: &Page) -> Option<String> {
+        let loader = self.session().loader.as_ref()?;
+        (*page == Page::Models && !self.maps_models()).then(|| {
+            let application = &loader.application;
+            format!("{application} lists the providers' models itself, so they are chosen there and there is no page for them here")
+        })
+    }
+
     /// Whether the application's models can be mapped here at all.
     pub fn maps_models(&self) -> bool {
         self.model_map_place().is_some()
@@ -561,7 +839,16 @@ impl Model {
         let plugin = self
             .plugin_named(&place.front_door)
             .ok_or_else(|| format!("{} is not on", place.front_door))?;
-        client.config_set(&plugin.config, &place.setting, &mapping.to_tree())?;
+        client
+            .config_set(&plugin.config, &place.setting, &mapping.to_tree())
+            .map_err(|refused| {
+                let why = if refused.is_for_the_value {
+                    format!("{} does not take it", self.name_of(&place.front_door))
+                } else {
+                    refused.said
+                };
+                format!("Your choice was not saved: {why}.")
+            })?;
         self.read_mapping(client);
         self.mapping.clone().map(|_| ())
     }

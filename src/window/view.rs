@@ -12,11 +12,12 @@ use crate::components::Component;
 use crate::model::{self, ActionResult, Field, Form, Model, Redacted, Screen};
 use crate::pages::{self, Shown, form_lead, shown as shown_page, under_way};
 use crate::presentation::{
-    ACTION_LABEL, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, FAILED, NO_PLUGIN_LISTED, NO_SETTINGS,
-    NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK, STATE_LABEL,
-    UNAVAILABLE, UNSAVED, action_running, current_value, editing_text, entry_kind_name,
-    entry_title, field_kind_name, field_label, field_value, flipped, navigation_rows,
-    nothing_enabled, shown, shows_a_running_action, state_name, title_of,
+    ACTION_LABEL, ADVANCED, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, FAILED, NO_PLUGIN_LISTED,
+    NO_SETTINGS, NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK,
+    STATE_LABEL, UNAVAILABLE, UNSAVED, action_running, current_value, editing_text,
+    entry_kind_name, entry_title, field_kind_name, field_label, field_value, flipped,
+    navigation_rows, nothing_enabled, shown, shows_a_running_action, starts_the_advanced,
+    state_name, title_of,
 };
 use crate::runtime_client::{FieldKind, PluginRow, Problem};
 use crate::theme::{FONT_SIZES, RADII, Rgb, Role, SPACING, Theme};
@@ -432,7 +433,10 @@ fn settings<'a>(painter: Painter, fields: &'a [Field], typing: &'a Typing) -> Co
     if fields.is_empty() {
         return rows.push(painter.component(Component::Empty, NO_SETTINGS));
     }
-    for field in fields {
+    for (index, field) in fields.iter().enumerate() {
+        if starts_the_advanced(fields, index) {
+            rows = rows.push(painter.component(Component::Section, ADVANCED));
+        }
         let editing = typing.of(&field.declaration.key);
         let mut cells = row![
             container(painter.component(Component::Form, field_label(field)))
@@ -572,7 +576,7 @@ fn page_row<'a>(painter: Painter, line: &pages::Row) -> Element<'a, Message> {
         None => container(cells).padding([spacing(0), spacing(1)]).into(),
     };
     match &line.more {
-        Some(more) => column![shown, painter.muted(format!("To do: {more}"))].into(),
+        Some(more) => column![shown, painter.muted(more.clone())].into(),
         None => shown,
     }
 }

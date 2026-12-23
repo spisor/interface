@@ -3,6 +3,7 @@
 
 mod draw;
 pub mod keys;
+pub mod paste;
 mod wrap;
 
 use std::io::IsTerminal;
@@ -11,14 +12,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind,
-};
+use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
 use ratatui::crossterm::execute;
 use weivel_rust::host::Tree;
 
 pub use draw::draw;
 use keys::Outcome;
+use paste::{Arrivals, Arrived, drop_the_rest};
 
 use crate::browser::browse;
 use crate::command_line::UiRequest;
@@ -161,6 +161,10 @@ fn dispatch(
     work.take(command, model);
 }
 
+fn next_event(wait: Duration) -> std::io::Result<Option<Event>> {
+    event::poll(wait)?.then(event::read).transpose()
+}
+
 fn event_loop(
     terminal: &mut DefaultTerminal,
     model: &mut Model,
@@ -172,6 +176,7 @@ fn event_loop(
     let depth = ColourDepth::of_terminal(model.session().no_color, |name| std::env::var_os(name));
     let system = terminal_scheme(|name| std::env::var_os(name));
     let mut cursor = Cursor::default();
+    let mut arrivals = Arrivals::new(cfg!(windows));
     let mut themed: Option<(Tree, Theme)> = None;
     loop {
         if themed
@@ -192,22 +197,17 @@ fn event_loop(
         while let Ok(message) = receiver.try_recv() {
             dispatch(message, model, &mut cursor, client, work);
         }
-        if !event::poll(POLL_INTERVAL)
-            .map_err(|error| format!("the terminal's events could not be read: {error}"))?
-        {
-            continue;
-        }
-        let outcome = match event::read()
-            .map_err(|error| format!("the terminal's events could not be read: {error}"))?
-        {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                keys::handle(key, model, &mut cursor)
-            }
-            Event::Paste(text) => {
-                keys::paste(&text, &mut cursor);
+        let arrived = arrivals
+            .next(POLL_INTERVAL, &mut next_event)
+            .map_err(|error| format!("the terminal's events could not be read: {error}"))?;
+        let outcome = match arrived {
+            None => continue,
+            Some(Arrived::Key(key)) => keys::handle(key, model, &mut cursor),
+            Some(Arrived::Paste(text)) => {
+                keys::paste(&text, model, &mut cursor);
                 Outcome::Nothing
             }
-            _ => Outcome::Nothing,
+            Some(Arrived::Other) => Outcome::Nothing,
         };
         match outcome {
             Outcome::Nothing => {}
@@ -234,6 +234,13 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
     let client = RuntimeClient::open_with(&request.runtime_library, &weivel)?;
     let session = Session::read(&client, &environment.0, request.loader.as_deref())?;
     let mut model = Model::open(&client, session)?;
+    if let Some(why) = request
+        .screen
+        .as_ref()
+        .and_then(|page| model.refusal_of(page))
+    {
+        return Err(why);
+    }
     if !std::io::stdout().is_terminal() {
         return Err(NO_TERMINAL.to_owned());
     }
@@ -280,6 +287,7 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
             &receiver,
             &screen,
         );
+        drop_the_rest(&mut next_event);
         let _drawing = screen.lock().unwrap_or_else(PoisonError::into_inner);
         restore();
         outcome

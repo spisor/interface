@@ -5,7 +5,7 @@ mod fixture_home;
 
 use std::path::PathBuf;
 
-use fixture_home::{FixtureHome, PLUGIN, client, support, tree};
+use fixture_home::{FixtureHome, LOADER, NATIVE_PLUGIN, PLUGIN, client, support, tree};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -14,7 +14,9 @@ use ratatui::style::Color;
 use serde_json::{Value, json};
 use spisor_interface::clock::Clock;
 use spisor_interface::model::mapping::Target;
-use spisor_interface::model::{ActionResult, Command, Left, Message, Model, Page, SessionPlugin};
+use spisor_interface::model::{
+    ActionResult, Command, Left, Message, Model, Page, Session, SessionPlugin,
+};
 use spisor_interface::runtime_client::{
     LoaderFacts, ModelMapPlace, Problem, RunActionRequest, RuntimeClient,
 };
@@ -86,8 +88,9 @@ fn endpoints() -> Value {
             {"id": "lab", "label": "lab", "state": "paused"}
         ],
         "models": [
-            {"id": "work/large", "name": "work large"},
-            {"id": "home/small", "name": "home small"}
+            {"id": "work/large", "name": "work large", "item": "work"},
+            {"id": "work/fast", "name": "work fast", "item": "work"},
+            {"id": "home/small", "name": "home small", "item": "home"}
         ]
     })
 }
@@ -101,6 +104,20 @@ struct Home {
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn loader_facts() -> LoaderFacts {
+    LoaderFacts {
+        application: "Example Code".to_owned(),
+        provider_capability: Some(CAPABILITY.to_owned()),
+        model_map: Some(ModelMapPlace {
+            front_door: PLUGIN.to_owned(),
+            setting: "routes".to_owned(),
+        }),
+        slots: vec!["opus".to_owned(), "haiku".to_owned()],
+        own_login: Some("Your example login".to_owned()),
+        is_shortened: true,
+    }
 }
 
 impl Home {
@@ -117,16 +134,11 @@ impl Home {
                 config,
             });
         }
-        session.loader = Some(LoaderFacts {
-            application: "Example Code".to_owned(),
-            provider_capability: Some(CAPABILITY.to_owned()),
-            model_map: Some(ModelMapPlace {
-                front_door: PLUGIN.to_owned(),
-                setting: "routes".to_owned(),
-            }),
-            slots: vec!["opus".to_owned(), "haiku".to_owned()],
-            own_login: Some("Your example login".to_owned()),
-        });
+        session.loader = Some(loader_facts());
+        Home::over(fixture, client, session)
+    }
+
+    fn over(fixture: FixtureHome, client: RuntimeClient, session: Session) -> Home {
         let mut model = Model::open(&client, session).expect("the model opens");
         model.can_start = true;
         model.clock = Clock::Fixed {
@@ -478,7 +490,11 @@ fn a_provider_is_added_through_its_form_and_the_key_is_never_shown() {
     home.press(KeyCode::Char(' '));
     home.enter();
     home.enter();
-    keys::paste(&format!("{SECRET_TEXT}\r\n"), &mut home.cursor);
+    keys::paste(
+        &format!("{SECRET_TEXT}\r\n"),
+        &mut home.model,
+        &mut home.cursor,
+    );
     let drawn = home.drawn();
     assert!(!drawn.contains(SECRET_TEXT), "{drawn}");
     home.enter();
@@ -537,11 +553,62 @@ fn a_sign_in_that_asks_for_a_code_is_finished_with_the_pasted_one() {
     assert!(
         matches!(opened, Outcome::Browse(ref address) if address.starts_with("https://sign-in.example/"))
     );
-    keys::paste(" pasted-code\n", &mut home.cursor);
+    keys::paste(" pasted-code\n", &mut home.model, &mut home.cursor);
     home.enter();
     let second = action_of(home.enter());
     assert_eq!(second.action, "sign-in");
     assert_eq!(input_text(&second, "code").as_deref(), Some("pasted-code"));
+}
+
+#[test]
+fn a_paste_goes_into_a_field_as_one_line_and_nowhere_else() {
+    let mut home = Home::with_providers("loader-paste");
+    let before = home.model.screen.clone();
+    keys::paste("q\r\nrm -rf x", &mut home.model, &mut home.cursor);
+    assert_eq!(home.model.screen, before);
+    assert_eq!(
+        home.model.notice.as_deref(),
+        Some("What you pasted was left out: only a field takes it.")
+    );
+    home.send(Message::Show(Page::Add));
+    home.choose("Add an endpoint");
+    keys::paste("first\r\nsecond\r\n", &mut home.model, &mut home.cursor);
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("What you pasted has several lines"),
+        "{drawn}"
+    );
+    assert!(
+        !drawn.contains("first") && !drawn.contains("second"),
+        "{drawn}"
+    );
+    keys::paste(" work\r\n", &mut home.model, &mut home.cursor);
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("work") && !drawn.contains("several lines"),
+        "{drawn}"
+    );
+}
+
+#[test]
+fn control_with_alt_types_what_a_german_keyboard_has_under_altgr() {
+    let mut home = Home::with_providers("loader-altgr");
+    home.send(Message::Show(Page::Add));
+    home.choose("Add an endpoint");
+    for character in "@\\[]{}|~\u{20ac}cos".chars() {
+        let typed = KeyEvent::new(
+            KeyCode::Char(character),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        );
+        let outcome = keys::handle(typed, &home.model, &mut home.cursor);
+        assert_eq!(outcome, Outcome::Nothing);
+    }
+    let typed = home
+        .cursor
+        .editing
+        .as_ref()
+        .map(|field| field.buffer.clone());
+    assert_eq!(typed.as_deref(), Some("@\\[]{}|~\u{20ac}cos"));
 }
 
 #[test]
@@ -619,9 +686,9 @@ fn the_own_login_can_answer_first_and_shows_its_limit_where_it_is_known() {
         offset_minutes: 60,
     };
     home.cursor = Cursor::default();
-    for plugin in [PROVIDER, SIGN_IN] {
-        home.listed(plugin, ActionResult::Answered(tree(&json!({"items": []}))));
-    }
+    let models = json!({"provider": "custom", "items": [], "models": endpoints()["models"]});
+    home.listed(PROVIDER, ActionResult::Answered(tree(&models)));
+    home.listed(SIGN_IN, ActionResult::Answered(tree(&json!({"items": []}))));
     home.listed(
         PLUGIN,
         ActionResult::Answered(tree(&json!({"items": [
@@ -633,6 +700,328 @@ fn the_own_login_can_answer_first_and_shows_its_limit_where_it_is_known() {
     home.press(KeyCode::Esc);
     home.choose("Models");
     home.assert_snapshot("models-own-login");
+}
+
+#[test]
+fn two_models_of_one_key_are_said_to_be_limited_together() {
+    let mut home = Home::with_providers("loader-shared-key");
+    home.choose("Models");
+    home.choose("Opus");
+    home.choose("+ Choose a model");
+    home.choose("work large");
+    home.choose("+ Add one behind it");
+    home.choose("home small");
+    assert!(!home.drawn().contains("share one key"), "{}", home.drawn());
+    home.choose("+ Add one behind it");
+    home.choose("work fast");
+    home.assert_snapshot("slot-shared-key");
+}
+
+#[test]
+fn a_provider_is_switched_off_only_after_saying_who_answers_then() {
+    let mut home = Home::with_providers("loader-switch-off");
+    home.choose("Models");
+    home.choose("Opus");
+    home.choose("+ Choose a model");
+    home.choose("work large");
+    home.choose("+ Add one behind it");
+    home.choose("Your example login");
+    home.press(KeyCode::Esc);
+    home.choose("Haiku");
+    home.choose("+ Choose a model");
+    home.choose("home small");
+    home.press(KeyCode::Esc);
+    home.press(KeyCode::Esc);
+    home.choose("Providers");
+    home.choose("Custom endpoints");
+    home.choose("Switch off");
+    home.assert_snapshot("switch-off");
+    home.enter();
+    assert!(
+        home.drawn().contains("Switch off"),
+        "no is the first answer"
+    );
+}
+
+#[test]
+fn a_model_that_is_gone_is_said_to_be_so_before_the_application_starts() {
+    let mut home = Home::with_providers("loader-gone");
+    home.choose("Models");
+    home.choose("Opus");
+    home.choose("+ Choose a model");
+    home.choose("work large");
+    home.press(KeyCode::Esc);
+    let mut left = endpoints();
+    left["models"] = json!([]);
+    home.listed(PROVIDER, ActionResult::Answered(tree(&left)));
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("work large (not there any more)") || drawn.contains("work/large"),
+        "{drawn}"
+    );
+    home.press(KeyCode::Esc);
+    home.assert_snapshot("home-gone");
+}
+
+#[test]
+fn leaving_a_form_that_is_filled_in_asks_once() {
+    let mut home = Home::with_providers("loader-form-left");
+    home.send(Message::Show(Page::Add));
+    home.choose("Add an endpoint");
+    let page = home.model.depth();
+    home.type_text("work");
+    home.press(KeyCode::Esc);
+    assert_eq!(home.model.depth(), page);
+    assert!(home.drawn().contains("NOT SENT YET"), "{}", home.drawn());
+    home.type_text("s");
+    home.press(KeyCode::Esc);
+    assert_eq!(home.model.depth(), page, "typing on takes the warning back");
+    home.press(KeyCode::Esc);
+    assert_eq!(home.model.depth(), page - 1);
+    home.choose("Add an endpoint");
+    home.press(KeyCode::Esc);
+    assert_eq!(
+        home.model.depth(),
+        page - 1,
+        "an empty form is left at once"
+    );
+}
+
+#[test]
+fn control_and_a_letter_types_nothing_and_a_paste_leaves_control_characters_out() {
+    let mut home = Home::with_providers("loader-control");
+    home.send(Message::Show(Page::Add));
+    home.choose("Add an endpoint");
+    for character in "axv".chars() {
+        let typed = KeyEvent::new(KeyCode::Char(character), KeyModifiers::CONTROL);
+        keys::handle(typed, &home.model, &mut home.cursor);
+    }
+    keys::paste("wo\u{1b}\u{7}rk", &mut home.model, &mut home.cursor);
+    let typed = home
+        .cursor
+        .editing
+        .as_ref()
+        .map(|field| field.buffer.clone());
+    assert_eq!(typed.as_deref(), Some("work"));
+}
+
+#[test]
+fn a_long_list_is_gone_through_by_pages_and_to_its_ends() {
+    let mut home = Home::with_providers("loader-pages");
+    let mut answer = endpoints();
+    answer["models"] = (0..60)
+        .map(|number| json!({"id": format!("m{number}"), "name": format!("model {number}")}))
+        .collect();
+    home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
+    home.choose("Models");
+    home.choose("Opus");
+    home.choose("+ Choose a model");
+    let on = |home: &mut Home, key: KeyCode, label: &str| {
+        home.press(key);
+        let drawn = home.drawn();
+        assert!(
+            drawn.contains(&format!("\u{203a} {label} ")),
+            "{key:?}: {drawn}"
+        );
+    };
+    on(&mut home, KeyCode::End, "model 59");
+    on(&mut home, KeyCode::PageUp, "model 49");
+    on(&mut home, KeyCode::Home, "Your example login");
+    on(&mut home, KeyCode::PageDown, "model 9");
+}
+
+#[test]
+fn an_application_whose_models_are_not_mapped_has_no_page_for_them() {
+    let mut home = Home::with_providers("loader-no-map");
+    assert_eq!(home.model.refusal_of(&Page::Models), None);
+    let mut session = home.model.session().clone();
+    session.loader.as_mut().expect("it is a loader").model_map = None;
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    let why = home.model.refusal_of(&Page::Models).expect("it says why");
+    assert!(
+        why.contains("Example Code") && !home.drawn().contains("Models"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_refused_choice_is_said_without_a_word_of_the_setting() {
+    let mut home = Home::with_providers("loader-refused");
+    let mut session = home.model.session().clone();
+    let front_door = &mut session.plugins[0].config;
+    for setting in &mut front_door.settings {
+        if setting.key == "routes" {
+            setting.shape = Some(tree(
+                &json!({"record": {"list": {"fields": {"provider": "text"}, "required": ["provider"]}}}),
+            ));
+        }
+    }
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.choose("Models");
+    home.choose("Opus");
+    home.choose("+ Choose a model");
+    home.choose("Your example login");
+    let failure = home.model.failure.clone().expect("it is refused");
+    assert!(
+        failure.starts_with("Your choice was not saved: "),
+        "{failure}"
+    );
+    assert!(
+        !failure.contains("config.set") && !failure.contains("routes"),
+        "{failure}"
+    );
+}
+
+#[test]
+fn a_plugin_is_switched_off_and_on_for_its_loader_and_stays_known_meanwhile() {
+    let home = Home::with_providers("loader-switch");
+    let beside = home.model.session().plugins[0].config.clone();
+    let is_off = |home: &Home| {
+        let environment = &home.model.session().install.environment.0;
+        let session = Session::read(&home.client, environment, None).expect("the session is read");
+        let listed = session
+            .plugins
+            .iter()
+            .any(|plugin| plugin.config.plugin == PLUGIN);
+        let off = session.plugin_groups.detected.iter().any(|row| {
+            spisor_interface::model::declared::text(row, "id") == Some(PLUGIN)
+                && spisor_interface::model::declared::is_switched_off(row)
+        });
+        assert_ne!(listed, off, "it is on or known to be off");
+        off
+    };
+    assert!(!is_off(&home));
+    home.client
+        .switch_plugin(&beside, PLUGIN, false)
+        .expect("it is switched off");
+    assert!(is_off(&home));
+    home.client
+        .switch_plugin(&beside, PLUGIN, true)
+        .expect("it is switched on");
+    assert!(!is_off(&home));
+}
+
+const PLACE: &str = "https://a.example/v1";
+
+/// A loader's home whose native plugin really holds one place it may reach, its two models chosen for Opus and Haiku.
+fn home_with_a_place(name: &str) -> Home {
+    let fixture = FixtureHome::lay_out_with_actions(name);
+    let client = client();
+    let environment = fixture.session(&client).install.environment;
+    let mut session =
+        Session::read(&client, &environment.0, Some(LOADER)).expect("the session is read");
+    let native = session.plugins[0].config.clone();
+    let place = tree(&json!([{"id": "work", "url": PLACE}]));
+    client
+        .config_set(&native, "places", &place)
+        .expect("the place is stored");
+    let front_door = fixture_home::manifest();
+    session.plugins.push(SessionPlugin {
+        config: fixture.session(&client).plugins[0].config.clone(),
+        description: tree(&front_door),
+    });
+    session.plugins[0].description = tree(&{
+        let mut manifest = fixture_home::native_manifest();
+        manifest["displayName"] = json!("Places");
+        manifest["capabilities"] = json!({"provides": [CAPABILITY]});
+        manifest["actions"]["list"] =
+            json!({"label": "List", "answers": "items", "call": {"service": "a", "method": "b"}});
+        manifest
+    });
+    session.loader = Some(loader_facts());
+    let mut home = Home::over(fixture, client, session);
+    home.listed(NATIVE_PLUGIN, places("ready"));
+    for (slot, model) in [("Opus", "work large"), ("Haiku", "work fast")] {
+        home.choose("Models");
+        home.choose(slot);
+        home.choose("+ Choose a model");
+        home.choose(model);
+        home.press(KeyCode::Esc);
+        home.press(KeyCode::Esc);
+    }
+    home
+}
+
+fn places(state: &str) -> ActionResult {
+    let models = if state == "ready" {
+        json!([
+            {"id": "work/large", "name": "work large", "item": "work"},
+            {"id": "work/fast", "name": "work fast", "item": "work"}
+        ])
+    } else {
+        json!([])
+    };
+    ActionResult::Answered(tree(&json!({
+        "items": [{"id": "work", "label": "work", "state": state}],
+        "models": models
+    })))
+}
+
+/// Answers the listing `command` asks for.
+fn answer_listing(home: &mut Home, command: Command, result: ActionResult) {
+    let Command::List(requests) = command else {
+        panic!("the plugin is not asked again: {command:?}");
+    };
+    home.send(Message::Listed {
+        plugin: requests[0].run.plugin.clone(),
+        round: requests[0].round,
+        result,
+    });
+}
+
+#[test]
+fn a_removal_names_the_address_and_who_answers_then_and_runs_only_agreed_to() {
+    let mut home = home_with_a_place("loader-remove-asks");
+    home.choose("Accounts");
+    home.choose("work");
+    assert_eq!(home.choose("Remove place"), Command::None, "it asks first");
+    home.assert_snapshot("remove-asks");
+    let request = action_of(home.choose("Yes: Remove place"));
+    assert_eq!(request.approved_reach.as_deref(), Some(PLACE));
+}
+
+#[test]
+fn a_removal_that_was_stopped_says_what_it_did_all_the_same() {
+    let mut home = home_with_a_place("loader-remove-stopped");
+    home.choose("Accounts");
+    home.choose("work");
+    home.choose("Remove place");
+    action_of(home.choose("Yes: Remove place"));
+    let again = home.send(Message::Finished(ActionResult::Cancelled(String::new())));
+    assert_eq!(
+        home.model.notice.as_deref(),
+        Some("Stopped before it finished.")
+    );
+    answer_listing(&mut home, again, places("unused"));
+    let notice = home.model.notice.clone();
+    assert_eq!(
+        notice.as_deref(),
+        Some("work was removed all the same, before the stop.")
+    );
+    let mapping = home.model.mapping.clone().expect("the map is read");
+    assert!(mapping.is_empty(), "its models went with it: {mapping:?}");
+}
+
+#[test]
+fn a_removal_that_changed_nothing_leaves_its_models_chosen() {
+    let mut home = home_with_a_place("loader-remove-none");
+    home.choose("Accounts");
+    home.choose("work");
+    home.choose("Remove place");
+    action_of(home.choose("Yes: Remove place"));
+    let again = home.send(Message::Finished(ActionResult::Failed(
+        "it is held".to_owned(),
+    )));
+    answer_listing(&mut home, again, places("ready"));
+    assert!(
+        !home
+            .model
+            .mapping
+            .clone()
+            .expect("the map is read")
+            .is_empty()
+    );
+    assert_eq!(home.model.failure.as_deref(), Some("it is held"));
 }
 
 #[test]

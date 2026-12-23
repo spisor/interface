@@ -69,6 +69,19 @@ pub fn setting_count(description: &Tree) -> usize {
     }
 }
 
+/// Whether the user switched the plugin of a session's row off.
+pub fn is_switched_off(row: &Tree) -> bool {
+    member(row, "switchedOff") == Some(&Tree::Boolean(true))
+}
+
+/// Whether `description` calls its setting `key` one few users need.
+pub fn is_advanced(description: &Tree, key: &str) -> bool {
+    member(description, "settings")
+        .and_then(|settings| member(settings, key))
+        .and_then(|setting| member(setting, "advanced"))
+        == Some(&Tree::Boolean(true))
+}
+
 /// One thing an action takes: how it is asked for, what helps to answer, and whether it may be left out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
@@ -93,6 +106,10 @@ pub struct Declared {
     /// The states of an item it is offered for, every one when there are none.
     pub states: Vec<String>,
     pub inputs: Vec<Input>,
+    /// Whether it changes a setting of its plugin before its call.
+    pub changes_a_setting: bool,
+    /// Whether that change takes the item out.
+    pub takes_out: bool,
 }
 
 fn input_of(name: &str, declaration: &Tree) -> Input {
@@ -131,6 +148,9 @@ fn action_of(id: &str, action: &Tree) -> Declared {
                 .collect(),
             _ => Vec::new(),
         },
+        changes_a_setting: member(action, "setting").is_some(),
+        takes_out: member(action, "setting")
+            .is_some_and(|setting| member(setting, "remove").is_some()),
     }
 }
 
@@ -188,6 +208,8 @@ pub struct Item {
 pub struct Offered {
     pub id: String,
     pub name: String,
+    /// The one item that serves it, none when any of them can.
+    pub item: Option<String>,
 }
 
 /// What a plugin's listing action answered.
@@ -220,6 +242,7 @@ fn offered(tree: &Tree) -> Option<Offered> {
     let id = owned(tree, "id")?;
     Some(Offered {
         name: owned(tree, "name").unwrap_or_else(|| id.clone()),
+        item: owned(tree, "item"),
         id,
     })
 }

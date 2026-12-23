@@ -52,6 +52,13 @@ pub enum Message {
     InstallProvider {
         plugin: String,
     },
+    /// Asks whether the provider is to be switched off, saying what then answers.
+    SwitchOff {
+        plugin: String,
+    },
+    SwitchOn {
+        plugin: String,
+    },
     /// Leaves the interface for the loader's application, in the same terminal.
     Start,
     /// Leaves the interface.

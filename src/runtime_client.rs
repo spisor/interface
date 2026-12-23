@@ -22,7 +22,7 @@ use read::{
 pub use types::{
     CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, Environment, FieldDeclaration,
     FieldKind, InstallRequest, Installed, ListState, LoaderFacts, ModelMapPlace, Navigation,
-    NavigationEntry, Places, PluginGroups, PluginList, PluginRow, Problem, RunActionAnswer,
+    NavigationEntry, Places, PluginGroups, PluginList, PluginRow, Problem, Reach, RunActionAnswer,
     RunActionRequest, SecretPlaces, SessionAnswer, SessionAnswerPlugin, SettingDeclaration,
     SettingsLayer, SettingsView, Unavailable,
 };
@@ -92,6 +92,7 @@ struct Services {
     places: BoundDefinition,
     install: BoundDefinition,
     processes: BoundDefinition,
+    settings: BoundDefinition,
 }
 
 fn services_of(
@@ -134,14 +135,31 @@ fn services_of(
         places: service("places")?,
         install: service("install")?,
         processes: service("processes")?,
+        settings: service("settings")?,
     })
+}
+
+/// Why a setting was not saved: for the value it was to take, or for something else, such as a file nobody can write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotSaved {
+    pub said: String,
+    pub is_for_the_value: bool,
+}
+
+/// `detail` without the call a refused setting begins with, `config.set("<key>"): `, which tells its user nothing.
+fn without_call(detail: &str) -> &str {
+    detail
+        .strip_prefix("config.set(")
+        .and_then(|rest| rest.split_once("): "))
+        .map_or(detail, |(_, said)| said)
 }
 
 /// A refusal in C's own words, what repairs it on a line of its own; a failure C says nothing of by where it came from.
 fn refused(error: DescribedCallError) -> String {
-    let said = error
-        .detail
-        .unwrap_or_else(|| format!("{} answered {:?}", error.operation, error.status));
+    let said = error.detail.map_or_else(
+        || format!("{} answered {:?}", error.operation, error.status),
+        |detail| without_call(&detail).to_owned(),
+    );
     match error.fix {
         Some(fix) => format!("{said}\nTo do: {fix}"),
         None => said,
@@ -478,9 +496,21 @@ impl RuntimeClient {
     }
 
     /// Writes the plugin's setting at `key` to the layer its declaration names, `Tree::Null` removing it.
-    pub fn config_set(&self, plugin: &ConfigPlugin, key: &str, value: &Tree) -> Result<(), String> {
+    pub fn config_set(
+        &self,
+        plugin: &ConfigPlugin,
+        key: &str,
+        value: &Tree,
+    ) -> Result<(), NotSaved> {
+        let other = |said: String| NotSaved {
+            said,
+            is_for_the_value: false,
+        };
         let inputs = Inputs::from([
-            ("plugin".to_owned(), self.config_plugin_value(plugin)?),
+            (
+                "plugin".to_owned(),
+                self.config_plugin_value(plugin).map_err(other)?,
+            ),
             (
                 "change".to_owned(),
                 Value::Struct(Members::from([
@@ -488,12 +518,47 @@ impl RuntimeClient {
                     ("value", Value::Tree(value.clone())),
                     (
                         "layer",
-                        Value::U32(self.layer_number(SettingsLayer::Default)?),
+                        Value::U32(self.layer_number(SettingsLayer::Default).map_err(other)?),
                     ),
                 ])),
             ),
         ]);
-        RuntimeClient::answered(&self.services.config, "set", &inputs).map(|_| ())
+        match self.services.config.call("set", &inputs) {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                let detail = error.detail.as_deref().unwrap_or_default();
+                Err(NotSaved {
+                    is_for_the_value: without_call(detail) != detail,
+                    said: refused(error),
+                })
+            }
+        }
+    }
+
+    /// Switches the plugin `id` on or off for the host whose home `beside`, any plugin of it, is read in.
+    pub fn switch_plugin(&self, beside: &ConfigPlugin, id: &str, on: bool) -> Result<(), String> {
+        let mut scope = Members::from([
+            ("home", text_value(&beside.home)),
+            ("portable", optional_text_value(beside.portable.as_deref())),
+        ]);
+        if let Some(names) = &beside.names {
+            scope.insert("names", Value::Tree(names.clone()));
+        }
+        let inputs = Inputs::from([
+            ("scope".to_owned(), Value::Struct(scope)),
+            (
+                "change".to_owned(),
+                Value::Struct(Members::from([
+                    ("key", text_value(&format!("plugins.{id}.enabled"))),
+                    ("value", Value::Tree(Tree::Boolean(on))),
+                    (
+                        "layer",
+                        Value::U32(self.layer_number(SettingsLayer::Application)?),
+                    ),
+                ])),
+            ),
+        ]);
+        RuntimeClient::answered(&self.services.settings, "set", &inputs).map(|_| ())
     }
 
     /// Every place, resolved from `environment` as a host given it and no home would.
@@ -631,29 +696,49 @@ impl RuntimeClient {
         }
     }
 
+    fn run_action_members(request: &RunActionRequest) -> Result<Members, String> {
+        let input = request
+            .input
+            .to_json()
+            .map_err(|refused| refused.to_string())?;
+        Ok(Members::from([
+            ("cache", text_value(&request.cache)),
+            ("state", text_value(&request.state)),
+            ("environment", variables_value(&request.environment.0)),
+            ("loader_id", text_value(&request.loader)),
+            ("plugin", text_value(&request.plugin)),
+            ("action", text_value(&request.action)),
+            ("input", text_value(&input)),
+            (
+                "approved_reach",
+                optional_text_value(request.approved_reach.as_deref()),
+            ),
+        ]))
+    }
+
+    /// What the request's run would change of what its plugin may reach, none when nothing; it runs nothing.
+    pub fn action_reach(&self, request: &RunActionRequest) -> Result<Option<Reach>, String> {
+        let answer = RuntimeClient::struct_answer(
+            &self.services.processes,
+            "action_reach",
+            &argument(RuntimeClient::run_action_members(request)?),
+        )?;
+        let adds = flag(&answer, "adds")?;
+        Ok(optional_text(&answer, "reach").map(|places| Reach { places, adds }))
+    }
+
     /// Runs the request's action as a child process C starts, waiting until it exits or `cancel` stops it.
     pub fn run_action(
         &self,
         request: &RunActionRequest,
         cancel: &Cancel,
     ) -> Result<RunActionAnswer, String> {
-        let input = request
-            .input
-            .to_json()
-            .map_err(|refused| refused.to_string())?;
+        let mut members = RuntimeClient::run_action_members(request)?;
+        members.insert("cancel", Value::Handle(cancel.handle.clone()));
         let answer = RuntimeClient::struct_answer(
             &self.services.processes,
             "run_action",
-            &argument(Members::from([
-                ("cache", text_value(&request.cache)),
-                ("state", text_value(&request.state)),
-                ("environment", variables_value(&request.environment.0)),
-                ("loader_id", text_value(&request.loader)),
-                ("plugin", text_value(&request.plugin)),
-                ("action", text_value(&request.action)),
-                ("input", text_value(&input)),
-                ("cancel", Value::Handle(cancel.handle.clone())),
-            ])),
+            &argument(members),
         )?;
         let exit_code = match answer.get("exit_code") {
             Some(Value::I64(code)) => *code,

@@ -515,6 +515,7 @@ fn loader_home(home: &FixtureHome, client: &RuntimeClient) -> Model {
         model_map: None,
         slots: Vec::new(),
         own_login: None,
+        is_shortened: true,
     });
     let mut manifest = fixture_home::manifest();
     manifest["displayName"] = serde_json::json!("Example accounts");

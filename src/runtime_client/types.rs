@@ -235,6 +235,8 @@ pub struct LoaderFacts {
     pub slots: Vec<String>,
     /// What the application's own login is called, none when a map cannot name it.
     pub own_login: Option<String>,
+    /// Whether a conversation on that login is shortened for a model that stands beside it.
+    pub is_shortened: bool,
 }
 
 /// An item an install could not install, and why.
@@ -279,6 +281,15 @@ pub struct RunActionRequest {
     pub plugin: String,
     pub action: String,
     pub input: Tree,
+    /// What the user agreed to have changed of what the plugin may reach, as [`Reach`] names it.
+    pub approved_reach: Option<String>,
+}
+
+/// What an action's run changes of what its plugin may reach: the addresses, and whether it adds or takes them out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    pub places: String,
+    pub adds: bool,
 }
 
 /// How an action's run ended, as processes' run_action answers it: `failure` is none exactly when it exited 0,
@@ -308,6 +319,7 @@ mod tests {
             plugin: "plugin".to_owned(),
             action: "action".to_owned(),
             input: Tree::Null,
+            approved_reach: None,
         };
         let shown = format!("{request:?}");
         assert!(

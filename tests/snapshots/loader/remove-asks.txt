@@ -1,0 +1,24 @@
+┌ Example Code / Places / work ────────────────────────────────────────────────┐
+│                                                                              │
+│  Remove place?                                                               │
+│  Places may then no longer reach https://a.example/v1.                       │
+│  It is used for Opus and Haiku, and is taken out there too.                  │
+│  Opus and Haiku: the requests are refused then.                              │
+│                                                                              │
+│› No, leave it                                                                │
+│  Yes: Remove place                                                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc no

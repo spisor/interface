@@ -27,6 +27,7 @@ pub fn hints(model: &Model, cursor: &Cursor) -> &'static str {
     let busy = model.pending.is_some();
     match &model.screen {
         Screen::Form(_) if busy => return "ctrl+s stop  esc back",
+        Screen::Form(_) if cursor.warned => return "NOT SENT YET:  esc drop what you typed",
         Screen::Form(form) => return form_hints(form, cursor),
         _ => {}
     }
@@ -75,11 +76,18 @@ fn row_count(model: &Model) -> usize {
     }
 }
 
+/// How many rows Page Up and Page Down go over.
+const ROWS_OF_A_PAGE: usize = 10;
+
 fn moved(cursor: &mut Cursor, model: &Model, key: KeyCode) -> bool {
     let last = row_count(model).saturating_sub(1);
     match key {
         KeyCode::Up | KeyCode::Char('k') => cursor.selected = cursor.selected.saturating_sub(1),
         KeyCode::Down | KeyCode::Char('j') => cursor.selected = (cursor.selected + 1).min(last),
+        KeyCode::PageUp => cursor.selected = cursor.selected.saturating_sub(ROWS_OF_A_PAGE),
+        KeyCode::PageDown => cursor.selected = (cursor.selected + ROWS_OF_A_PAGE).min(last),
+        KeyCode::Home => cursor.selected = 0,
+        KeyCode::End => cursor.selected = last,
         _ => return false,
     }
     true
@@ -122,14 +130,6 @@ fn while_editing(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
     };
     match key.code {
         KeyCode::Esc => cursor.editing = None,
-        KeyCode::Backspace => {
-            editing.buffer.pop();
-            editing.problem = None;
-        }
-        KeyCode::Char(character) => {
-            editing.buffer.push(character);
-            editing.problem = None;
-        }
         KeyCode::Enter => {
             let Screen::Settings { fields, .. } = &model.screen else {
                 cursor.editing = None;
@@ -152,21 +152,58 @@ fn while_editing(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
                 Err(why) => editing.problem = Some(why),
             }
         }
-        _ => {}
+        _ => change_text(key, editing),
     }
     Outcome::Nothing
 }
 
-/// What was pasted, put into the field being typed as one line, since no field takes more.
-pub fn paste(text: &str, cursor: &mut Cursor) {
-    if let Some(editing) = cursor.editing.as_mut() {
-        editing.buffer.extend(
-            text.trim()
-                .chars()
-                .filter(|character| !character.is_control()),
-        );
-        editing.problem = None;
+/// Changes the text being typed, or where its caret stands, as every text field does.
+fn change_text(key: KeyEvent, editing: &mut Editing) {
+    match key.code {
+        KeyCode::Backspace => editing.delete_before(),
+        KeyCode::Delete => editing.delete_behind(),
+        KeyCode::Left => editing.move_left(),
+        KeyCode::Right => editing.move_right(),
+        KeyCode::Home => editing.move_to_start(),
+        KeyCode::End => editing.move_to_end(),
+        KeyCode::Char(character) if types_a_character(&key) => {
+            editing.insert(character.encode_utf8(&mut [0; 4]));
+        }
+        _ => {}
     }
+}
+
+/// Whether `key` types its character: Control with Alt is how a Windows console tells of AltGr, which types @ or \ on
+/// many keyboards.
+pub fn types_a_character(key: &KeyEvent) -> bool {
+    !key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT)
+}
+
+const SEVERAL_LINES: &str =
+    "What you pasted has several lines, and this takes one. Nothing of it was put in.";
+const NO_FIELD: &str = "What you pasted was left out: only a field takes it.";
+
+/// Puts what was pasted into the field being typed, as one line, and says so where it cannot.
+pub fn paste(text: &str, model: &mut Model, cursor: &mut Cursor) {
+    let line = text.trim_matches(['\r', '\n']);
+    if line.trim().is_empty() {
+        return;
+    }
+    let Some(editing) = cursor.editing.as_mut().filter(|_| model.pending.is_none()) else {
+        model.notice = Some(NO_FIELD.to_owned());
+        return;
+    };
+    if line.contains(['\r', '\n']) {
+        editing.problem = Some(SEVERAL_LINES.to_owned());
+        return;
+    }
+    let is_whole_value = editing.buffer.is_empty();
+    let line = if is_whole_value { line.trim() } else { line };
+    let text: String = line
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    editing.insert(&text);
 }
 
 fn on_a_page(key: KeyCode, page: &Shown, model: &Model, cursor: &mut Cursor) -> Outcome {
@@ -178,6 +215,14 @@ fn on_a_page(key: KeyCode, page: &Shown, model: &Model, cursor: &mut Cursor) -> 
     match key {
         KeyCode::Up | KeyCode::Char('k') => cursor.selected = page.moved(cursor.selected, false),
         KeyCode::Down | KeyCode::Char('j') => cursor.selected = page.moved(cursor.selected, true),
+        KeyCode::PageUp | KeyCode::PageDown => {
+            let down = key == KeyCode::PageDown;
+            for _ in 0..ROWS_OF_A_PAGE {
+                cursor.selected = page.moved(cursor.selected, down);
+            }
+        }
+        KeyCode::Home => cursor.selected = page.settled(0),
+        KeyCode::End => cursor.selected = page.settled(page.rows.len()),
         KeyCode::Char('q') | KeyCode::Esc if at_home => return Outcome::Quit,
         KeyCode::Esc => return Outcome::Send(Message::Back),
         KeyCode::Char('r') if refreshes => return Outcome::Send(Message::Refresh),
@@ -225,14 +270,28 @@ fn leave_field(form: &Form, to: usize, model: &Model, cursor: &mut Cursor) -> Ou
     kept
 }
 
+/// Whether the user gave the form anything that leaving it drops.
+fn holds_something(form: &Form, cursor: &Cursor) -> bool {
+    let is_typed = cursor
+        .editing
+        .as_ref()
+        .is_some_and(|editing| !editing.buffer.is_empty());
+    is_typed || form.fields.iter().any(|field| field.edited)
+}
+
 fn on_a_form(key: KeyEvent, form: &Form, model: &Model, cursor: &mut Cursor) -> Outcome {
-    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let is_command = !types_a_character(&key);
+    let was_warned = std::mem::take(&mut cursor.warned);
     match key.code {
+        KeyCode::Esc if !was_warned && holds_something(form, cursor) => {
+            cursor.warned = true;
+            return Outcome::Nothing;
+        }
         KeyCode::Esc => return Outcome::Send(Message::Back),
-        KeyCode::Char('s') if control && model.pending.is_some() => {
+        KeyCode::Char('s') if is_command && model.pending.is_some() => {
             return Outcome::Send(Message::Cancel);
         }
-        KeyCode::Char('o') if control => {
+        KeyCode::Char('o') if is_command => {
             return form
                 .asked
                 .as_ref()
@@ -257,15 +316,14 @@ fn on_a_form(key: KeyEvent, form: &Form, model: &Model, cursor: &mut Cursor) -> 
         }
         _ => {}
     }
-    if let Some(editing) = cursor.editing.as_mut() {
-        match key.code {
-            KeyCode::Backspace => {
-                editing.buffer.pop();
-            }
-            KeyCode::Char(character) if !control => editing.buffer.push(character),
-            _ => return Outcome::Nothing,
+    if let Some(field) = form.fields.get(cursor.selected)
+        && let Some(editing) = cursor.editing.as_mut()
+    {
+        let is_hidden = field.declaration.kind == FieldKind::Secret;
+        let is_changed = matches!(key.code, KeyCode::Backspace | KeyCode::Char(_));
+        if !is_hidden || is_changed {
+            change_text(key, editing);
         }
-        editing.problem = None;
     }
     Outcome::Nothing
 }
@@ -276,7 +334,7 @@ fn leaves_edits(fields: &[Field], cursor: &mut Cursor) -> bool {
 
 /// What `key` asks of `model` on its screen, moving `cursor` itself where the key only moves it.
 pub fn handle(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
-    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+    if !types_a_character(&key) && key.code == KeyCode::Char('c') {
         return Outcome::Quit;
     }
     if let Screen::Form(form) = &model.screen {

@@ -107,14 +107,36 @@ impl Mapping {
         self.slots.iter().all(|(_, chain)| chain.is_empty())
     }
 
-    /// The target that answers a slot nothing is chosen for: the first one of `default`'s chain, else of the first of
-    /// `slots` with one, else of any other.
-    pub fn stand_in(&self, slots: &[String]) -> Option<&Target> {
+    /// The target that answers a slot nothing is chosen for: the first one that `is_there` of `default`'s chain, else of
+    /// the first of `slots` with one, else of any other. The application's own login stands in only from the front of its
+    /// chain, since behind a provider it is that slot's alone.
+    pub fn stand_in(
+        &self,
+        slots: &[String],
+        is_there: impl Fn(&Target) -> bool,
+    ) -> Option<&Target> {
         std::iter::once(DEFAULT_SLOT)
             .chain(slots.iter().map(String::as_str))
             .map(|slot| self.chain(slot))
             .chain(self.slots.iter().map(|(_, chain)| chain.as_slice()))
-            .find_map(<[Target]>::first)
+            .find_map(|chain| {
+                let leads = chain.first() == Some(&Target::OwnLogin);
+                chain
+                    .iter()
+                    .find(|target| is_there(target) && (leads || **target != Target::OwnLogin))
+            })
+    }
+
+    pub fn targets(&self) -> impl Iterator<Item = &Target> {
+        self.slots.iter().flat_map(|(_, chain)| chain)
+    }
+
+    /// Takes every one of `gone` out of each chain, and each slot out whose chain is then empty.
+    pub fn drop_targets(&mut self, gone: &[Target]) {
+        for (_, chain) in &mut self.slots {
+            chain.retain(|target| !gone.contains(target));
+        }
+        self.slots.retain(|(_, chain)| !chain.is_empty());
     }
 
     /// Puts `target` at `position` of `slot`'s chain, in the place of the one there, or at its end.
@@ -192,16 +214,16 @@ mod tests {
     fn the_own_login_is_stored_by_its_member_alone_and_stands_in_only_from_the_front() {
         let slots = ["opus".to_owned(), "haiku".to_owned()];
         let mut mapping = Mapping::default();
-        assert_eq!(mapping.stand_in(&slots), None);
+        assert_eq!(mapping.stand_in(&slots, |_| true), None);
         mapping.choose("haiku", 0, target("a"));
         mapping.choose("haiku", 1, Target::OwnLogin);
         let stored = mapping.to_tree();
         assert_eq!(Mapping::read(Some(&stored)), Ok(mapping.clone()));
-        assert_eq!(mapping.stand_in(&slots), Some(&target("a")));
+        assert_eq!(mapping.stand_in(&slots, |_| true), Some(&target("a")));
         mapping.choose("opus", 0, Target::OwnLogin);
-        assert_eq!(mapping.stand_in(&slots), Some(&Target::OwnLogin));
+        assert_eq!(mapping.stand_in(&slots, |_| true), Some(&Target::OwnLogin));
         mapping.choose("default", 0, target("b"));
-        assert_eq!(mapping.stand_in(&slots), Some(&target("b")));
+        assert_eq!(mapping.stand_in(&slots, |_| true), Some(&target("b")));
         let entry = Tree::Record(vec![("ownLogin".to_owned(), Tree::Boolean(false))]);
         let stored = Tree::Record(vec![("opus".to_owned(), Tree::List(vec![entry]))]);
         assert!(Mapping::read(Some(&stored)).is_err());

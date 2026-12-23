@@ -1,5 +1,6 @@
 //! The program's model: the screen state and its messages, built from runtime's answers, with no drawing type in it.
 
+mod answering;
 pub mod declared;
 mod loader;
 pub mod mapping;
@@ -17,6 +18,7 @@ use crate::runtime_client::{
     RuntimeClient,
 };
 
+pub use answering::{Answering, Gone};
 pub use loader::{Chosen, Confirmation, Form, Listing, OWN_LOGIN_ITEM, Page};
 pub use message::{Command, ListRequest, Message};
 pub use screen::{ActionResult, Field, FieldValue, Redacted, Screen};
@@ -60,6 +62,9 @@ pub struct Session {
 /// Everything under the user's ui settings but its plugins, as navigation answers it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preferences(pub Tree);
+
+/// What a refresh says until every plugin asked has answered.
+const CHECKING: &str = "Checking again...";
 
 /// Long work in flight, which [`Message::Finished`] or [`Message::Installed`] ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +116,8 @@ pub struct Model {
     trail: Vec<Screen>,
     /// Work a failed message still asks for.
     after_failure: Option<Command>,
+    /// An item being taken out of its plugin's settings, until the plugin's next listing tells whether it is.
+    leaving: Option<loader::Leaving>,
     session: Session,
     json: JsonReader,
 }
@@ -134,6 +141,7 @@ impl Model {
             can_start: false,
             trail: Vec::new(),
             after_failure: None,
+            leaving: None,
             session,
             json: client.json_reader(),
         };
@@ -237,18 +245,20 @@ impl Model {
                 plugin,
                 round,
                 result,
-            } => return self.take_listing(&plugin, round, result),
+            } => return self.take_listing(&plugin, round, result, client),
             Message::Act {
                 plugin,
                 action,
                 item,
-            } => self.act(&plugin, &action, item),
+            } => self.act(&plugin, &action, item, client),
             Message::Refresh => {
-                self.notice = Some("Checking again...".to_owned());
+                self.notice = Some(CHECKING.to_owned());
                 Ok(self.list_all())
             }
-            Message::Confirmed => self.confirmed(),
-            Message::Submit => self.submit(),
+            Message::Confirmed => self.confirmed(client),
+            Message::Submit => self.submit(client),
+            Message::SwitchOff { plugin } => self.ask_to_switch_off(&plugin),
+            Message::SwitchOn { plugin } => self.switch(client, &plugin, true),
             Message::Choose(target) => self.choose(client, target),
             Message::TakeOut => self.take_out(client),
             Message::InstallProvider { plugin } => self.install_provider(&plugin),
@@ -313,7 +323,7 @@ impl Model {
     fn settings_screen(&self, plugin: &str, client: &RuntimeClient) -> Result<Screen, String> {
         let session_plugin = self.plugin(plugin)?;
         let view = client.settings_view(&session_plugin.description)?;
-        let fields = view
+        let mut fields = view
             .fields
             .into_iter()
             .map(|declaration| {
@@ -323,12 +333,14 @@ impl Model {
                     FieldValue::Plain(client.config_get(&session_plugin.config, &declaration.key)?)
                 };
                 Ok(Field {
+                    advanced: declared::is_advanced(&session_plugin.description, &declaration.key),
                     declaration,
                     value,
                     edited: false,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        fields.sort_by_key(|field| field.advanced);
         Ok(Screen::Settings {
             plugin: plugin.to_owned(),
             title: view.title,
@@ -396,6 +408,7 @@ impl Model {
             plugin: plugin.clone(),
             action: action.clone(),
             input: Tree::Record(Vec::new()),
+            approved_reach: None,
         }))
     }
 
@@ -470,8 +483,7 @@ impl Model {
         };
         let plugin = plugin.clone();
         self.pending = None;
-        self.session = session;
-        self.navigate(client)?;
+        self.take_session(session, client)?;
         if let Screen::Plugins { title, rows } = &mut self.screen {
             let list = client.plugin_list(&self.session.plugin_groups)?;
             *title = list.title;
@@ -518,7 +530,10 @@ fn save_field(
             return Ok(());
         }
     };
-    client.config_set(config, key, &value)?;
+    client.config_set(config, key, &value).map_err(|refused| {
+        let label = field.declaration.label.as_ref().unwrap_or(key);
+        format!("{label} was not saved: {}", refused.said)
+    })?;
     field.value = match field.value {
         FieldValue::Plain(_) => FieldValue::Plain(client.config_get(config, key)?),
         _ if value == Tree::Null => FieldValue::SecretRemoved,

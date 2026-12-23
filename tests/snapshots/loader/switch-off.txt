@@ -1,0 +1,24 @@
+┌ Example Code / Custom endpoints ─────────────────────────────────────────────┐
+│                                                                              │
+│  Switch Custom endpoints off?                                                │
+│  It is used for Opus and Haiku.                                              │
+│  Opus: Your example login answers then.                                      │
+│  Haiku: the requests are refused then.                                       │
+│  Example Code windows already open keep it until all of them are closed.     │
+│                                                                              │
+│› No, leave it                                                                │
+│  Yes: Switch it off                                                          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc no

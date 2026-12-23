@@ -12,11 +12,11 @@ use crate::components::Component;
 use crate::model::{ActionResult, Field, FieldValue, Form, Model, Screen};
 use crate::pages::{Row, Shown, form_lead, shown as shown_page, under_way};
 use crate::presentation::{
-    ACTION_LABEL, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, Editing, FAILED, NO_PLUGIN_LISTED,
-    NO_SETTINGS, NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, SECRET_MASK,
-    STATE_LABEL, UNAVAILABLE, UNSAVED, action_running, current_value, entry_kind_name, entry_title,
-    field_kind_name, field_label, field_value, navigation_rows, nothing_enabled, shown, state_name,
-    title_of,
+    ACTION_LABEL, ADVANCED, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, Editing, FAILED,
+    NO_PLUGIN_LISTED, NO_SETTINGS, NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT,
+    RUNNING, SECRET_MASK, STATE_LABEL, UNAVAILABLE, UNSAVED, action_running, current_value,
+    entry_kind_name, entry_title, field_kind_name, field_label, field_value, navigation_rows,
+    nothing_enabled, shown, starts_the_advanced, state_name, title_of,
 };
 use crate::runtime_client::{FieldKind, PluginRow, Problem};
 use crate::theme::{ColourDepth, Role, Theme};
@@ -24,6 +24,7 @@ use crate::theme::{ColourDepth, Role, Theme};
 const SELECTED_MARKER: &str = "\u{203a} ";
 const UNSELECTED_MARKER: &str = "  ";
 const EDITING_CARET: &str = "_";
+const CARET_WITHIN: &str = "\u{2502}";
 /// The columns below which a row's second part stands under its first instead of beside it.
 const NARROW: usize = 56;
 const LABEL_COLUMN: usize = 28;
@@ -236,6 +237,18 @@ fn problem_lines(painter: &Painter, problems: &[Problem]) -> Vec<Line<'static>> 
     lines
 }
 
+/// What is typed with the caret in its place, as much of it on both sides as `width` holds.
+fn typed_text(editing: &Editing, width: usize) -> String {
+    let (before, behind) = editing.around_the_caret();
+    let room = width.saturating_sub(1);
+    if behind.is_empty() {
+        return cut_start(before, room) + EDITING_CARET;
+    }
+    let behind = cut(behind, room.saturating_sub(width_of(before)).max(room / 2));
+    let before = cut_start(before, room.saturating_sub(width_of(&behind)));
+    before + CARET_WITHIN + &behind
+}
+
 fn field_value_spans(
     painter: &Painter,
     field: &Field,
@@ -245,11 +258,11 @@ fn field_value_spans(
     let secret = field.declaration.kind == FieldKind::Secret;
     if let Some(editing) = editing {
         let typed = if secret {
-            SECRET_MASK.to_owned()
+            SECRET_MASK.to_owned() + EDITING_CARET
         } else {
-            cut_start(&editing.buffer, width.saturating_sub(1))
+            typed_text(editing, width)
         };
-        let mut spans = vec![painter.span(typed + EDITING_CARET, Component::Field)];
+        let mut spans = vec![painter.span(typed, Component::Field)];
         if let Some(problem) = &editing.problem {
             spans.push(painter.span(format!("  {problem}"), Component::Error));
         }
@@ -355,6 +368,10 @@ fn settings_lines(painter: &Painter, fields: &[Field], cursor: &Cursor, width: u
         return lines;
     }
     for (index, field) in fields.iter().enumerate() {
+        if starts_the_advanced(fields, index) {
+            lines.lines.push(Line::default());
+            lines.told(painter, ADVANCED, Component::Section, width);
+        }
         let editing = cursor
             .editing
             .as_ref()
@@ -415,7 +432,7 @@ fn page_row(painter: &Painter, lines: &mut Lines, selected: bool, row: &Row, wid
     }
     if let Some(more) = &row.more {
         values.extend(
-            wrapped(&format!("To do: {more}"), room)
+            wrapped(more, room)
                 .into_iter()
                 .map(|line| vec![painter.muted(line, Role::Background)]),
         );
@@ -511,11 +528,11 @@ fn form_value_spans(
     }
     if let Some(editing) = editing {
         let typed = match (field.declaration.kind, editing.buffer.is_empty()) {
-            (_, true) => String::new(),
-            (FieldKind::Secret, false) => SECRET_MASK.to_owned(),
-            _ => cut_start(&editing.buffer, room.saturating_sub(1)),
+            (_, true) => EDITING_CARET.to_owned(),
+            (FieldKind::Secret, false) => SECRET_MASK.to_owned() + EDITING_CARET,
+            _ => typed_text(editing, room),
         };
-        return vec![painter.span(typed + EDITING_CARET, Component::Field)];
+        return vec![painter.span(typed, Component::Field)];
     }
     match &field.value {
         FieldValue::SecretEdited(_) => vec![painter.span(SECRET_MASK, Component::Field)],

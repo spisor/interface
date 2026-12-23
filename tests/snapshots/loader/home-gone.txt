@@ -1,0 +1,24 @@
+┌ Example Code ────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│  Requests for Opus and Haiku are refused now: the chosen model is not there  │
+│  any more. Choose a model or "Your example login" under Models.              │
+│                                                                              │
+│  Start Example Code                                                          │
+│  Providers                   2 on, 1 needs attention                         │
+│  Accounts                    4, 1 limited until 14:30                        │
+│› Models                      one is not there any more                       │
+│  Settings                                                                    │
+│  Leave                                                                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  q leave

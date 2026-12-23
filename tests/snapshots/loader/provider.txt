@@ -6,8 +6,8 @@
 │                              To do: Set a new key                            │
 │  lab                         paused                                          │
 │  Add an endpoint                                                             │
-│                                                                              │
-│                                                                              │
+│  Switch off                  Example Code windows already open keep it until │
+│                              all of them are closed.                         │
 │                                                                              │
 │                                                                              │
 │                                                                              │

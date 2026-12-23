@@ -34,6 +34,8 @@ pub struct Field {
     pub declaration: FieldDeclaration,
     pub value: FieldValue,
     pub edited: bool,
+    /// Whether few users need it, so it stands below the others.
+    pub advanced: bool,
 }
 
 /// How a declared action's run ended; a cancelled one with what C said of its stop.

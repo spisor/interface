@@ -79,6 +79,7 @@ fn loader_of(answer: &Members) -> Result<Option<LoaderFacts>, String> {
             }),
         slots: texts(loader, "slots")?,
         own_login: optional_text(loader, "own_login"),
+        is_shortened: flag(loader, "is_shortened")?,
     }))
 }
 

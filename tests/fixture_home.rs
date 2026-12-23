@@ -37,6 +37,8 @@ pub const NATIVE_PLUGIN: &str = "fixture-native";
 pub const FAILING_ACTION: &str = "fail";
 pub const GARBAGE_ACTION: &str = "garbage";
 pub const HANG_ACTION: &str = "hang";
+/// Takes a place out of the plugin's access setting and then hangs, as a removal its user stops.
+pub const REMOVE_ACTION: &str = "remove";
 pub const FAILURE: &str = "the fixture's action failed";
 
 pub fn weivel() -> WeivelLibraries {
@@ -122,8 +124,29 @@ pub fn native_manifest() -> serde_json::Value {
             ACTION: action("Greet", ACTION),
             FAILING_ACTION: action("Fail", FAILING_ACTION),
             GARBAGE_ACTION: action("Garbage", GARBAGE_ACTION),
-            HANG_ACTION: action("Hang", HANG_ACTION)
-        }
+            HANG_ACTION: action("Hang", HANG_ACTION),
+            REMOVE_ACTION: {
+                "label": "Remove place",
+                "call": {"service": "fixture.native", "method": HANG_ACTION},
+                "item": "place",
+                "inputs": {"place": {"type": "text"}},
+                "setting": {"key": "places", "remove": {"id": "place"}}
+            }
+        },
+        "settings": {
+            "places": {
+                "type": "structured",
+                "layer": "portable",
+                "shape": {"list": {"fields": {"id": "text", "url": "text"}, "required": ["id"]}}
+            }
+        },
+        "access": [{
+            "kind": "network",
+            "mode": "connect",
+            "target": "setting:places",
+            "member": "url",
+            "why": "the places it reaches"
+        }]
     })
 }
 

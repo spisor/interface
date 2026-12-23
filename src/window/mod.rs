@@ -297,6 +297,13 @@ pub fn run(request: &UiRequest) -> Result<(), String> {
     let client = RuntimeClient::open_with(&request.runtime_library, &weivel)?;
     let session = Session::read(&client, &environment.0, request.loader.as_deref())?;
     let mut model = Model::open(&client, session)?;
+    if let Some(why) = request
+        .screen
+        .as_ref()
+        .and_then(|page| model.refusal_of(page))
+    {
+        return Err(why);
+    }
     if let Some(page) = request.screen.clone() {
         model.open_on(page, &client);
     }
