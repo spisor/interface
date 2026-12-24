@@ -568,8 +568,27 @@ fn pick_row(offered: &Pickable) -> Row {
     }
 }
 
+/// The lists of what is ready to pick that could not be read.
+fn unread_lists(model: &Model) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for plugin in model.providers() {
+        for action in actions(&plugin.description) {
+            if let Some(problem) = action.ready_problem {
+                let name = plugin_name(&plugin.description);
+                rows.push(Row::told(
+                    format!("The list of {name} is missing"),
+                    problem,
+                    Role::WarningText,
+                ));
+            }
+        }
+    }
+    rows
+}
+
 fn add(model: &Model) -> Shown {
     let mut rows: Vec<Row> = model.pickable().iter().map(pick_row).collect();
+    rows.extend(unread_lists(model));
     let picks = rows.len();
     for plugin in model.providers() {
         let name = plugin_name(&plugin.description);

@@ -162,6 +162,8 @@ pub struct Declared {
     /// The input that names the item that change adds.
     pub named_by: Option<String>,
     pub ready: Vec<Ready>,
+    /// Why nothing is ready though the plugin has a list of it.
+    pub ready_problem: Option<String>,
     /// The input that takes the id of the entry picked of them.
     pub ready_input: Option<String>,
 }
@@ -265,6 +267,7 @@ fn action_of(id: &str, action: &Tree) -> Declared {
                 .filter_map(ready_of)
                 .collect()
         }),
+        ready_problem: member(action, "ready").and_then(|ready| owned(ready, "problem")),
         ready_input: member(action, "ready").and_then(|ready| owned(ready, "input")),
     }
 }
