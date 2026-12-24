@@ -947,6 +947,7 @@ impl Model {
 
     /// Reads the map anew as the front door's setting holds it.
     pub(super) fn read_mapping(&mut self, client: &RuntimeClient) {
+        self.missing_choice = None;
         let Some(place) = self.model_map_place().cloned() else {
             return;
         };
@@ -954,7 +955,6 @@ impl Model {
             self.mapping = Err(problem);
             return;
         }
-        self.is_choice_missing = false;
         let Some(front_door) = self.plugin_named(&place.front_door) else {
             self.mapping = Err(format!("{} is not on", place.front_door));
             return;
@@ -964,8 +964,8 @@ impl Model {
             .config_get(&front_door, &place.setting)
             .and_then(|stored| Mapping::read(stored.as_ref()));
         if self.mapping.as_ref().is_ok_and(Mapping::is_empty) {
-            match client.are_models_noted(&front_door) {
-                Ok(are_noted) => self.is_choice_missing = are_noted,
+            match client.config_note(&front_door, &place.setting) {
+                Ok(told) => self.missing_choice = told,
                 Err(why) => self.mapping = Err(why),
             }
         }
@@ -986,13 +986,6 @@ impl Model {
         let plugin = self
             .plugin_named(&place.front_door)
             .ok_or_else(|| format!("{} is not on", place.front_door))?;
-        let is_any_chosen = !mapping.is_empty();
-        let unsaved = |why: String| format!("Your choice was not saved: {why}.");
-        if !is_any_chosen {
-            client
-                .note_models_chosen(&plugin.config, false)
-                .map_err(unsaved)?;
-        }
         client
             .config_set(&plugin.config, &place.setting, &mapping.to_tree())
             .map_err(|refused| {
@@ -1001,17 +994,8 @@ impl Model {
                 } else {
                     refused.said
                 };
-                unsaved(why)
+                format!("Your choice was not saved: {why}.")
             })?;
-        if is_any_chosen {
-            client
-                .note_models_chosen(&plugin.config, true)
-                .map_err(|why| {
-                    format!(
-                        "Your choice was saved, but not noted, so it could be lost unseen: {why}."
-                    )
-                })?;
-        }
         self.read_mapping(client);
         self.mapping.clone().map(|_| ())
     }

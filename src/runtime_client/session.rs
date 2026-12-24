@@ -129,6 +129,7 @@ impl RuntimeClient {
                 .collect::<Result<Vec<_>, String>>()?,
             places,
             access: tree(config, "access"),
+            model_map: optional_text(config, "model_map"),
         })
     }
 

@@ -342,12 +342,8 @@ fn unanswered(model: &Model) -> Option<String> {
         return None;
     }
     if model.is_waiting_for_choice() {
-        let or_login = start_with_own_login(model)
-            .map_or_else(String::new, |label| format!(", or pick \"{label}\""));
-        return Some(format!(
-            "The models you chose are missing from your settings, so nothing is sent. Choose them again under \
-             Models{or_login}."
-        ));
+        let why = model.missing_choice.as_deref().unwrap_or_default();
+        return Some(format!("Nothing is sent: {why}."));
     }
     let refused = slots_where(model, None, |answering| *answering == Answering::Nobody)?;
     let why = match &model.mapping {

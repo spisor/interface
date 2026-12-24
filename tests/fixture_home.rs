@@ -461,6 +461,7 @@ impl FixtureHome {
                 settings,
                 places: Some(places.secrets.clone()),
                 access: None,
+                model_map: Some("routes".to_owned()),
             },
             description: tree(&manifest),
         }
