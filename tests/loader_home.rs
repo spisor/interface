@@ -1394,6 +1394,27 @@ fn a_service_that_was_added_leads_to_its_own_page() {
     assert!(home.drawn().contains("Key saved"), "{}", home.drawn());
 }
 
+#[test]
+fn a_list_of_services_that_cannot_be_read_is_said_where_one_is_picked() {
+    let mut manifest = ready_manifest();
+    manifest["actions"]["add"]["ready"] = json!({
+        "file": "services.json", "input": "f-service",
+        "problem": "the file services.json cannot be read"
+    });
+    let mut home = Home::lay_out("loader-ready-broken", &[manifest]);
+    home.listed(
+        PROVIDER,
+        ActionResult::Answered(tree(&json!({"items": []}))),
+    );
+    home.send(Message::Show(Page::Add));
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("the file services.json cannot be read"),
+        "{drawn}"
+    );
+    assert!(drawn.contains("Add an endpoint"), "{drawn}");
+}
+
 /// What a catalog says of the provider while it is not on.
 fn ready_row() -> Value {
     json!({
