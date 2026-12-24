@@ -1294,8 +1294,14 @@ fn a_service_is_picked_and_asks_for_its_key_alone_and_then_which_models() {
         input_of(&second, "d-models"),
         Some(&tree(&json!([{"id": "large", "context": 64000}])))
     );
-    home.send(Message::Finished(ActionResult::Answered(Tree::Null)));
-    assert_eq!(home.model.notice.as_deref(), Some("Quark: done"));
+    home.send(Message::Finished(ActionResult::Answered(tree(&json!({
+        "endpoint": "quark",
+        "said": "The key is not checked yet."
+    })))));
+    assert_eq!(
+        home.model.notice.as_deref(),
+        Some("Quark: done. The key is not checked yet.")
+    );
     assert!(home.drawn().contains("What do you want to add?"));
     assert!(!format!("{:?}", home.model).contains(SECRET_TEXT));
 }
