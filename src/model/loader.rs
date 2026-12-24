@@ -13,7 +13,9 @@ use super::{
     ActionResult, CHECKING, Choosing, Command, Field, FieldValue, ListRequest, Model, Pending,
     Redacted, Screen, Session, SessionPlugin,
 };
-use crate::runtime_client::{FieldKind, ModelMapPlace, Reach, RunActionRequest, RuntimeClient};
+use crate::runtime_client::{
+    FieldKind, ModelMapPlace, Problem, Reach, RunActionRequest, RuntimeClient,
+};
 
 /// The item a front door lists the application's own login under.
 pub const OWN_LOGIN_ITEM: &str = "own-login";
@@ -932,10 +934,14 @@ impl Model {
     }
 
     /// What is wrong with a plugin that is on all the same, such as settings of it that cannot be read.
+    ///
+    /// Another version of it that lies damaged beside is no problem of the one that is on.
     fn problem_of(&self, plugin: &str) -> Option<String> {
-        self.plugin_named(plugin)?;
-        let problems = &self.session().problems;
-        let problem = problems.iter().find(|problem| problem.id == plugin)?;
+        let version = declared::member(&self.plugin_named(plugin)?.description, "version");
+        let is_its = |problem: &&Problem| {
+            problem.id == plugin && problem.version.clone().map(Tree::Text).as_ref() == version
+        };
+        let problem = self.session().problems.iter().find(is_its)?;
         Some(problem.detail.clone())
     }
 
@@ -948,12 +954,21 @@ impl Model {
             self.mapping = Err(problem);
             return;
         }
-        self.mapping = match self.plugin_named(&place.front_door) {
-            Some(plugin) => client
-                .config_get(&plugin.config, &place.setting)
-                .and_then(|stored| Mapping::read(stored.as_ref())),
-            None => Err(format!("{} is not on", place.front_door)),
+        self.is_choice_missing = false;
+        let Some(front_door) = self.plugin_named(&place.front_door) else {
+            self.mapping = Err(format!("{} is not on", place.front_door));
+            return;
         };
+        let front_door = front_door.config.clone();
+        self.mapping = client
+            .config_get(&front_door, &place.setting)
+            .and_then(|stored| Mapping::read(stored.as_ref()));
+        if self.mapping.as_ref().is_ok_and(Mapping::is_empty) {
+            match client.are_models_noted(&front_door) {
+                Ok(are_noted) => self.is_choice_missing = are_noted,
+                Err(why) => self.mapping = Err(why),
+            }
+        }
     }
 
     /// Changes the map as it is stored now and writes it whole, so a change made elsewhere meanwhile is kept.
@@ -971,6 +986,13 @@ impl Model {
         let plugin = self
             .plugin_named(&place.front_door)
             .ok_or_else(|| format!("{} is not on", place.front_door))?;
+        let is_any_chosen = !mapping.is_empty();
+        let unsaved = |why: String| format!("Your choice was not saved: {why}.");
+        if !is_any_chosen {
+            client
+                .note_models_chosen(&plugin.config, false)
+                .map_err(unsaved)?;
+        }
         client
             .config_set(&plugin.config, &place.setting, &mapping.to_tree())
             .map_err(|refused| {
@@ -979,8 +1001,17 @@ impl Model {
                 } else {
                     refused.said
                 };
-                format!("Your choice was not saved: {why}.")
+                unsaved(why)
             })?;
+        if is_any_chosen {
+            client
+                .note_models_chosen(&plugin.config, true)
+                .map_err(|why| {
+                    format!(
+                        "Your choice was saved, but not noted, so it could be lost unseen: {why}."
+                    )
+                })?;
+        }
         self.read_mapping(client);
         self.mapping.clone().map(|_| ())
     }
@@ -1012,6 +1043,16 @@ impl Model {
 
     pub(super) fn take_out(&mut self, client: &RuntimeClient) -> Result<Command, String> {
         self.change_picked(client, Mapping::take_out)
+    }
+
+    /// Has the application's own login answer, as the user wants no more of the models that are missing.
+    pub(super) fn start_with_own_login(
+        &mut self,
+        client: &RuntimeClient,
+    ) -> Result<Command, String> {
+        self.change_mapping(client, |mapping| *mapping = Mapping::default())?;
+        self.notice = Some("Saved. It answers until you choose a model.".to_owned());
+        Ok(Command::None)
     }
 
     /// Installs a provider the Add page offers, for this loader alone.

@@ -60,6 +60,8 @@ pub enum Message {
     /// Puts a model where the Pick page stands in the slot's chain.
     Choose(Target),
     TakeOut,
+    /// Has the application's own login answer in the place of chosen models that are missing.
+    StartWithOwnLogin,
     InstallProvider {
         plugin: String,
     },

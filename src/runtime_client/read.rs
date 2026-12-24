@@ -92,3 +92,14 @@ pub fn entry_number(
         )
     })
 }
+
+/// What the record `tree` holds at `name`, none for one that holds nothing there and for any other tree.
+pub fn in_record<'a>(tree: &'a Tree, name: &str) -> Option<&'a Tree> {
+    let Tree::Record(members) = tree else {
+        return None;
+    };
+    members
+        .iter()
+        .find(|(held, _)| held == name)
+        .map(|(_, value)| value)
+}
