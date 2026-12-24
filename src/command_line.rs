@@ -99,10 +99,10 @@ mod tests {
     #[test]
     fn the_ui_word_takes_a_runtime_library_a_loader_and_the_window_flag() {
         assert_eq!(
-            request(&["ui", "runtime.dll", "claude-code-loader", "--window"]),
+            request(&["ui", "runtime.dll", "example-app-loader", "--window"]),
             Some(UiRequest {
                 runtime_library: PathBuf::from("runtime.dll"),
-                loader: Some("claude-code-loader".to_owned()),
+                loader: Some("example-app-loader".to_owned()),
                 window: true,
                 screen: None,
             })
@@ -120,13 +120,13 @@ mod tests {
             request(&[
                 "ui",
                 "runtime.dll",
-                "claude-code-loader",
+                "example-app-loader",
                 "--screen",
                 "models"
             ]),
             Some(UiRequest {
                 runtime_library: PathBuf::from("runtime.dll"),
-                loader: Some("claude-code-loader".to_owned()),
+                loader: Some("example-app-loader".to_owned()),
                 window: false,
                 screen: Some(Page::Models),
             })

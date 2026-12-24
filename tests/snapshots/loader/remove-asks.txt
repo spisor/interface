@@ -2,8 +2,8 @@
 │                                                                              │
 │  Remove place?                                                               │
 │  Places may then no longer reach https://a.example/v1.                       │
-│  It is used for Opus and Haiku, and is taken out there too.                  │
-│  Opus and Haiku: Your example login answers then.                            │
+│  It is used for Deep and Quick, and is taken out there too.                  │
+│  Deep and Quick: Your example login answers then.                            │
 │                                                                              │
 │› No, leave it                                                                │
 │  Yes: Remove place                                                           │

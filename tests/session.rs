@@ -55,11 +55,11 @@ fn a_model_built_over_c_s_session_lists_its_plugin_s_settings_and_actions() {
 fn a_loader_that_is_not_registered_is_refused_with_c_s_reason() {
     let home = FixtureHome::lay_out("session-unregistered");
     let client = client();
-    let refused = Session::read(&client, &home.variables, Some("claude-code-loader"));
+    let refused = Session::read(&client, &home.variables, Some("example-app-loader"));
     assert!(
         refused
             .as_ref()
-            .is_err_and(|why| why.starts_with("the host claude-code-loader is not registered")),
+            .is_err_and(|why| why.starts_with("the host example-app-loader is not registered")),
         "{refused:?}"
     );
 }

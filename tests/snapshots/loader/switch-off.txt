@@ -1,9 +1,9 @@
 ┌ Example Code / Custom endpoints ─────────────────────────────────────────────┐
 │                                                                              │
 │  Switch Custom endpoints off?                                                │
-│  It is used for Opus and Haiku.                                              │
-│  Opus: Your example login answers then.                                      │
-│  Haiku: the requests are refused then.                                       │
+│  It is used for Deep and Quick.                                              │
+│  Deep: Your example login answers then.                                      │
+│  Quick: the requests are refused then.                                       │
 │  From now on no Example Code window sends it anything, open ones included.   │
 │  An answer that is running ends as it is.                                    │
 │                                                                              │

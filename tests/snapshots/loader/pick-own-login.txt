@@ -1,6 +1,6 @@
-┌ Example Code / Models / Opus ────────────────────────────────────────────────┐
+┌ Example Code / Models / Deep ────────────────────────────────────────────────┐
 │                                                                              │
-│  Which model should answer for Opus?                                         │
+│  Which model should answer for Deep?                                         │
 │                                                                              │
 │› Your example login          the model Example Code asks for                 │
 │                                                                              │

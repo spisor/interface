@@ -1,7 +1,7 @@
 ┌ Example Code ────────────────────────────────────────────────────────────────┐
 │                                                                              │
-│  config.json cannot be read, so nobody knows what you chose for Opus and     │
-│  Haiku. An open window goes on with the models it had, and any other prompt  │
+│  config.json cannot be read, so nobody knows what you chose for Deep and     │
+│  Quick. An open window goes on with the models it had, and any other prompt  │
 │  is refused. Repair it, then open this again.                                │
 │                                                                              │
 │› Providers                   2 on                                            │

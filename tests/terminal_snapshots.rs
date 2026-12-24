@@ -133,7 +133,7 @@ fn the_settings_screen_equals_its_snapshot_and_never_shows_a_secret() {
         &client,
     );
     let routes = model
-        .read_json(r#"{"opus": [{"provider": "alpha", "model": "claude-opus"}]}"#)
+        .read_json(r#"{"deep": [{"provider": "alpha", "model": "large-model"}]}"#)
         .expect("the text is JSON");
     model.update(
         Message::Edit {

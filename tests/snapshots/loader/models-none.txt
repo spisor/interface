@@ -4,8 +4,8 @@
 │  No model is chosen, so "Your example login" still answers and no provider   │
 │  is asked. To use a provider, choose one of its models under Models.         │
 │                                                                              │
-│› Opus                        not chosen: Your example login answers          │
-│  Haiku                       not chosen: Your example login answers          │
+│› Deep                        not chosen: Your example login answers          │
+│  Quick                       not chosen: Your example login answers          │
 │                                                                              │
 │                                                                              │
 │                                                                              │
