@@ -25,6 +25,13 @@ with the session, and what can be done with an account comes from what the plugi
 - An action with a `confirm` asks first and stands on No, and so does every change of what a plugin may reach, by the
   very address C answers (`action_reach`), which the run is handed as agreed to. A secret is masked at one length, kept in
   no history, and in no Debug output.
+- "+ Add a provider" shows first what plugins have ready to pick, as `actions.<action>.ready` and the catalog give it, that of
+  plugins that are not on yet too, and starts no process for it. Picking one tells its notes and asks for what it leaves
+  open; nothing runs before the form is sent. A plugin that is not on is installed or switched on first, once the user
+  agreed.
+- Choices an action's answer offers are a page of their own, the marked ones taken to begin with. Typing shows those with
+  that part in their name. An address the user agreed to is not asked about again when the action runs once more with what
+  its question was answered with; another address is.
 - A provider is switched off and on on its own page, for this loader alone. Before it goes, and before an item is taken
   out, the page says who answers what it answered (`src/model/answering.rs`, which decides that as routing does). The
   models of an item that is gone leave the map with it, also when its action was stopped halfway, which is then said.

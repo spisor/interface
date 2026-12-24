@@ -9,7 +9,7 @@ use weivel_rust::host::Tree;
 use super::{Message, Typing};
 use crate::browser::is_web_address;
 use crate::components::Component;
-use crate::model::{self, ActionResult, Field, Form, Model, Redacted, Screen};
+use crate::model::{self, ActionResult, Choosing, Field, Form, Model, Redacted, Screen};
 use crate::pages::{self, Shown, form_lead, shown as shown_page, under_way};
 use crate::presentation::{
     ACTION_LABEL, ADVANCED, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, FAILED, NO_PLUGIN_LISTED,
@@ -32,6 +32,8 @@ pub const SEND: &str = "Send";
 pub const STOP: &str = "Stop";
 pub const REFRESH: &str = "Check again";
 pub const OPEN_BROWSER: &str = "Open in the browser";
+/// What the field says that shows fewer of the choices an answer offers.
+pub const PART_OF_A_NAME: &str = "a part of a name";
 
 /// The type size of body text, a section's title and small print, as indexes of [`FONT_SIZES`].
 #[derive(Clone, Copy)]
@@ -592,14 +594,26 @@ fn page<'a>(painter: Painter, shown: &Shown) -> Column<'a, Message> {
     lines
 }
 
+/// The field that shows fewer of the choices.
+fn narrowing<'a>(painter: Painter, choosing: &'a Choosing) -> Element<'a, Message> {
+    painter
+        .input(
+            PART_OF_A_NAME,
+            &choosing.narrowed,
+            |narrowed| model_message(model::Message::Narrow(narrowed)),
+            model_message(model::Message::GoOn),
+        )
+        .into()
+}
+
 fn form<'a>(painter: Painter, form: &'a Form, typing: &'a Typing) -> Column<'a, Message> {
     let mut rows = Column::new().spacing(spacing(1));
     for text in form_lead(form) {
         rows = rows.push(painter.component(Component::Text, text));
     }
-    let address = form.asked.as_ref().and_then(|asked| asked.url.as_ref());
-    if let Some(address) = address.filter(|address| is_web_address(address)) {
-        rows = rows.push(painter.labelled_button(OPEN_BROWSER, Message::Browse(address.clone())));
+    if let Some(address) = form.address().filter(|address| is_web_address(address)) {
+        rows =
+            rows.push(painter.labelled_button(OPEN_BROWSER, Message::Browse(address.to_owned())));
     }
     for field in &form.fields {
         let key = field.declaration.key.as_str();
@@ -631,14 +645,16 @@ fn controls<'a>(painter: Painter, model: &Model) -> Row<'a, Message> {
     let is_running = matches!(model.pending, Some(model::Pending::Action { .. }));
     let buttons = match &model.screen {
         Screen::Page(model::Page::Home) => Row::new(),
-        Screen::Page(_) | Screen::Form(_) if is_running => row![stop(), back()],
+        Screen::Page(_) | Screen::Form(_) | Screen::Choosing(_) if is_running => {
+            row![stop(), back()]
+        }
         Screen::Page(
             model::Page::Providers | model::Page::Provider { .. } | model::Page::Accounts,
         ) => row![
             painter.labelled_button(REFRESH, model_message(model::Message::Refresh)),
             back()
         ],
-        Screen::Page(_) | Screen::Confirm(_) => row![back()],
+        Screen::Page(_) | Screen::Confirm(_) | Screen::Choosing(_) => row![back()],
         Screen::Form(_) => row![painter.labelled_button(SEND, Message::Send), back()],
         Screen::Navigation => Row::new(),
         Screen::Settings { .. } => row![painter.labelled_button(SAVE, Message::Save), back()],
@@ -663,6 +679,11 @@ pub fn view<'a>(model: &'a Model, typing: &'a Typing, theme: &Theme) -> Element<
         Screen::Page(_) | Screen::Confirm(_) => {
             page(painter, &shown_page(model).unwrap_or_default())
         }
+        Screen::Choosing(choosing) => column![
+            narrowing(painter, choosing),
+            page(painter, &shown_page(model).unwrap_or_default()),
+        ]
+        .spacing(spacing(1)),
         Screen::Form(shown) => form(painter, shown, typing),
         Screen::Navigation => navigation(painter, model),
         Screen::Settings { fields, .. } => settings(painter, fields, typing),
@@ -682,7 +703,7 @@ pub fn view<'a>(model: &'a Model, typing: &'a Typing, theme: &Theme) -> Element<
     .padding(spacing(4));
     let on_a_page = matches!(
         model.screen,
-        Screen::Page(_) | Screen::Form(_) | Screen::Confirm(_)
+        Screen::Page(_) | Screen::Form(_) | Screen::Confirm(_) | Screen::Choosing(_)
     );
     if let Some(working) = under_way(model).filter(|_| on_a_page) {
         page = page.push(painter.component(Component::Spinner, working));

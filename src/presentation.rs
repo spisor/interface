@@ -351,7 +351,7 @@ pub fn title_of(model: &Model) -> String {
         Screen::Navigation => model.session().host.clone(),
         Screen::Settings { title, .. } | Screen::Plugins { title, .. } => title.clone(),
         Screen::Action { title, action, .. } => title.clone().unwrap_or_else(|| action.clone()),
-        Screen::Page(_) | Screen::Confirm(_) => {
+        Screen::Page(_) | Screen::Confirm(_) | Screen::Choosing(_) => {
             shown_page(model).map_or_else(String::new, |page| page.title())
         }
         Screen::Form(form) => form_title(model, form),

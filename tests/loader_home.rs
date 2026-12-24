@@ -18,7 +18,7 @@ use spisor_interface::model::{
     ActionResult, Command, Left, Message, Model, Page, Session, SessionPlugin,
 };
 use spisor_interface::runtime_client::{
-    LoaderFacts, ModelMapPlace, Problem, RunActionRequest, RuntimeClient,
+    Installed, LoaderFacts, ModelMapPlace, Problem, RunActionRequest, RuntimeClient,
 };
 use spisor_interface::terminal::keys::{self, Outcome};
 use spisor_interface::terminal::{Cursor, draw};
@@ -1190,4 +1190,302 @@ fn every_window_size_draws_and_a_low_one_keeps_the_chosen_row_in_sight() {
     }
     let drawn = text_of(&home.buffer(80, 6, ColourDepth::Ansi16));
     assert!(drawn.contains("\u{203a} + Add an account"), "{drawn}");
+}
+
+/// The provider's manifest with two entries ready to pick for `add`, one of which needs no key.
+fn ready_manifest() -> Value {
+    let mut manifest = provider_manifest();
+    let add = &mut manifest["actions"]["add"];
+    add["inputs"]["d-models"]["asked"] = json!(true);
+    add["inputs"]["f-service"] = json!({"type": "text", "asked": true});
+    add["setting"] = json!({"key": "endpoints", "add": {"id": "a-name"}});
+    add["ready"] = json!({"file": "services.json", "input": "f-service", "entries": [
+        {
+            "id": "quark", "label": "Quark", "said": "some models free",
+            "notes": ["50 requests a day are free.", "Quark's terms allow one account a person."],
+            "link": {"label": "Get a key", "url": "https://quark.example/keys"},
+            "input": {"a-name": "quark", "b-address": "https://quark.example/v1", "c-format": "openai"}
+        },
+        {
+            "id": "local", "label": "Models on this PC", "said": "free, on your own hardware",
+            "notes": ["Nothing leaves this PC."],
+            "input": {"a-name": "local", "b-address": "http://localhost:1/v1", "c-format": "openai"},
+            "withoutInputs": ["e-key"]
+        }
+    ]});
+    manifest
+}
+
+/// The home over `ready_manifest`, its `add` without the setting it changes, since runtime holds no such plugin.
+fn home_with_ready(name: &str) -> Home {
+    let mut manifest = ready_manifest();
+    manifest["actions"]["add"]
+        .as_object_mut()
+        .expect("an action")
+        .remove("setting");
+    let mut home = Home::lay_out(name, &[manifest]);
+    home.listed(
+        PROVIDER,
+        ActionResult::Answered(tree(&json!({"items": []}))),
+    );
+    home
+}
+
+fn asks_for_models(count: usize) -> ActionResult {
+    let mut choices = vec![
+        json!({"value": "good", "label": "good", "marked": true}),
+        json!({"value": {"id": "large", "context": 64000}, "label": "large", "said": "Large One"}),
+    ];
+    choices.extend((2..count).map(|index| {
+        let name = format!("model-{index}");
+        json!({"value": name, "label": name})
+    }));
+    ActionResult::Answered(tree(&json!({"ask": {
+        "input": "d-models",
+        "say": "Which models of Quark do you want to use?",
+        "choices": choices
+    }})))
+}
+
+fn input_of<'a>(request: &'a RunActionRequest, name: &str) -> Option<&'a Tree> {
+    match &request.input {
+        Tree::Record(members) => members
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_service_is_picked_and_asks_for_its_key_alone_and_then_which_models() {
+    let mut home = home_with_ready("loader-ready");
+    home.choose("Providers");
+    home.choose("+ Add a provider");
+    home.assert_snapshot("add-ready");
+    assert_eq!(home.choose("Quark"), Command::None);
+    home.assert_snapshot("ready-form");
+    let opened = keys::handle(
+        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+        &home.model,
+        &mut home.cursor,
+    );
+    assert_eq!(
+        opened,
+        Outcome::Browse("https://quark.example/keys".to_owned())
+    );
+    home.enter();
+    assert_eq!(home.enter(), Command::None);
+    assert_eq!(home.model.failure.as_deref(), Some("Key is still empty"));
+    home.press(KeyCode::Up);
+    home.type_text(SECRET_TEXT);
+    home.enter();
+    let first = action_of(home.enter());
+    assert_eq!(input_text(&first, "f-service").as_deref(), Some("quark"));
+    assert_eq!(input_text(&first, "e-key").as_deref(), Some(SECRET_TEXT));
+    assert_eq!(input_of(&first, "b-address"), None, "C fills it in");
+    home.send(Message::Finished(asks_for_models(2)));
+    home.assert_snapshot("ready-models");
+    home.choose("large");
+    home.choose("good");
+    let second = action_of(home.choose("Go on with the 1 chosen"));
+    assert_eq!(input_text(&second, "e-key").as_deref(), Some(SECRET_TEXT));
+    assert_eq!(
+        input_of(&second, "d-models"),
+        Some(&tree(&json!([{"id": "large", "context": 64000}])))
+    );
+    home.send(Message::Finished(ActionResult::Answered(Tree::Null)));
+    assert_eq!(home.model.notice.as_deref(), Some("Quark: done"));
+    assert!(home.drawn().contains("What do you want to add?"));
+    assert!(!format!("{:?}", home.model).contains(SECRET_TEXT));
+}
+
+#[test]
+fn a_service_that_needs_no_key_is_told_of_before_anything_runs() {
+    let mut home = home_with_ready("loader-ready-local");
+    home.send(Message::Show(Page::Add));
+    assert_eq!(home.choose("Models on this PC"), Command::None);
+    let drawn = home.drawn();
+    assert!(drawn.contains("Nothing leaves this PC."), "{drawn}");
+    assert!(!drawn.contains("Key"), "{drawn}");
+    let request = action_of(home.enter());
+    assert_eq!(input_text(&request, "f-service").as_deref(), Some("local"));
+}
+
+#[test]
+fn many_choices_are_narrowed_by_what_is_typed() {
+    let mut home = home_with_ready("loader-ready-many");
+    home.send(Message::Show(Page::Add));
+    home.choose("Models on this PC");
+    action_of(home.enter());
+    home.send(Message::Finished(asks_for_models(400)));
+    let drawn = home.drawn();
+    assert!(drawn.contains("There are 400."), "{drawn}");
+    home.type_text("L-39");
+    let drawn = home.drawn();
+    assert!(drawn.contains("11 of 400 have \"L-39\""), "{drawn}");
+    home.choose("model-395");
+    home.press(KeyCode::Backspace);
+    assert!(home.drawn().contains("\"L-3\""), "{}", home.drawn());
+    home.press(KeyCode::Esc);
+    assert!(home.drawn().contains("There are 400."), "esc shows all");
+    let request = action_of(home.choose("Go on with the 2 chosen"));
+    assert_eq!(
+        input_of(&request, "d-models"),
+        Some(&tree(&json!(["good", "model-395"])))
+    );
+}
+
+#[test]
+fn models_that_are_not_offered_are_typed() {
+    let mut home = home_with_ready("loader-ready-typed");
+    home.send(Message::Show(Page::Add));
+    home.choose("Models on this PC");
+    action_of(home.enter());
+    home.send(Message::Finished(asks_for_models(2)));
+    home.choose("Type them instead");
+    home.type_text("one, two");
+    home.enter();
+    let request = action_of(home.enter());
+    assert_eq!(
+        input_of(&request, "d-models"),
+        Some(&tree(&json!(["one", "two"])))
+    );
+    home.send(Message::Finished(ActionResult::Answered(Tree::Null)));
+    assert!(
+        home.drawn().contains("What do you want to add?"),
+        "every screen of it is left:\n{}",
+        home.drawn()
+    );
+}
+
+#[test]
+fn nothing_goes_on_while_no_choice_is_taken() {
+    let mut home = home_with_ready("loader-ready-none");
+    home.send(Message::Show(Page::Add));
+    home.choose("Models on this PC");
+    action_of(home.enter());
+    home.send(Message::Finished(asks_for_models(2)));
+    home.choose("good");
+    let drawn = home.drawn();
+    assert!(drawn.contains("Choose at least one"), "{drawn}");
+    assert_eq!(home.send(Message::GoOn), Command::None);
+    assert_eq!(home.model.failure.as_deref(), Some("choose at least one"));
+}
+
+#[test]
+fn a_service_that_was_added_leads_to_its_own_page() {
+    let mut home = Home::lay_out("loader-ready-added", &[ready_manifest()]);
+    home.listed(
+        PROVIDER,
+        ActionResult::Answered(tree(&json!({
+            "items": [{"id": "quark", "label": "Quark", "state": "ready", "said": "key saved"}]
+        }))),
+    );
+    home.send(Message::Show(Page::Add));
+    assert!(home.drawn().contains("added already"), "{}", home.drawn());
+    home.choose("Quark");
+    assert!(home.drawn().contains("Key saved"), "{}", home.drawn());
+}
+
+/// What a catalog says of the provider while it is not on.
+fn ready_row() -> Value {
+    json!({
+        "id": PROVIDER,
+        "displayName": "Custom endpoints",
+        "provides": [CAPABILITY],
+        "ready": [{"action": "add", "id": "quark", "label": "Quark", "said": "some models free"}]
+    })
+}
+
+#[test]
+fn a_service_whose_plugin_is_not_installed_gets_it_first_and_goes_on() {
+    let mut home = Home::lay_out("loader-ready-install", &[]);
+    let mut session = home.model.session().clone();
+    let after = home_with_ready("loader-ready-installed")
+        .model
+        .session()
+        .clone();
+    session.plugin_groups.available = vec![tree(&ready_row())];
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.cursor = Cursor::default();
+    home.send(Message::Show(Page::Add));
+    assert_eq!(home.choose("Quark"), Command::None, "it asks first");
+    home.assert_snapshot("ready-install");
+    let Command::Install(request) = home.choose("Yes: Install it") else {
+        panic!("nothing is installed");
+    };
+    assert_eq!(request.requested, [PROVIDER]);
+    home.send(Message::Installed {
+        result: Ok(Installed {
+            installed: vec![(PROVIDER.to_owned(), "1.0.0".to_owned())],
+            enabled: vec![PROVIDER.to_owned()],
+            unavailable: Vec::new(),
+        }),
+        session: after,
+    });
+    let drawn = home.drawn();
+    assert!(drawn.contains("50 requests a day are free."), "{drawn}");
+}
+
+#[test]
+fn an_install_that_fails_leaves_the_pick_and_says_why() {
+    let mut home = Home::lay_out("loader-ready-failed", &[]);
+    let mut session = home.model.session().clone();
+    session.plugin_groups.available = vec![tree(&ready_row())];
+    home.model = Model::open(&home.client, session.clone()).expect("the model opens");
+    home.cursor = Cursor::default();
+    home.send(Message::Show(Page::Add));
+    home.choose("Quark");
+    home.choose("Yes: Install it");
+    home.send(Message::Installed {
+        result: Err("the catalog cannot be reached".to_owned()),
+        session,
+    });
+    assert_eq!(
+        home.model.failure.as_deref(),
+        Some("the catalog cannot be reached")
+    );
+    assert!(home.drawn().contains("Quark"), "{}", home.drawn());
+}
+
+/// The address is agreed to once for the runs one question parts, and anew for the next thing that is added.
+#[test]
+fn an_address_is_agreed_to_once_however_often_the_action_asks() {
+    let mut home = home_with_a_place("loader-agreed-once");
+    let add = |home: &mut Home| {
+        home.send(Message::Show(Page::Add));
+        home.choose("Add place");
+        home.type_text("far");
+        home.enter();
+        home.type_text("https://far.example/v1");
+        home.enter();
+        assert_eq!(home.enter(), Command::None, "it asks first");
+        action_of(home.choose("Yes: Add place"))
+    };
+    add(&mut home);
+    home.send(Message::Finished(ActionResult::Answered(tree(&json!({
+        "ask": {"input": "url", "say": "Which one?", "choices": [
+            {"value": "https://far.example/v1", "label": "The far one"},
+            {"value": "https://other.example/v1", "label": "Another one"}
+        ]}
+    })))));
+    let again = action_of(home.choose("The far one"));
+    assert_eq!(
+        again.approved_reach.as_deref(),
+        Some("https://far.example/v1")
+    );
+    home.send(Message::Finished(ActionResult::Failed(
+        "it failed".to_owned(),
+    )));
+    assert_eq!(
+        home.choose("Another one"),
+        Command::None,
+        "another address is asked for anew"
+    );
+    assert!(
+        home.drawn().contains("https://other.example/v1"),
+        "{}",
+        home.drawn()
+    );
 }

@@ -88,6 +88,55 @@ pub struct Input {
     pub declaration: FieldDeclaration,
     pub help: Option<String>,
     pub optional: bool,
+    /// Whether only the action's own answer asks for it.
+    pub asked: bool,
+}
+
+/// A page that helps, such as where a key is made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub label: String,
+    pub url: String,
+}
+
+/// What a user can pick for an action instead of typing its inputs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ready {
+    pub id: String,
+    pub label: String,
+    pub said: Option<String>,
+    /// What the user is told before giving anything.
+    pub notes: Vec<String>,
+    pub link: Option<Link>,
+    /// The inputs it gives.
+    pub gives: Vec<(String, Tree)>,
+    /// The inputs it has no use for.
+    pub without: Vec<String>,
+}
+
+impl Ready {
+    /// The text it gives for `input`.
+    pub fn given_text(&self, input: &str) -> Option<&str> {
+        self.gives.iter().find_map(|(name, value)| match value {
+            Tree::Text(text) if name == input => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Whether the user has to give `input` all the same.
+    pub fn leaves_open(&self, input: &str) -> bool {
+        !self.gives.iter().any(|(name, _)| name == input)
+            && !self.without.iter().any(|name| name == input)
+    }
+}
+
+/// An entry as a catalog tells it of a plugin that is not on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadyInShort {
+    pub action: String,
+    pub id: String,
+    pub label: String,
+    pub said: Option<String>,
 }
 
 /// One action a plugin declares, as an interface offers it.
@@ -110,6 +159,11 @@ pub struct Declared {
     pub changes_a_setting: bool,
     /// Whether that change takes the item out.
     pub takes_out: bool,
+    /// The input that names the item that change adds.
+    pub named_by: Option<String>,
+    pub ready: Vec<Ready>,
+    /// The input that takes the id of the entry picked of them.
+    pub ready_input: Option<String>,
 }
 
 fn input_of(name: &str, declaration: &Tree) -> Input {
@@ -127,7 +181,60 @@ fn input_of(name: &str, declaration: &Tree) -> Input {
             default: None,
         },
         help: owned(declaration, "help"),
-        optional: member(declaration, "optional") == Some(&Tree::Boolean(true)),
+        optional: is_set(declaration, "optional"),
+        asked: is_set(declaration, "asked"),
+    }
+}
+
+fn is_set(tree: &Tree, name: &str) -> bool {
+    member(tree, name) == Some(&Tree::Boolean(true))
+}
+
+fn link_of(tree: &Tree) -> Option<Link> {
+    Some(Link {
+        label: owned(tree, "label")?,
+        url: owned(tree, "url")?,
+    })
+}
+
+fn ready_of(entry: &Tree) -> Option<Ready> {
+    Some(Ready {
+        id: owned(entry, "id")?,
+        label: owned(entry, "label")?,
+        said: owned(entry, "said"),
+        notes: texts(member(entry, "notes")),
+        link: member(entry, "link").and_then(link_of),
+        gives: match member(entry, "input") {
+            Some(Tree::Record(gives)) => gives.clone(),
+            _ => Vec::new(),
+        },
+        without: texts(member(entry, "withoutInputs")),
+    })
+}
+
+/// What is ready to pick in the plugin of a session's row.
+pub fn ready_in_short(row: &Tree) -> Vec<ReadyInShort> {
+    items(member(row, "ready"))
+        .iter()
+        .filter_map(|entry| {
+            Some(ReadyInShort {
+                action: owned(entry, "action")?,
+                id: owned(entry, "id")?,
+                label: owned(entry, "label")?,
+                said: owned(entry, "said"),
+            })
+        })
+        .collect()
+}
+
+/// The input that names what an action's change adds: the one its first member takes.
+fn named_by(action: &Tree) -> Option<String> {
+    match member(member(action, "setting")?, "add")? {
+        Tree::Record(members) => match members.first() {
+            Some((_, Tree::Text(input))) => Some(input.clone()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -151,6 +258,14 @@ fn action_of(id: &str, action: &Tree) -> Declared {
         changes_a_setting: member(action, "setting").is_some(),
         takes_out: member(action, "setting")
             .is_some_and(|setting| member(setting, "remove").is_some()),
+        named_by: named_by(action),
+        ready: member(action, "ready").map_or_else(Vec::new, |ready| {
+            items(member(ready, "entries"))
+                .iter()
+                .filter_map(ready_of)
+                .collect()
+        }),
+        ready_input: member(action, "ready").and_then(|ready| owned(ready, "input")),
     }
 }
 
@@ -262,12 +377,33 @@ pub fn listed(answer: &Tree) -> Option<Items> {
     })
 }
 
+/// One choice an action's answer offers, whose value its input takes as it stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offer {
+    pub value: Tree,
+    pub label: String,
+    pub said: Option<String>,
+    /// Whether it is chosen to begin with.
+    pub marked: bool,
+}
+
+fn offer_of(tree: &Tree) -> Option<Offer> {
+    Some(Offer {
+        value: member(tree, "value")?.clone(),
+        label: owned(tree, "label")?,
+        said: owned(tree, "said"),
+        marked: is_set(tree, "marked"),
+    })
+}
+
 /// The one more thing an action's answer asks for before it can finish.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Asked {
     pub input: String,
     pub say: String,
     pub url: Option<String>,
+    /// What the user picks from, none to type it.
+    pub choices: Vec<Offer>,
 }
 
 pub fn asked(answer: &Tree) -> Option<Asked> {
@@ -276,5 +412,9 @@ pub fn asked(answer: &Tree) -> Option<Asked> {
         input: owned(ask, "input")?,
         say: owned(ask, "say").unwrap_or_default(),
         url: owned(ask, "url"),
+        choices: items(member(ask, "choices"))
+            .iter()
+            .filter_map(offer_of)
+            .collect(),
     })
 }

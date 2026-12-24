@@ -5,6 +5,7 @@ use std::fmt;
 use weivel_rust::host::Tree;
 
 use super::loader::{Confirmation, Form, Page};
+use super::ready::Choosing;
 use crate::runtime_client::{FieldDeclaration, PluginRow};
 
 /// A value the user typed into a secret field, which its Debug output never shows.
@@ -67,5 +68,7 @@ pub enum Screen {
     /// A page of a loader's home.
     Page(Page),
     Form(Form),
+    /// The choices an action's answer offers.
+    Choosing(Choosing),
     Confirm(Confirmation),
 }

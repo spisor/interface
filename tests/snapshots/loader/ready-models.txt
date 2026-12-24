@@ -1,0 +1,24 @@
+┌ Example Code / Custom endpoints / Quark ─────────────────────────────────────┐
+│                                                                              │
+│  Which models of Quark do you want to use?                                   │
+│                                                                              │
+│› Go on with the 1 chosen                                                     │
+│  [x] good                                                                    │
+│  [ ] large                   Large One                                       │
+│  Type them instead                                                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ enter take or leave  type to see fewer  up/down move  esc back
