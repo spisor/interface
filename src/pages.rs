@@ -2,12 +2,12 @@
 //! rows, and the rows with what choosing one asks of the model. No row claims more than its provider told.
 
 use crate::model::declared::{
-    Declared, Item, ItemState, Items, actions, plugin_name, setting_count,
+    Declared, Item, ItemState, Items, Ready, actions, plugin_name, setting_count,
 };
 use crate::model::mapping::{Mapping, Target};
 use crate::model::{
-    Answering, Chosen, Confirmation, Form, Gone, Listing, Message, Model, Page, Pending, Screen,
-    SessionPlugin,
+    Answering, Choosing, Chosen, Confirmation, Form, Gone, Listing, Message, Model, Page, Pending,
+    Pickable, Screen, SessionPlugin,
 };
 use crate::runtime_client::{EntryKind, NavigationEntry};
 use crate::theme::Role;
@@ -555,8 +555,22 @@ fn provider(model: &Model, plugin: &str) -> Shown {
     }
 }
 
+/// An entry that is ready to pick, or the item it was added as already.
+fn pick_row(offered: &Pickable) -> Row {
+    match Model::page_of_pick(offered) {
+        Some(page) => Row::choice(&offered.label, "added already", Message::Show(page))
+            .standing(Role::SuccessText),
+        None => Row::choice(
+            &offered.label,
+            offered.said.clone().unwrap_or_default(),
+            Message::Pick(offered.pick.clone()),
+        ),
+    }
+}
+
 fn add(model: &Model) -> Shown {
-    let mut rows = Vec::new();
+    let mut rows: Vec<Row> = model.pickable().iter().map(pick_row).collect();
+    let picks = rows.len();
     for plugin in model.providers() {
         let name = plugin_name(&plugin.description);
         rows.extend(own_actions(plugin).iter().map(|action| Row {
@@ -570,6 +584,9 @@ fn add(model: &Model) -> Shown {
             "a further kind of provider",
             Message::InstallProvider { plugin: id },
         ));
+    }
+    if picks > 0 && rows.len() > picks {
+        rows.insert(picks, Row::heading("Not in this list", ""));
     }
     let lead = if rows.is_empty() {
         "No provider can be added: none is on, and the catalog offers none."
@@ -1040,20 +1057,91 @@ fn confirmation(model: &Model, asked: &Confirmation) -> Shown {
     }
 }
 
+/// How many choices an answer may offer before their names are worth typing a part of.
+const FEW_CHOICES: usize = 12;
+
+/// How many of the choices are shown, and how to find one, none for a few.
+fn choices_shown(choosing: &Choosing) -> Option<String> {
+    let all = choosing.offers.len();
+    if !choosing.narrowed.is_empty() {
+        let shown = choosing.shown().len();
+        return Some(format!(
+            "{shown} of {all} have \"{}\" in their name.",
+            choosing.narrowed
+        ));
+    }
+    (all > FEW_CHOICES).then(|| format!("There are {all}. Type a part of a name to see fewer."))
+}
+
+fn choice_row(choosing: &Choosing, place: usize) -> Row {
+    let offer = &choosing.offers[place];
+    let label = match (choosing.takes_several(), choosing.chosen[place]) {
+        (false, _) => offer.label.clone(),
+        (true, true) => format!("[x] {}", offer.label),
+        (true, false) => format!("[ ] {}", offer.label),
+    };
+    Row::choice(
+        label,
+        offer.said.clone().unwrap_or_default(),
+        Message::Toggle(place),
+    )
+}
+
+fn choices(model: &Model, choosing: &Choosing) -> Shown {
+    let mut rows = Vec::new();
+    if choosing.takes_several() {
+        rows.push(match choosing.count() {
+            0 => Row::told("Choose at least one", "", Role::TextMuted),
+            count => Row::choice(format!("Go on with the {count} chosen"), "", Message::GoOn),
+        });
+    }
+    rows.extend(
+        choosing
+            .shown()
+            .into_iter()
+            .map(|place| choice_row(choosing, place)),
+    );
+    if choosing.takes_several() {
+        rows.push(Row::choice("Type them instead", "", Message::TypeInstead));
+    }
+    let say = choosing.form.asked.iter().map(|asked| asked.say.clone());
+    Shown {
+        path: form_path(model, &choosing.form),
+        lead: say.chain(choices_shown(choosing)).collect(),
+        rows,
+    }
+}
+
 /// The page the model shows, none on a screen that is no page of a loader's.
 pub fn shown(model: &Model) -> Option<Shown> {
     match &model.screen {
         Screen::Page(at) => Some(page(model, at)),
         Screen::Confirm(asked) => Some(confirmation(model, asked)),
+        Screen::Choosing(choosing) => Some(choices(model, choosing)),
         _ => None,
     }
 }
 
-pub fn form_title(model: &Model, form: &Form) -> String {
+fn form_path(model: &Model, form: &Form) -> Vec<String> {
     let mut path = vec![application(model), model.name_of(&form.plugin)];
     path.extend(form.item.iter().map(|item| item.label.clone()));
-    path.push(form.action.label.clone());
-    path.join(" / ")
+    path.push(match &form.picked {
+        Some(picked) => picked.label.clone(),
+        None => form.action.label.clone(),
+    });
+    path
+}
+
+pub fn form_title(model: &Model, form: &Form) -> String {
+    form_path(model, form).join(" / ")
+}
+
+fn picked_lead(picked: &Ready) -> Vec<String> {
+    let link = picked
+        .link
+        .iter()
+        .map(|link| format!("{}: {}", link.label, link.url));
+    picked.notes.iter().cloned().chain(link).collect()
 }
 
 /// The lines above a form's fields: what its action asked for last, else what the user is told of the action.
@@ -1062,7 +1150,10 @@ pub fn form_lead(form: &Form) -> Vec<String> {
         Some(asked) => std::iter::once(asked.say.clone())
             .chain(asked.url.clone())
             .collect(),
-        None => form.action.note.iter().cloned().collect(),
+        None => match &form.picked {
+            Some(picked) => picked_lead(picked),
+            None => form.action.note.iter().cloned().collect(),
+        },
     }
 }
 

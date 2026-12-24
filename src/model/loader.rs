@@ -5,12 +5,13 @@ use weivel_rust::host::Tree;
 
 use super::answering::Gone;
 use super::declared::{
-    self, Asked, Declared, ItemState, Items, actions, listed, plugin_name, provides, text,
+    self, Asked, Declared, ItemState, Items, Ready, actions, listed, plugin_name, provides, text,
 };
 use super::mapping::{Mapping, Target};
+use super::ready::Pick;
 use super::{
-    ActionResult, CHECKING, Command, Field, FieldValue, ListRequest, Model, Pending, Redacted,
-    Screen, Session, SessionPlugin,
+    ActionResult, CHECKING, Choosing, Command, Field, FieldValue, ListRequest, Model, Pending,
+    Redacted, Screen, Session, SessionPlugin,
 };
 use crate::runtime_client::{FieldKind, ModelMapPlace, Reach, RunActionRequest, RuntimeClient};
 
@@ -79,6 +80,10 @@ pub struct Form {
     pub item: Option<Chosen>,
     pub given: Vec<(String, Redacted)>,
     pub fields: Vec<Field>,
+    /// What the user picked instead of typing the inputs it gives.
+    pub picked: Option<Ready>,
+    /// What the user agreed to let the plugin reach for this very action, so it is asked for once.
+    pub agreed: Option<String>,
     /// What the action's last answer asked for, shown above the fields.
     pub asked: Option<Asked>,
 }
@@ -103,8 +108,23 @@ impl Form {
         }
     }
 
+    /// The page that helps with what is asked, an answer's own before the picked entry's.
+    pub fn address(&self) -> Option<&str> {
+        match &self.asked {
+            Some(asked) => asked.url.as_deref(),
+            None => self
+                .picked
+                .as_ref()?
+                .link
+                .as_ref()
+                .map(|link| link.url.as_str()),
+        }
+    }
+
+    /// @implNote A picked entry names each input it has no use for, so none that is asked for may stay empty.
     fn is_optional(&self, key: &str) -> bool {
         self.asked.is_none()
+            && self.picked.is_none()
             && self
                 .action
                 .inputs
@@ -124,6 +144,8 @@ enum Then {
         approved_reach: Option<String>,
     },
     SwitchOff,
+    /// Gets the plugin a picked entry is for.
+    Get(Pick),
 }
 
 /// Something that asks first: nothing is done until the user says yes.
@@ -141,6 +163,19 @@ pub struct Confirmation {
 }
 
 impl Confirmation {
+    /// Asks whether to get the plugin called `name` that the pick is for.
+    pub(super) fn to_get(pick: &Pick, name: String, question: String, yes: &str) -> Confirmation {
+        Confirmation {
+            plugin: name,
+            item: None,
+            question,
+            reach: None,
+            yes: yes.to_owned(),
+            danger: false,
+            then: Then::Get(pick.clone()),
+        }
+    }
+
     /// What is gone after a yes, none when nothing is.
     pub fn gone(&self) -> Option<Gone> {
         let plugin = self.plugin.clone();
@@ -221,12 +256,13 @@ fn asked_of<'a>(action: &'a Declared, given: &[(String, Redacted)]) -> Vec<&'a d
     action
         .inputs
         .iter()
+        .filter(|input| !input.asked)
         .filter(|input| !given.iter().any(|(name, _)| *name == input.declaration.key))
         .collect()
 }
 
 impl Model {
-    fn provider_capability(&self) -> Option<&str> {
+    pub(super) fn provider_capability(&self) -> Option<&str> {
         self.session()
             .loader
             .as_ref()
@@ -457,7 +493,7 @@ impl Model {
         }
     }
 
-    fn declared(&self, plugin: &str, action: &str) -> Result<Declared, String> {
+    pub(super) fn declared(&self, plugin: &str, action: &str) -> Result<Declared, String> {
         self.plugin_named(plugin)
             .and_then(|plugin| {
                 actions(&plugin.description)
@@ -503,7 +539,7 @@ impl Model {
 
     /// Runs `action` with all it needs, once the user answered its question and agreed to what it changes of what the
     /// plugin may reach, where it has either.
-    fn run_once_agreed(
+    pub(super) fn run_once_agreed(
         &mut self,
         plugin: &str,
         action: Declared,
@@ -518,8 +554,11 @@ impl Model {
         } else {
             None
         };
-        if question.is_none() && reach.is_none() {
-            return self.start_action(plugin, &action, item, input, None);
+        let agreed = self
+            .agreed_for(plugin, &action.id)
+            .filter(|agreed| reach.as_ref().is_some_and(|reach| reach.places == *agreed));
+        if question.is_none() && (reach.is_none() || agreed.is_some()) {
+            return self.start_action(plugin, &action, item, input, agreed);
         }
         let question = question.unwrap_or_else(|| format!("{}?", action.label));
         let then = Then::Run {
@@ -568,8 +607,16 @@ impl Model {
                 action,
                 input,
                 approved_reach,
-            } => self.start_action(&plugin, &action, item, input, approved_reach),
+            } => {
+                if let Screen::Form(form) | Screen::Choosing(Choosing { form, .. }) =
+                    &mut self.screen
+                {
+                    form.agreed.clone_from(&approved_reach);
+                }
+                self.start_action(&plugin, &action, item, input, approved_reach)
+            }
             Then::SwitchOff => self.switch(client, &plugin, false),
+            Then::Get(pick) => self.get(pick, client),
         }
     }
 
@@ -585,8 +632,47 @@ impl Model {
             item,
             given,
             fields,
+            picked: None,
+            agreed: None,
             asked: None,
         }));
+    }
+
+    /// The form of what `entry` leaves open, shown even where that is nothing, since it says what the entry is.
+    pub(super) fn show_picked_form(&mut self, plugin: String, action: Declared, entry: Ready) {
+        let fields = action
+            .inputs
+            .iter()
+            .filter(|input| !input.asked && entry.leaves_open(&input.declaration.key))
+            .map(field_of)
+            .collect();
+        let given = action
+            .ready_input
+            .iter()
+            .map(|input| (input.clone(), Redacted(Tree::Text(entry.id.clone()))))
+            .collect();
+        self.push(Screen::Form(Form {
+            plugin,
+            action,
+            item: None,
+            given,
+            fields,
+            picked: Some(entry),
+            agreed: None,
+            asked: None,
+        }));
+    }
+
+    /// What the user agreed to let the plugin reach for the action whose form is shown.
+    fn agreed_for(&self, plugin: &str, action: &str) -> Option<String> {
+        match &self.screen {
+            Screen::Form(form) | Screen::Choosing(Choosing { form, .. })
+                if form.plugin == plugin && form.action.id == action =>
+            {
+                form.agreed.clone()
+            }
+            _ => None,
+        }
     }
 
     fn start_action(
@@ -699,8 +785,33 @@ impl Model {
         self.navigate(client)
     }
 
-    fn shows_form_of(&self, plugin: &str, action: &str) -> bool {
-        matches!(&self.screen, Screen::Form(form) if form.plugin == plugin && form.action.id == action)
+    pub(super) fn shows_form_of(&self, plugin: &str, action: &str) -> bool {
+        matches!(
+            &self.screen,
+            Screen::Form(form) | Screen::Choosing(Choosing { form, .. })
+                if form.plugin == plugin && form.action.id == action
+        )
+    }
+
+    /// What the action that is shown is called: what was picked for it, else its own label.
+    fn called(&self, plugin: &str, action: &str) -> String {
+        match &self.screen {
+            Screen::Form(Form {
+                picked: Some(picked),
+                ..
+            })
+            | Screen::Choosing(Choosing {
+                form:
+                    Form {
+                        picked: Some(picked),
+                        ..
+                    },
+                ..
+            }) => picked.label.clone(),
+            _ => self
+                .declared(plugin, action)
+                .map_or_else(|_| action.to_owned(), |declared| declared.label),
+        }
     }
 
     /// Ends the run of an action a page started: its next question, or back where it was started with its provider
@@ -720,12 +831,8 @@ impl Model {
                 if let Some(asked) = declared::asked(&answer) {
                     return self.ask_more(plugin, action, asked).map(|()| again);
                 }
-                let label = self
-                    .declared(plugin, action)
-                    .map_or_else(|_| action.to_owned(), |declared| declared.label);
-                if self.shows_form_of(plugin, action) {
-                    self.back();
-                }
+                let label = self.called(plugin, action);
+                self.leave_action(plugin, action);
                 self.notice = Some(format!("{label}: done"));
                 Ok(again)
             }
@@ -760,11 +867,17 @@ impl Model {
             item: None,
             given: Vec::new(),
             fields: vec![field],
+            picked: None,
+            agreed: None,
             asked: None,
         };
         let replaces = self.shows_form_of(plugin, action);
-        if let (true, Screen::Form(before)) = (replaces, &self.screen) {
+        if let (true, Screen::Form(before) | Screen::Choosing(Choosing { form: before, .. })) =
+            (replaces, &self.screen)
+        {
             form.item.clone_from(&before.item);
+            form.picked.clone_from(&before.picked);
+            form.agreed.clone_from(&before.agreed);
             form.given.clone_from(&before.given);
             for field in &before.fields {
                 let key = &field.declaration.key;
@@ -773,8 +886,10 @@ impl Model {
                 }
             }
         }
-        form.asked = Some(asked);
-        if replaces {
+        form.asked = Some(asked.clone());
+        if !asked.choices.is_empty() {
+            self.offer(form, &asked);
+        } else if replaces {
             self.screen = Screen::Form(form);
         } else {
             self.push(Screen::Form(form));

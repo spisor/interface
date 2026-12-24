@@ -4,7 +4,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use weivel_rust::host::Tree;
 
 use super::Cursor;
-use crate::model::{Field, Form, Message, Model, Page, Redacted, Screen};
+use crate::model::{Choosing, Field, Form, Message, Model, Page, Redacted, Screen};
 use crate::pages::{Shown, shown as shown_page};
 use crate::presentation::{
     Editing, current_value, editing_text, flipped, navigation_rows, shows_a_running_action,
@@ -35,6 +35,8 @@ pub fn hints(model: &Model, cursor: &Cursor) -> &'static str {
         return "type to change  enter keep  esc cancel";
     }
     match &model.screen {
+        Screen::Choosing(_) if busy => "ctrl+s stop  up/down move",
+        Screen::Choosing(_) => "enter take or leave  type to see fewer  up/down move  esc back",
         Screen::Page(_) if busy => "c stop  up/down move  enter choose  esc back",
         Screen::Page(Page::Home) => "up/down move  enter choose  q leave",
         Screen::Page(Page::Providers | Page::Provider { .. } | Page::Accounts) => {
@@ -55,7 +57,7 @@ pub fn hints(model: &Model, cursor: &Cursor) -> &'static str {
 }
 
 fn form_hints(form: &Form, cursor: &Cursor) -> &'static str {
-    let has_address = form.asked.as_ref().is_some_and(|asked| asked.url.is_some());
+    let has_address = form.address().is_some();
     match form.fields.get(cursor.selected) {
         _ if has_address => "ctrl+o open the browser  enter next  esc back",
         None => "enter send  up/down move  esc back",
@@ -68,7 +70,7 @@ fn form_hints(form: &Form, cursor: &Cursor) -> &'static str {
 
 fn row_count(model: &Model) -> usize {
     match &model.screen {
-        Screen::Page(_) | Screen::Confirm(_) | Screen::Form(_) => 0,
+        Screen::Page(_) | Screen::Confirm(_) | Screen::Form(_) | Screen::Choosing(_) => 0,
         Screen::Navigation => navigation_rows(model).len(),
         Screen::Settings { fields, .. } => fields.len(),
         Screen::Action { .. } => 0,
@@ -206,6 +208,48 @@ pub fn paste(text: &str, model: &mut Model, cursor: &mut Cursor) {
     editing.insert(&text);
 }
 
+/// What a key does to the part of a name the choices are narrowed by, none for a key that does something else there.
+fn narrowed_by(key: KeyEvent, choosing: &Choosing) -> Option<Message> {
+    let mut narrowed = choosing.narrowed.clone();
+    match key.code {
+        KeyCode::Char(' ') if narrowed.is_empty() => return None,
+        KeyCode::Char(character) if types_a_character(&key) => narrowed.push(character),
+        KeyCode::Backspace if !narrowed.is_empty() => {
+            narrowed.pop();
+        }
+        KeyCode::Esc if !narrowed.is_empty() => narrowed.clear(),
+        _ => return None,
+    }
+    Some(Message::Narrow(narrowed))
+}
+
+fn on_choices(
+    key: KeyEvent,
+    page: &Shown,
+    choosing: &Choosing,
+    model: &Model,
+    cursor: &mut Cursor,
+) -> Outcome {
+    if model.pending.is_some() {
+        let stops = !types_a_character(&key) && key.code == KeyCode::Char('s');
+        return if stops {
+            Outcome::Send(Message::Cancel)
+        } else {
+            on_a_page(key.code, page, model, cursor)
+        };
+    }
+    if let Some(message) = narrowed_by(key, choosing) {
+        cursor.selected = 0;
+        return Outcome::Send(message);
+    }
+    let code = match key.code {
+        KeyCode::Char(' ') => KeyCode::Enter,
+        KeyCode::Char(_) => return Outcome::Nothing,
+        code => code,
+    };
+    on_a_page(code, page, model, cursor)
+}
+
 fn on_a_page(key: KeyCode, page: &Shown, model: &Model, cursor: &mut Cursor) -> Outcome {
     let at_home = matches!(model.screen, Screen::Page(Page::Home));
     let refreshes = matches!(
@@ -292,11 +336,9 @@ fn on_a_form(key: KeyEvent, form: &Form, model: &Model, cursor: &mut Cursor) -> 
             return Outcome::Send(Message::Cancel);
         }
         KeyCode::Char('o') if is_command => {
-            return form
-                .asked
-                .as_ref()
-                .and_then(|asked| asked.url.clone())
-                .map_or(Outcome::Nothing, Outcome::Browse);
+            return form.address().map_or(Outcome::Nothing, |address| {
+                Outcome::Browse(address.to_owned())
+            });
         }
         _ if model.pending.is_some() => return Outcome::Nothing,
         KeyCode::Enter if cursor.selected >= form.fields.len() => {
@@ -342,6 +384,9 @@ pub fn handle(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
     }
     if cursor.editing.is_some() {
         return while_editing(key, model, cursor);
+    }
+    if let (Some(page), Screen::Choosing(choosing)) = (shown_page(model), &model.screen) {
+        return on_choices(key, &page, choosing, model, cursor);
     }
     if let Some(page) = shown_page(model) {
         return on_a_page(key.code, &page, model, cursor);

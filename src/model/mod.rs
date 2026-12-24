@@ -5,6 +5,7 @@ pub mod declared;
 mod loader;
 pub mod mapping;
 mod message;
+mod ready;
 mod screen;
 mod session;
 
@@ -21,6 +22,7 @@ use crate::runtime_client::{
 pub use answering::{Answering, Gone};
 pub use loader::{Chosen, Confirmation, Form, Listing, OWN_LOGIN_ITEM, Page};
 pub use message::{Command, ListRequest, Message};
+pub use ready::{Choosing, Pick, Pickable};
 pub use screen::{ActionResult, Field, FieldValue, Redacted, Screen};
 
 /// One plugin the session shows: its manifest as `ui` takes it, and the scope `config` reads and writes it in.
@@ -118,6 +120,8 @@ pub struct Model {
     after_failure: Option<Command>,
     /// An item being taken out of its plugin's settings, until the plugin's next listing tells whether it is.
     leaving: Option<loader::Leaving>,
+    /// The entry picked whose plugin is being installed.
+    picking: Option<ready::Pick>,
     session: Session,
     json: JsonReader,
 }
@@ -142,6 +146,7 @@ impl Model {
             trail: Vec::new(),
             after_failure: None,
             leaving: None,
+            picking: None,
             session,
             json: client.json_reader(),
         };
@@ -254,6 +259,17 @@ impl Model {
             Message::Refresh => {
                 self.notice = Some(CHECKING.to_owned());
                 Ok(self.list_all())
+            }
+            Message::Pick(pick) => self.pick(&pick),
+            Message::Toggle(place) => self.toggle(place, client),
+            Message::Narrow(narrowed) => {
+                self.narrow(narrowed);
+                Ok(Command::None)
+            }
+            Message::GoOn => self.go_on_with_chosen(client),
+            Message::TypeInstead => {
+                self.type_instead();
+                Ok(Command::None)
             }
             Message::Confirmed => self.confirmed(client),
             Message::Submit => self.submit(client),
@@ -499,6 +515,7 @@ impl Model {
                 unavailable.detail.unwrap_or_default()
             )),
             None if self.session.loader.is_some() => {
+                self.go_on_picking(&plugin)?;
                 self.notice = Some(format!("{}: installed", self.name_of(&plugin)));
                 Ok(self.list_all())
             }
