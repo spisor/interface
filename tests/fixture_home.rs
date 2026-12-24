@@ -389,13 +389,13 @@ impl FixtureHome {
         receiver
     }
 
-    /// The pids the hung action's child and grandchild wrote, once both have.
+    /// The pids the hung action's child and grandchild wrote, each before when it started, once both have.
     pub fn hung_processes(&self) -> HungProcesses {
         let started = Instant::now();
         let read = |name: &str| {
             std::fs::read_to_string(self.pids.join(name))
                 .ok()
-                .and_then(|text| text.trim().parse::<u32>().ok())
+                .and_then(|text| text.split_whitespace().next()?.parse::<u32>().ok())
         };
         loop {
             if let (Some(child), Some(grandchild)) = (read("child"), read("grandchild")) {
