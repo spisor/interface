@@ -113,6 +113,8 @@ pub struct Model {
     pub mapping: Result<Mapping, String>,
     /// What the user is told when models were chosen that the settings hold no more, or that cannot be told; no choice of none.
     pub missing_choice: Option<String>,
+    /// Whether the models chosen for this application alone are lost, so the ones shared with the others answer.
+    pub is_own_choice_replaced: bool,
     pub clock: Clock,
     /// Whether the user can leave for the application, which only a terminal the application can take over offers.
     pub can_start: bool,
@@ -144,6 +146,7 @@ impl Model {
             awaited: Vec::new(),
             mapping: Ok(Mapping::default()),
             missing_choice: None,
+            is_own_choice_replaced: false,
             clock: Clock::System,
             can_start: false,
             trail: Vec::new(),

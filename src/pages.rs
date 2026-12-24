@@ -309,6 +309,17 @@ fn left_to_own_login(model: &Model) -> Option<String> {
     })
 }
 
+/// That the models chosen for this application alone are lost, and which answer instead.
+fn replaced_choice(model: &Model) -> Option<String> {
+    model.is_own_choice_replaced.then(|| {
+        format!(
+            "The models you chose for {} alone are missing from its settings, so the ones you chose for all your \
+             applications answer until you choose again.",
+            application(model)
+        )
+    })
+}
+
 /// What the way back to the application's own login is called, none where a map cannot name it.
 fn start_with_own_login(model: &Model) -> Option<String> {
     let login = model.own_login()?;
@@ -907,6 +918,7 @@ fn models(model: &Model) -> Shown {
         application(model)
     )];
     lead.extend(left_to_own_login(model));
+    lead.extend(replaced_choice(model));
     lead.extend(unanswered(model));
     Shown {
         lead,
@@ -1087,6 +1099,7 @@ fn page(model: &Model, page: &Page) -> Shown {
         Page::Home => Shown {
             lead: left_to_own_login(model)
                 .into_iter()
+                .chain(replaced_choice(model))
                 .chain(unanswered(model))
                 .collect(),
             ..only(home(model))
