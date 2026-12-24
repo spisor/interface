@@ -103,6 +103,7 @@ impl RuntimeClient {
             layer: self.layer_of(number(declaration, "layer")?)?,
             choices: tree(declaration, "choices"),
             shape: tree(declaration, "shape"),
+            is_remembered: flag(declaration, "remembered")?,
         })
     }
 
@@ -129,7 +130,6 @@ impl RuntimeClient {
                 .collect::<Result<Vec<_>, String>>()?,
             places,
             access: tree(config, "access"),
-            model_map: optional_text(config, "model_map"),
         })
     }
 

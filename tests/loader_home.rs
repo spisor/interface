@@ -129,7 +129,6 @@ impl Home {
             let mut config = session.plugins[0].config.clone();
             config.plugin = manifest["id"].as_str().expect("an id").to_owned();
             config.settings = Vec::new();
-            config.model_map = None;
             session.plugins.push(SessionPlugin {
                 description: tree(manifest),
                 config,
@@ -175,7 +174,9 @@ impl Home {
     /// Loses the chosen models as an editor or another program would, past the interface.
     fn lose_the_choice(&self) {
         let mut front_door = self.model.session().plugins[0].config.clone();
-        front_door.model_map = None;
+        for declaration in &mut front_door.settings {
+            declaration.is_remembered = false;
+        }
         self.client
             .config_set(&front_door, "routes", &Tree::Null)
             .expect("the map goes");
@@ -406,7 +407,7 @@ fn chosen_models_that_are_missing_wait_for_the_user_to_choose_again_or_their_own
     home.lose_the_choice();
     home.open_again();
     let drawn = home.drawn();
-    assert!(drawn.contains("Nothing is sent: the models you"), "{drawn}");
+    assert!(drawn.contains("Until then prompts are refused"), "{drawn}");
     assert!(!drawn.contains("still answers"), "{drawn}");
     home.assert_snapshot("home-missing");
     home.choose("Models");
