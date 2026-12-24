@@ -1,0 +1,24 @@
+┌ Example Code ────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│  Requests for Opus and Haiku are refused now: config.json cannot be read.    │
+│  Repair it, then open this again.                                            │
+│                                                                              │
+│› Providers                   2 on                                            │
+│  Accounts                    none yet                                        │
+│  Models                      config.json cannot be read                      │
+│  Settings                                                                    │
+│  Leave                                                                       │
+│                                                                              │
+│  Needs a repair                                                              │
+│  fixture-plugin              config.json cannot be read                      │
+│                              To do: repair the file, or put it back          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  q leave

@@ -1,11 +1,11 @@
 ┌ Example Code / Models ───────────────────────────────────────────────────────┐
 │                                                                              │
 │  What Example Code asks for, and the model that answers. Enter chooses one.  │
-│  Requests for Opus and Haiku are refused now: a provider is on, and no       │
-│  model is chosen. Choose a model or "Your example login" under Models.       │
+│  No model is chosen, so "Your example login" still answers and no provider   │
+│  is asked. To use a provider, choose one of its models under Models.         │
 │                                                                              │
-│› Opus                        not chosen: its requests are refused            │
-│  Haiku                       not chosen: its requests are refused            │
+│› Opus                        not chosen: Your example login answers          │
+│  Haiku                       not chosen: Your example login answers          │
 │                                                                              │
 │                                                                              │
 │                                                                              │

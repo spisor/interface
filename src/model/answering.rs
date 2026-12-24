@@ -1,5 +1,6 @@
-//! Who answers what the application asks for, as routing decides it: the first of a slot's chain that is there, else a
-//! model whose id holds the slot's name, else what stands in for every slot without one, else nobody.
+//! Who answers what the application asks for, as routing decides it: the application's own login while no model is chosen
+//! at all, else the first of a slot's chain that is there, else a model whose id holds the slot's name, else what stands in
+//! for every slot without one, else nobody.
 
 use super::declared::{Items, Offered};
 use super::loader::Listing;
@@ -105,16 +106,31 @@ impl Model {
         Ok(mapping)
     }
 
+    /// Whether no provider is on, or would be once `gone` is.
+    fn is_alone(&self, gone: Option<&Gone>) -> bool {
+        self.providers()
+            .into_iter()
+            .all(|plugin| gone.is_some_and(|gone| gone.is_provider(&plugin.config.plugin)))
+    }
+
+    /// Whether the application's own login answers because no model is chosen, though a provider is on.
+    pub fn is_own_login_left_alone(&self) -> bool {
+        self.own_login().is_some()
+            && !self.is_alone(None)
+            && self.mapping.as_ref().is_ok_and(Mapping::is_empty)
+    }
+
     /// Who answers `slot`, or would once `gone` is.
     pub fn answering(&self, slot: &str, gone: Option<&Gone>) -> Answering {
+        let is_alone = self.is_alone(gone);
         let Ok(mapping) = self.mapping_without(gone) else {
-            return Answering::Nobody;
+            return if is_alone {
+                Answering::Itself
+            } else {
+                Answering::Nobody
+            };
         };
-        let is_alone = self
-            .providers()
-            .into_iter()
-            .all(|plugin| gone.is_some_and(|gone| gone.is_provider(&plugin.config.plugin)));
-        if is_alone && mapping.is_empty() {
+        if mapping.is_empty() && (is_alone || self.own_login().is_some()) {
             return Answering::Itself;
         }
         let is_there = |target: &Target| self.is_there(target, gone);
