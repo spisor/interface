@@ -125,24 +125,33 @@ impl Mapping {
         self.slots.iter().all(|(_, chain)| chain.is_empty())
     }
 
-    /// The target that answers a slot nothing is chosen for: the first one that `is_there` of `default`'s chain, else of
-    /// the first of `slots` with one, else of any other. The application's own login stands in only from the front of its
-    /// chain, since behind a provider it is that slot's alone.
+    /// The target that answers a slot nothing is chosen for: the first one that `is_there` of the chain that stands in for it,
+    /// `default`'s as it stands, else that of the first of `slots` with one, else any other. The application's own login stands
+    /// in from another slot only at the front of its chain, since behind a provider it is that slot's alone.
     pub fn stand_in(
         &self,
         slots: &[String],
         is_there: impl Fn(&Target) -> bool,
     ) -> Option<&Target> {
-        std::iter::once(DEFAULT_SLOT)
-            .chain(slots.iter().map(String::as_str))
+        let default = self.chain(DEFAULT_SLOT);
+        if !default.is_empty() {
+            return default.iter().find(|target| is_there(target));
+        }
+        slots
+            .iter()
             .map(|slot| self.chain(slot))
             .chain(self.slots.iter().map(|(_, chain)| chain.as_slice()))
             .find_map(|chain| {
                 let leads = chain.first() == Some(&Target::OwnLogin);
-                chain
-                    .iter()
-                    .find(|target| is_there(target) && (leads || **target != Target::OwnLogin))
+                let stands_in = |target: &&Target| leads || **target != Target::OwnLogin;
+                chain.iter().any(|target| stands_in(&target)).then(|| {
+                    chain
+                        .iter()
+                        .filter(stands_in)
+                        .find(|target| is_there(target))
+                })
             })
+            .flatten()
     }
 
     pub fn targets(&self) -> impl Iterator<Item = &Target> {
@@ -266,6 +275,17 @@ mod tests {
         assert_eq!(mapping.stand_in(&slots, |_| true), Some(&Target::OwnLogin));
         mapping.choose("default", 0, target("b"));
         assert_eq!(mapping.stand_in(&slots, |_| true), Some(&target("b")));
+        assert_eq!(
+            mapping.stand_in(&slots, |target| *target == Target::OwnLogin),
+            None,
+            "no other slot's choice answers for the one that stands in"
+        );
+        mapping.choose("default", 1, Target::OwnLogin);
+        assert_eq!(
+            mapping.stand_in(&slots, |target| *target == Target::OwnLogin),
+            Some(&Target::OwnLogin),
+            "the default stands in as it was chosen"
+        );
         let entry = Tree::Record(vec![("ownLogin".to_owned(), Tree::Boolean(false))]);
         let stored = Tree::Record(vec![("opus".to_owned(), Tree::List(vec![entry]))]);
         assert!(Mapping::read(Some(&stored)).is_err());
