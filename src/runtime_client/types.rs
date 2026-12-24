@@ -113,6 +113,8 @@ pub struct ConfigPlugin {
     pub places: Option<SecretPlaces>,
     /// The manifest's access list, by which config keeps a setting naming what the plugin may reach apart.
     pub access: Option<Tree>,
+    /// The setting that holds the plugin's model map as a front door, with which config keeps the note of a choice.
+    pub model_map: Option<String>,
 }
 
 /// Every place as places' resolve answers it for an environment.

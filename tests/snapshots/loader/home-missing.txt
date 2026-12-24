@@ -1,7 +1,7 @@
 ┌ Example Code ────────────────────────────────────────────────────────────────┐
 │                                                                              │
-│  The models you chose are missing from your settings, so nothing is sent.    │
-│  Choose them again under Models, or pick "Start with your example login".    │
+│  Nothing is sent: the models you chose are missing from your settings, so    │
+│  choose them again or start with your own login.                             │
 │                                                                              │
 │› Start Example Code                                                          │
 │  Providers                   2 on, 1 needs attention                         │

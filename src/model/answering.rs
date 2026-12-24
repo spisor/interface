@@ -117,14 +117,14 @@ impl Model {
     pub fn is_own_login_left_alone(&self) -> bool {
         self.own_login().is_some()
             && !self.is_alone(None)
-            && !self.is_choice_missing
+            && self.missing_choice.is_none()
             && self.mapping.as_ref().is_ok_and(Mapping::is_empty)
     }
 
     /// Whether nothing is sent until the user chooses their missing models again or their own login; without a provider it
     /// goes on answering, as nobody else can be meant.
     pub fn is_waiting_for_choice(&self) -> bool {
-        self.is_choice_missing && !self.is_alone(None)
+        self.missing_choice.is_some() && !self.is_alone(None)
     }
 
     /// Who answers `slot`, or would once `gone` is.
@@ -137,7 +137,7 @@ impl Model {
                 Answering::Nobody
             };
         };
-        if mapping.is_empty() && !is_alone && self.is_choice_missing {
+        if mapping.is_empty() && !is_alone && self.missing_choice.is_some() {
             return Answering::Nobody;
         }
         if mapping.is_empty() && (is_alone || self.own_login().is_some()) {

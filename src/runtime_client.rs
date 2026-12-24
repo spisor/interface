@@ -17,8 +17,7 @@ use weivel_rust::host::{
 use weivel_rust::standard::{Standard, StandardJson};
 
 use read::{
-    elements, entry_name, entry_number, flag, in_record, members, number, optional_text, text,
-    texts, tree,
+    elements, entry_name, entry_number, flag, members, number, optional_text, text, texts, tree,
 };
 pub use types::{
     CatalogSource, CatalogSourceKind, ConfigPlugin, EntryKind, Environment, FieldDeclaration,
@@ -32,8 +31,6 @@ const DECLARATION_FILE_NAME: &str = "library.json";
 const UI_KIND: &str = "runtime_ui_kind";
 const FIELD_KIND: &str = "runtime_ui_field_kind";
 const LIST_STATE: &str = "runtime_list_state";
-/// What the host's settings hold of a front door whose models the user chose, beside its switch.
-const MODELS_CHOSEN: &str = "modelsChosen";
 const SETTINGS_LAYER: &str = "runtime_settings_layer";
 const CATALOG_SOURCE_KIND: &str = "runtime_catalog_source_kind";
 
@@ -467,6 +464,9 @@ impl RuntimeClient {
         if let Some(access) = &plugin.access {
             members.insert("access", Value::Tree(access.clone()));
         }
+        if let Some(model_map) = &plugin.model_map {
+            members.insert("model_map", text_value(model_map));
+        }
         if let Some(places) = &plugin.places {
             members.insert(
                 "places",
@@ -538,46 +538,25 @@ impl RuntimeClient {
         }
     }
 
+    /// What config tells the user of the setting at `key`, none for nothing: of a front door's model map, that the models they
+    /// chose are missing or that this cannot be told, as a clause with what to do.
+    pub fn config_note(&self, plugin: &ConfigPlugin, key: &str) -> Result<Option<String>, String> {
+        let inputs = Inputs::from([
+            ("plugin".to_owned(), self.config_plugin_value(plugin)?),
+            (
+                "argument".to_owned(),
+                Value::Struct(Members::from([("key", text_value(key))])),
+            ),
+        ]);
+        match RuntimeClient::answered(&self.services.config, "note", &inputs)? {
+            Some(Value::Struct(told)) => Ok(optional_text(&told, "note")),
+            None | Some(Value::NoValue) => Ok(None),
+            Some(other) => Err(format!("config.note answered no note but {other:?}")),
+        }
+    }
+
     /// Switches the plugin `id` on or off for the host whose home `beside`, any plugin of it, is read in.
     pub fn switch_plugin(&self, beside: &ConfigPlugin, id: &str, on: bool) -> Result<(), String> {
-        self.set_of_plugin(beside, id, "enabled", Tree::Boolean(on))
-    }
-
-    /// Notes beside the front door's switch that the user chose models, or takes the note away once they chose none, so a
-    /// choice that is lost is told from none.
-    pub fn note_models_chosen(
-        &self,
-        front_door: &ConfigPlugin,
-        are_chosen: bool,
-    ) -> Result<(), String> {
-        let note = if are_chosen {
-            Tree::Boolean(true)
-        } else {
-            Tree::Null
-        };
-        self.set_of_plugin(front_door, &front_door.plugin, MODELS_CHOSEN, note)
-    }
-
-    /// Whether the note stands that the user chose models of `front_door`.
-    pub fn are_models_noted(&self, front_door: &ConfigPlugin) -> Result<bool, String> {
-        let inputs = Inputs::from([(
-            "scope".to_owned(),
-            Value::Struct(RuntimeClient::settings_scope(front_door)),
-        )]);
-        let settings = match RuntimeClient::answered(&self.services.settings, "all", &inputs)? {
-            Some(Value::Tree(settings)) => settings,
-            other => {
-                return Err(format!("settings.all answered no settings but {other:?}"));
-            }
-        };
-        let noted = ["plugins", &front_door.plugin, MODELS_CHOSEN]
-            .iter()
-            .try_fold(&settings, |tree, name| in_record(tree, name));
-        Ok(noted == Some(&Tree::Boolean(true)))
-    }
-
-    /// The host whose home `beside`, any plugin of it, is read in, as the settings service takes it.
-    fn settings_scope(beside: &ConfigPlugin) -> Members {
         let mut scope = Members::from([
             ("home", text_value(&beside.home)),
             ("portable", optional_text_value(beside.portable.as_deref())),
@@ -585,27 +564,13 @@ impl RuntimeClient {
         if let Some(names) = &beside.names {
             scope.insert("names", Value::Tree(names.clone()));
         }
-        scope
-    }
-
-    /// Writes what the host's settings hold of the plugin `id` at `member`, `Tree::Null` removing it.
-    fn set_of_plugin(
-        &self,
-        beside: &ConfigPlugin,
-        id: &str,
-        member: &str,
-        value: Tree,
-    ) -> Result<(), String> {
         let inputs = Inputs::from([
-            (
-                "scope".to_owned(),
-                Value::Struct(RuntimeClient::settings_scope(beside)),
-            ),
+            ("scope".to_owned(), Value::Struct(scope)),
             (
                 "change".to_owned(),
                 Value::Struct(Members::from([
-                    ("key", text_value(&format!("plugins.{id}.{member}"))),
-                    ("value", Value::Tree(value)),
+                    ("key", text_value(&format!("plugins.{id}.enabled"))),
+                    ("value", Value::Tree(Tree::Boolean(on))),
                     (
                         "layer",
                         Value::U32(self.layer_number(SettingsLayer::Application)?),
