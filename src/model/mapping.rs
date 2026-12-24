@@ -125,24 +125,33 @@ impl Mapping {
         self.slots.iter().all(|(_, chain)| chain.is_empty())
     }
 
-    /// The target that answers a slot nothing is chosen for: the first one that `is_there` of `default`'s chain, else of
-    /// the first of `slots` with one, else of any other. The application's own login stands in only from the front of its
-    /// chain, since behind a provider it is that slot's alone.
+    /// The target that answers a slot nothing is chosen for: the first one that `is_there` of the chain that stands in for it,
+    /// `default`'s as it stands, else that of the first of `slots` with one, else any other. The application's own login stands
+    /// in from another slot only at the front of its chain, since behind a provider it is that slot's alone.
     pub fn stand_in(
         &self,
         slots: &[String],
         is_there: impl Fn(&Target) -> bool,
     ) -> Option<&Target> {
-        std::iter::once(DEFAULT_SLOT)
-            .chain(slots.iter().map(String::as_str))
+        let default = self.chain(DEFAULT_SLOT);
+        if !default.is_empty() {
+            return default.iter().find(|target| is_there(target));
+        }
+        slots
+            .iter()
             .map(|slot| self.chain(slot))
             .chain(self.slots.iter().map(|(_, chain)| chain.as_slice()))
             .find_map(|chain| {
                 let leads = chain.first() == Some(&Target::OwnLogin);
-                chain
-                    .iter()
-                    .find(|target| is_there(target) && (leads || **target != Target::OwnLogin))
+                let stands_in = |target: &&Target| leads || **target != Target::OwnLogin;
+                chain.iter().any(|target| stands_in(&target)).then(|| {
+                    chain
+                        .iter()
+                        .filter(stands_in)
+                        .find(|target| is_there(target))
+                })
             })
+            .flatten()
     }
 
     pub fn targets(&self) -> impl Iterator<Item = &Target> {
@@ -222,15 +231,15 @@ mod tests {
     #[test]
     fn a_chain_keeps_its_order_when_a_target_is_added_replaced_or_taken_out() {
         let mut mapping = Mapping::default();
-        mapping.choose("opus", 0, target("a"));
-        mapping.choose("opus", 1, target("b"));
-        mapping.choose("Opus", 0, target("c"));
-        assert_eq!(models(&mapping, "opus"), ["c", "b"]);
+        mapping.choose("deep", 0, target("a"));
+        mapping.choose("deep", 1, target("b"));
+        mapping.choose("Deep", 0, target("c"));
+        assert_eq!(models(&mapping, "deep"), ["c", "b"]);
         let read = Mapping::read(Some(&mapping.to_tree())).expect("it reads what it wrote");
         assert_eq!(read, mapping);
-        mapping.take_out("opus", 0);
-        assert_eq!(models(&mapping, "opus"), ["b"]);
-        mapping.take_out("opus", 0);
+        mapping.take_out("deep", 0);
+        assert_eq!(models(&mapping, "deep"), ["b"]);
+        mapping.take_out("deep", 0);
         assert!(mapping.is_empty());
         assert_eq!(mapping.to_tree(), Tree::Record(Vec::new()));
     }
@@ -239,44 +248,55 @@ mod tests {
     fn a_target_chosen_again_moves_and_never_stands_twice() {
         let mut mapping = Mapping::default();
         for (position, model) in ["a", "b", "c"].into_iter().enumerate() {
-            mapping.choose("opus", position, target(model));
+            mapping.choose("deep", position, target(model));
         }
         let renamed = Target::Model {
             provider: "one".to_owned(),
             model: "c".to_owned(),
             name: Some("C".to_owned()),
         };
-        mapping.choose("opus", 0, renamed);
-        assert_eq!(models(&mapping, "opus"), ["c", "b"]);
-        mapping.choose("opus", 2, target("c"));
-        assert_eq!(models(&mapping, "opus"), ["b", "c"]);
+        mapping.choose("deep", 0, renamed);
+        assert_eq!(models(&mapping, "deep"), ["c", "b"]);
+        mapping.choose("deep", 2, target("c"));
+        assert_eq!(models(&mapping, "deep"), ["b", "c"]);
     }
 
     #[test]
     fn the_own_login_is_stored_by_its_member_alone_and_stands_in_only_from_the_front() {
-        let slots = ["opus".to_owned(), "haiku".to_owned()];
+        let slots = ["deep".to_owned(), "quick".to_owned()];
         let mut mapping = Mapping::default();
         assert_eq!(mapping.stand_in(&slots, |_| true), None);
-        mapping.choose("haiku", 0, target("a"));
-        mapping.choose("haiku", 1, Target::OwnLogin);
+        mapping.choose("quick", 0, target("a"));
+        mapping.choose("quick", 1, Target::OwnLogin);
         let stored = mapping.to_tree();
         assert_eq!(Mapping::read(Some(&stored)), Ok(mapping.clone()));
         assert_eq!(mapping.stand_in(&slots, |_| true), Some(&target("a")));
-        mapping.choose("opus", 0, Target::OwnLogin);
+        mapping.choose("deep", 0, Target::OwnLogin);
         assert_eq!(mapping.stand_in(&slots, |_| true), Some(&Target::OwnLogin));
         mapping.choose("default", 0, target("b"));
         assert_eq!(mapping.stand_in(&slots, |_| true), Some(&target("b")));
+        assert_eq!(
+            mapping.stand_in(&slots, |target| *target == Target::OwnLogin),
+            None,
+            "no other slot's choice answers for the one that stands in"
+        );
+        mapping.choose("default", 1, Target::OwnLogin);
+        assert_eq!(
+            mapping.stand_in(&slots, |target| *target == Target::OwnLogin),
+            Some(&Target::OwnLogin),
+            "the default stands in as it was chosen"
+        );
         let entry = Tree::Record(vec![("ownLogin".to_owned(), Tree::Boolean(false))]);
-        let stored = Tree::Record(vec![("opus".to_owned(), Tree::List(vec![entry]))]);
+        let stored = Tree::Record(vec![("deep".to_owned(), Tree::List(vec![entry]))]);
         assert!(Mapping::read(Some(&stored)).is_err());
     }
 
     #[test]
     fn a_stored_map_of_another_shape_is_refused_and_never_written_over() {
         for stored in [
-            Tree::Text("opus".to_owned()),
-            Tree::Record(vec![("opus".to_owned(), Tree::Text("a".to_owned()))]),
-            Tree::Record(vec![("opus".to_owned(), Tree::List(vec![Tree::Null]))]),
+            Tree::Text("deep".to_owned()),
+            Tree::Record(vec![("deep".to_owned(), Tree::Text("a".to_owned()))]),
+            Tree::Record(vec![("deep".to_owned(), Tree::List(vec![Tree::Null]))]),
         ] {
             assert!(Mapping::read(Some(&stored)).is_err(), "{stored:?}");
         }

@@ -18,7 +18,7 @@ use spisor_interface::model::{
     ActionResult, Command, Left, Message, Model, Page, Session, SessionPlugin,
 };
 use spisor_interface::runtime_client::{
-    LoaderFacts, ModelMapPlace, Problem, RunActionRequest, RuntimeClient,
+    Installed, LoaderFacts, ModelMapPlace, Problem, RunActionRequest, RuntimeClient,
 };
 use spisor_interface::terminal::keys::{self, Outcome};
 use spisor_interface::terminal::{Cursor, draw};
@@ -48,7 +48,7 @@ fn provider_manifest() -> Value {
                 "inputs": {
                     "a-name": {"type": "text", "label": "Short name", "help": "such as work"},
                     "b-address": {"type": "text", "label": "Address", "help": "such as https://api.example.com/v1"},
-                    "c-format": {"type": "choice", "label": "Format", "choices": ["openai", "gemini"]},
+                    "c-format": {"type": "choice", "label": "Format", "choices": ["packed", "spaced"]},
                     "d-models": {"type": "list", "label": "Models", "optional": true, "help": "with commas between them"},
                     "e-key": {"type": "secret", "label": "Key"}
                 }
@@ -114,7 +114,7 @@ fn loader_facts() -> LoaderFacts {
             front_door: PLUGIN.to_owned(),
             setting: "routes".to_owned(),
         }),
-        slots: vec!["opus".to_owned(), "haiku".to_owned()],
+        slots: vec!["deep".to_owned(), "quick".to_owned()],
         own_login: Some("Your example login".to_owned()),
         is_shortened: true,
     }
@@ -159,6 +159,35 @@ impl Home {
         home.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
         home.listed(SIGN_IN, ActionResult::Answered(tree(&json!({"items": []}))));
         home
+    }
+
+    /// The same home as the user finds it when they open the interface again.
+    fn open_again(&mut self) {
+        let session = self.model.session().clone();
+        self.model = Model::open(&self.client, session).expect("the model opens");
+        self.model.can_start = true;
+        self.cursor = Cursor::default();
+        self.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
+        self.listed(SIGN_IN, ActionResult::Answered(tree(&json!({"items": []}))));
+    }
+
+    /// Loses the chosen models as an editor or another program would, past the interface.
+    fn lose_the_choice(&self) {
+        let mut front_door = self.model.session().plugins[0].config.clone();
+        for declaration in &mut front_door.settings {
+            declaration.is_remembered = false;
+        }
+        self.client
+            .config_set(&front_door, "routes", &Tree::Null)
+            .expect("the map goes");
+    }
+
+    /// Chooses a model for Deep from the home.
+    fn choose_a_model(&mut self) {
+        self.choose("Models");
+        self.choose("Deep");
+        self.choose("+ Choose a model");
+        self.choose("work large");
     }
 
     fn send(&mut self, message: Message) -> Command {
@@ -309,6 +338,134 @@ fn the_home_starts_the_application_with_its_first_entry() {
     home.assert_narrow_snapshot("home-narrow");
     home.enter();
     assert_eq!(home.model.left, Some(Left::Start));
+}
+
+/// Until a model is chosen no provider is asked, so nothing is refused either, and the user reads how to choose.
+#[test]
+fn with_nothing_chosen_the_own_login_answers_and_the_home_says_how_to_choose() {
+    let mut home = Home::with_providers("loader-nothing-chosen");
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("so \"Your example login\" still answers"),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("refused"), "{drawn}");
+    home.choose("Models");
+    let drawn = home.drawn();
+    assert_eq!(
+        drawn
+            .matches("not chosen: Your example login answers")
+            .count(),
+        2,
+        "{drawn}"
+    );
+    home.choose("Deep");
+    home.choose("+ Choose a model");
+    home.choose("work large");
+    home.press(KeyCode::Esc);
+    let drawn = home.drawn();
+    assert!(
+        !drawn.contains("still answers") && drawn.contains("not chosen: work large answers"),
+        "{drawn}"
+    );
+    home.choose("Deep");
+    home.choose("work large");
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("no model is chosen then, and Your example"),
+        "{drawn}"
+    );
+    home.choose("Take it out");
+    home.press(KeyCode::Esc);
+    home.press(KeyCode::Esc);
+    let drawn = home.drawn();
+    assert!(drawn.contains("still answers"), "{drawn}");
+}
+
+#[test]
+fn an_application_whose_own_login_no_map_can_name_refuses_what_nobody_was_chosen_for() {
+    let mut home = Home::with_providers("loader-no-own-login");
+    let mut session = home.model.session().clone();
+    let loader = session.loader.as_mut().expect("the loader is there");
+    loader.own_login = None;
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.cursor = Cursor::default();
+    home.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
+    home.listed(SIGN_IN, ActionResult::Answered(tree(&json!({"items": []}))));
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("are refused now: a provider is on, and no"),
+        "{drawn}"
+    );
+}
+
+/// The note of a choice outlives the file the choice was in, so its loss is no choice of none.
+#[test]
+fn chosen_models_that_are_missing_wait_for_the_user_to_choose_again_or_their_own_login() {
+    let mut home = Home::with_providers("loader-choice-missing");
+    home.choose_a_model();
+    home.lose_the_choice();
+    home.open_again();
+    let drawn = home.drawn();
+    assert!(drawn.contains("Until then prompts are refused"), "{drawn}");
+    assert!(!drawn.contains("still answers"), "{drawn}");
+    home.assert_snapshot("home-missing");
+    home.choose("Models");
+    assert!(
+        home.drawn().contains("its requests are refused"),
+        "{}",
+        home.drawn()
+    );
+    home.choose("Start with your example login");
+    let drawn = home.drawn();
+    assert!(drawn.contains("still answers"), "{drawn}");
+    home.open_again();
+    assert!(home.drawn().contains("still answers"), "{}", home.drawn());
+
+    home.choose_a_model();
+    home.lose_the_choice();
+    home.open_again();
+    home.choose_a_model();
+    home.open_again();
+    let drawn = home.drawn();
+    assert!(!drawn.contains("missing"), "{drawn}");
+    home.choose("Models");
+    home.choose("Deep");
+    home.choose("work large");
+    home.choose("Take it out");
+    home.open_again();
+    let drawn = home.drawn();
+    assert!(drawn.contains("still answers"), "{drawn}");
+}
+
+/// A file that is damaged reads as one that says nothing, which would show a choice that is there as none.
+#[test]
+fn settings_that_cannot_be_read_are_said_and_are_no_missing_choice() {
+    let damaged = Problem {
+        id: PLUGIN.to_owned(),
+        version: Some("1.0.0".to_owned()),
+        detail: "config.json cannot be read".to_owned(),
+        fix: Some("repair the file, or put it back".to_owned()),
+    };
+    let mut home = Home::with_providers("loader-damaged");
+    let mut session = home.model.session().clone();
+    session.problems.push(damaged.clone());
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.cursor = Cursor::default();
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("config.json cannot be read, so nobody knows"),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("still answers"), "{drawn}");
+    home.assert_snapshot("home-damaged");
+    let mut alone = Home::lay_out("loader-damaged-alone", &[]);
+    let mut session = alone.model.session().clone();
+    session.problems.push(damaged);
+    alone.model = Model::open(&alone.client, session).expect("the model opens");
+    let drawn = alone.drawn();
+    assert!(drawn.contains("config.json cannot be read"), "{drawn}");
+    assert!(!drawn.contains("refused"), "{drawn}");
 }
 
 #[test]
@@ -503,7 +660,7 @@ fn a_provider_is_added_through_its_form_and_the_key_is_never_shown() {
     let request = action_of(home.enter());
     assert_eq!(request.action, "add");
     assert_eq!(input_text(&request, "a-name").as_deref(), Some("quark"));
-    assert_eq!(input_text(&request, "c-format").as_deref(), Some("gemini"));
+    assert_eq!(input_text(&request, "c-format").as_deref(), Some("spaced"));
     assert_eq!(input_text(&request, "d-models"), None);
     assert_eq!(input_text(&request, "e-key").as_deref(), Some(SECRET_TEXT));
     let failed = ActionResult::Failed("the address answered nothing".to_owned());
@@ -616,7 +773,7 @@ fn a_model_gets_a_target_and_the_next_one_and_both_are_stored() {
     let mut home = Home::with_providers("loader-models");
     home.choose("Models");
     home.assert_snapshot("models-none");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.assert_snapshot("pick");
     home.choose("work large");
@@ -630,7 +787,7 @@ fn a_model_gets_a_target_and_the_next_one_and_both_are_stored() {
     let chain = again
         .mapping
         .expect("the stored map reads")
-        .chain("opus")
+        .chain("deep")
         .to_vec();
     assert_eq!(
         chain
@@ -644,17 +801,17 @@ fn a_model_gets_a_target_and_the_next_one_and_both_are_stored() {
             .collect::<Vec<_>>(),
         [("custom", "work/large"), ("custom", "home/small")]
     );
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("First");
     home.choose("Take it out");
-    assert_eq!(home.model.mapping.as_ref().unwrap().chain("opus").len(), 1);
+    assert_eq!(home.model.mapping.as_ref().unwrap().chain("deep").len(), 1);
 }
 
 #[test]
 fn the_own_login_can_answer_first_and_shows_its_limit_where_it_is_known() {
     let mut home = Home::with_providers("loader-own-login");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.assert_snapshot("pick-own-login");
     home.choose("Your example login");
@@ -707,7 +864,7 @@ fn the_own_login_can_answer_first_and_shows_its_limit_where_it_is_known() {
 fn two_models_of_one_key_are_said_to_be_limited_together() {
     let mut home = Home::with_providers("loader-shared-key");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.choose("+ Add one behind it");
@@ -722,13 +879,13 @@ fn two_models_of_one_key_are_said_to_be_limited_together() {
 fn a_provider_is_switched_off_only_after_saying_who_answers_then() {
     let mut home = Home::with_providers("loader-switch-off");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.choose("+ Add one behind it");
     home.choose("Your example login");
     home.press(KeyCode::Esc);
-    home.choose("Haiku");
+    home.choose("Quick");
     home.choose("+ Choose a model");
     home.choose("home small");
     home.press(KeyCode::Esc);
@@ -765,7 +922,7 @@ fn a_provider_that_is_off_says_what_open_windows_get_once_it_is_on() {
 fn a_model_that_is_gone_is_said_to_be_so_before_the_application_starts() {
     let mut home = Home::with_providers("loader-gone");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.press(KeyCode::Esc);
@@ -832,7 +989,7 @@ fn a_long_list_is_gone_through_by_pages_and_to_its_ends() {
         .collect();
     home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     let on = |home: &mut Home, key: KeyCode, label: &str| {
         home.press(key);
@@ -876,7 +1033,7 @@ fn a_refused_choice_is_said_without_a_word_of_the_setting() {
     }
     home.model = Model::open(&home.client, session).expect("the model opens");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("Your example login");
     let failure = home.model.failure.clone().expect("it is refused");
@@ -921,7 +1078,7 @@ fn a_plugin_is_switched_off_and_on_for_its_loader_and_stays_known_meanwhile() {
 
 const PLACE: &str = "https://a.example/v1";
 
-/// A loader's home whose native plugin really holds one place it may reach, its two models chosen for Opus and Haiku.
+/// A loader's home whose native plugin really holds one place it may reach, its two models chosen for Deep and Quick.
 fn home_with_a_place(name: &str) -> Home {
     let fixture = FixtureHome::lay_out_with_actions(name);
     let client = client();
@@ -949,7 +1106,7 @@ fn home_with_a_place(name: &str) -> Home {
     session.loader = Some(loader_facts());
     let mut home = Home::over(fixture, client, session);
     home.listed(NATIVE_PLUGIN, places("ready"));
-    for (slot, model) in [("Opus", "work large"), ("Haiku", "work fast")] {
+    for (slot, model) in [("Deep", "work large"), ("Quick", "work fast")] {
         home.choose("Models");
         home.choose(slot);
         home.choose("+ Choose a model");
@@ -1002,7 +1159,7 @@ fn a_removal_names_the_address_and_who_answers_then_and_runs_only_agreed_to() {
 fn a_removal_says_that_the_own_login_left_alone_in_a_chain_answers_for_all() {
     let mut home = home_with_a_place("loader-remove-login-left");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Add one behind it");
     home.choose("Your example login");
     home.press(KeyCode::Esc);
@@ -1012,7 +1169,7 @@ fn a_removal_says_that_the_own_login_left_alone_in_a_chain_answers_for_all() {
     home.choose("Remove place");
     let drawn = home.drawn();
     assert!(
-        drawn.contains("Opus and Haiku: Your example login answers then."),
+        drawn.contains("Deep and Quick: Your example login answers then."),
         "{drawn}"
     );
 }
@@ -1107,16 +1264,32 @@ fn a_removal_that_changed_nothing_leaves_its_models_chosen() {
 }
 
 #[test]
-fn an_unset_model_names_the_one_that_is_called_like_it() {
-    let mut home = Home::with_providers("loader-alike");
+fn no_model_answers_because_it_is_called_like_what_is_asked_for() {
+    let mut home = Home::with_providers("loader-called-like-it");
     let mut answer = endpoints();
-    answer["models"] = json!([{"id": "work/large", "name": "work large"}, {"id": "home/my-haiku", "name": "home my-haiku"}]);
+    answer["models"] = json!([
+        {"id": "work/large", "name": "work large"},
+        {"id": "home/my-deep", "name": "home my-deep"},
+        {"id": "home/my-quick", "name": "home my-quick"},
+    ]);
     home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
     home.choose("Models");
-    let drawn = home.drawn();
+    home.choose("Deep");
+    home.choose("+ Choose a model");
+    home.choose("work large");
+    home.press(KeyCode::Esc);
+    let chosen = home.drawn();
     assert!(
-        drawn.contains("not chosen: home my-haiku answers"),
-        "{drawn}"
+        chosen.contains("not chosen: work large answers"),
+        "{chosen}"
+    );
+    answer["models"].as_array_mut().unwrap().remove(0);
+    home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
+    let gone = home.drawn();
+    assert!(gone.contains("(not there any more)"), "{gone}");
+    assert!(
+        gone.contains("not chosen: its requests are refused"),
+        "{gone}"
     );
 }
 
@@ -1190,4 +1363,347 @@ fn every_window_size_draws_and_a_low_one_keeps_the_chosen_row_in_sight() {
     }
     let drawn = text_of(&home.buffer(80, 6, ColourDepth::Ansi16));
     assert!(drawn.contains("\u{203a} + Add an account"), "{drawn}");
+}
+
+/// The provider's manifest with two entries ready to pick for `add`, one of which needs no key.
+fn ready_manifest() -> Value {
+    let mut manifest = provider_manifest();
+    let add = &mut manifest["actions"]["add"];
+    add["inputs"]["d-models"]["asked"] = json!(true);
+    add["inputs"]["f-service"] = json!({"type": "text", "asked": true});
+    add["setting"] = json!({"key": "endpoints", "add": {"id": "a-name"}});
+    add["ready"] = json!({"file": "services.json", "input": "f-service", "entries": [
+        {
+            "id": "quark", "label": "Quark", "said": "some models free",
+            "notes": ["50 requests a day are free.", "Quark's terms allow one account a person."],
+            "link": {"label": "Get a key", "url": "https://quark.example/keys"},
+            "input": {"a-name": "quark", "b-address": "https://quark.example/v1", "c-format": "packed"}
+        },
+        {
+            "id": "local", "label": "Models on this PC", "said": "free, on your own hardware",
+            "notes": ["Nothing leaves this PC."],
+            "input": {"a-name": "local", "b-address": "http://localhost:1/v1", "c-format": "packed"},
+            "withoutInputs": ["e-key"]
+        }
+    ]});
+    manifest
+}
+
+/// The home over `ready_manifest`, its `add` without the setting it changes, since runtime holds no such plugin.
+fn home_with_ready(name: &str) -> Home {
+    let mut manifest = ready_manifest();
+    manifest["actions"]["add"]
+        .as_object_mut()
+        .expect("an action")
+        .remove("setting");
+    let mut home = Home::lay_out(name, &[manifest]);
+    home.listed(
+        PROVIDER,
+        ActionResult::Answered(tree(&json!({"items": []}))),
+    );
+    home
+}
+
+fn asks_for_models(count: usize) -> ActionResult {
+    let mut choices = vec![
+        json!({"value": "good", "label": "good", "marked": true}),
+        json!({"value": {"id": "large", "context": 64000}, "label": "large", "said": "Large One"}),
+    ];
+    choices.extend((2..count).map(|index| {
+        let name = format!("model-{index}");
+        json!({"value": name, "label": name})
+    }));
+    ActionResult::Answered(tree(&json!({"ask": {
+        "input": "d-models",
+        "say": "Which models of Quark do you want to use?",
+        "choices": choices
+    }})))
+}
+
+fn input_of<'a>(request: &'a RunActionRequest, name: &str) -> Option<&'a Tree> {
+    match &request.input {
+        Tree::Record(members) => members
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_service_is_picked_and_asks_for_its_key_alone_and_then_which_models() {
+    let mut home = home_with_ready("loader-ready");
+    home.choose("Providers");
+    home.choose("+ Add a provider");
+    home.assert_snapshot("add-ready");
+    assert_eq!(home.choose("Quark"), Command::None);
+    home.assert_snapshot("ready-form");
+    let opened = keys::handle(
+        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+        &home.model,
+        &mut home.cursor,
+    );
+    assert_eq!(
+        opened,
+        Outcome::Browse("https://quark.example/keys".to_owned())
+    );
+    home.enter();
+    assert_eq!(home.enter(), Command::None);
+    assert_eq!(home.model.failure.as_deref(), Some("Key is still empty"));
+    home.press(KeyCode::Up);
+    home.type_text(SECRET_TEXT);
+    home.enter();
+    let first = action_of(home.enter());
+    assert_eq!(input_text(&first, "f-service").as_deref(), Some("quark"));
+    assert_eq!(input_text(&first, "e-key").as_deref(), Some(SECRET_TEXT));
+    assert_eq!(input_of(&first, "b-address"), None, "C fills it in");
+    home.send(Message::Finished(asks_for_models(2)));
+    home.assert_snapshot("ready-models");
+    home.choose("large");
+    home.choose("good");
+    let second = action_of(home.choose("Go on with the 1 chosen"));
+    assert_eq!(input_text(&second, "e-key").as_deref(), Some(SECRET_TEXT));
+    assert_eq!(
+        input_of(&second, "d-models"),
+        Some(&tree(&json!([{"id": "large", "context": 64000}])))
+    );
+    home.send(Message::Finished(ActionResult::Answered(tree(&json!({
+        "endpoint": "quark",
+        "said": "The key is not checked yet."
+    })))));
+    assert_eq!(
+        home.model.notice.as_deref(),
+        Some("Quark: done. The key is not checked yet.")
+    );
+    assert!(home.drawn().contains("What do you want to add?"));
+    assert!(!format!("{:?}", home.model).contains(SECRET_TEXT));
+}
+
+#[test]
+fn a_service_that_needs_no_key_is_told_of_before_anything_runs() {
+    let mut home = home_with_ready("loader-ready-local");
+    home.send(Message::Show(Page::Add));
+    assert_eq!(home.choose("Models on this PC"), Command::None);
+    let drawn = home.drawn();
+    assert!(drawn.contains("Nothing leaves this PC."), "{drawn}");
+    assert!(!drawn.contains("Key"), "{drawn}");
+    let request = action_of(home.enter());
+    assert_eq!(input_text(&request, "f-service").as_deref(), Some("local"));
+}
+
+#[test]
+fn many_choices_are_narrowed_by_what_is_typed() {
+    let mut home = home_with_ready("loader-ready-many");
+    home.send(Message::Show(Page::Add));
+    home.choose("Models on this PC");
+    action_of(home.enter());
+    home.send(Message::Finished(asks_for_models(400)));
+    let drawn = home.drawn();
+    assert!(drawn.contains("There are 400."), "{drawn}");
+    home.type_text("L-39");
+    let drawn = home.drawn();
+    assert!(drawn.contains("11 of 400 have \"L-39\""), "{drawn}");
+    home.choose("model-395");
+    home.press(KeyCode::Backspace);
+    assert!(home.drawn().contains("\"L-3\""), "{}", home.drawn());
+    home.press(KeyCode::Esc);
+    assert!(home.drawn().contains("There are 400."), "esc shows all");
+    let request = action_of(home.choose("Go on with the 2 chosen"));
+    assert_eq!(
+        input_of(&request, "d-models"),
+        Some(&tree(&json!(["good", "model-395"])))
+    );
+}
+
+#[test]
+fn models_that_are_not_offered_are_typed() {
+    let mut home = home_with_ready("loader-ready-typed");
+    home.send(Message::Show(Page::Add));
+    home.choose("Models on this PC");
+    action_of(home.enter());
+    home.send(Message::Finished(asks_for_models(2)));
+    home.choose("Type them instead");
+    home.type_text("one, two");
+    home.enter();
+    let request = action_of(home.enter());
+    assert_eq!(
+        input_of(&request, "d-models"),
+        Some(&tree(&json!(["one", "two"])))
+    );
+    home.send(Message::Finished(ActionResult::Answered(Tree::Null)));
+    assert!(
+        home.drawn().contains("What do you want to add?"),
+        "every screen of it is left:\n{}",
+        home.drawn()
+    );
+}
+
+#[test]
+fn nothing_goes_on_while_no_choice_is_taken() {
+    let mut home = home_with_ready("loader-ready-none");
+    home.send(Message::Show(Page::Add));
+    home.choose("Models on this PC");
+    action_of(home.enter());
+    home.send(Message::Finished(asks_for_models(2)));
+    home.choose("good");
+    let drawn = home.drawn();
+    assert!(drawn.contains("Choose at least one"), "{drawn}");
+    assert_eq!(home.send(Message::GoOn), Command::None);
+    assert_eq!(home.model.failure.as_deref(), Some("choose at least one"));
+}
+
+#[test]
+fn a_service_that_was_added_leads_to_its_own_page() {
+    let mut home = Home::lay_out("loader-ready-added", &[ready_manifest()]);
+    home.listed(
+        PROVIDER,
+        ActionResult::Answered(tree(&json!({
+            "items": [{"id": "quark", "label": "Quark", "state": "ready", "said": "key saved"}]
+        }))),
+    );
+    home.send(Message::Show(Page::Add));
+    assert!(home.drawn().contains("added already"), "{}", home.drawn());
+    home.choose("Quark");
+    assert!(home.drawn().contains("Key saved"), "{}", home.drawn());
+}
+
+#[test]
+fn a_picked_service_that_needs_its_key_is_not_said_to_do_without() {
+    let mut manifest = ready_manifest();
+    let key = &mut manifest["actions"]["add"]["inputs"]["e-key"];
+    key["optional"] = json!(true);
+    key["help"] = json!("left empty where none is checked");
+    let mut home = Home::lay_out("loader-ready-key", &[manifest]);
+    home.listed(
+        PROVIDER,
+        ActionResult::Answered(tree(&json!({"items": []}))),
+    );
+    home.send(Message::Show(Page::Add));
+    home.choose("Quark");
+    let drawn = home.drawn();
+    assert!(drawn.contains("Key"), "{drawn}");
+    assert!(!drawn.contains("left empty"), "{drawn}");
+}
+
+#[test]
+fn a_list_of_services_that_cannot_be_read_is_said_where_one_is_picked() {
+    let mut manifest = ready_manifest();
+    manifest["actions"]["add"]["ready"] = json!({
+        "file": "services.json", "input": "f-service",
+        "problem": "the file services.json cannot be read"
+    });
+    let mut home = Home::lay_out("loader-ready-broken", &[manifest]);
+    home.listed(
+        PROVIDER,
+        ActionResult::Answered(tree(&json!({"items": []}))),
+    );
+    home.send(Message::Show(Page::Add));
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("the file services.json cannot be read"),
+        "{drawn}"
+    );
+    assert!(drawn.contains("Add an endpoint"), "{drawn}");
+}
+
+/// What a catalog says of the provider while it is not on.
+fn ready_row() -> Value {
+    json!({
+        "id": PROVIDER,
+        "displayName": "Custom endpoints",
+        "provides": [CAPABILITY],
+        "ready": [{"action": "add", "id": "quark", "label": "Quark", "said": "some models free"}]
+    })
+}
+
+#[test]
+fn a_service_whose_plugin_is_not_installed_gets_it_first_and_goes_on() {
+    let mut home = Home::lay_out("loader-ready-install", &[]);
+    let mut session = home.model.session().clone();
+    let after = home_with_ready("loader-ready-installed")
+        .model
+        .session()
+        .clone();
+    session.plugin_groups.available = vec![tree(&ready_row())];
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.cursor = Cursor::default();
+    home.send(Message::Show(Page::Add));
+    assert_eq!(home.choose("Quark"), Command::None, "it asks first");
+    home.assert_snapshot("ready-install");
+    let Command::Install(request) = home.choose("Yes: Install it") else {
+        panic!("nothing is installed");
+    };
+    assert_eq!(request.requested, [PROVIDER]);
+    home.send(Message::Installed {
+        result: Ok(Installed {
+            installed: vec![(PROVIDER.to_owned(), "1.0.0".to_owned())],
+            enabled: vec![PROVIDER.to_owned()],
+            unavailable: Vec::new(),
+        }),
+        session: after,
+    });
+    let drawn = home.drawn();
+    assert!(drawn.contains("50 requests a day are free."), "{drawn}");
+}
+
+#[test]
+fn an_install_that_fails_leaves_the_pick_and_says_why() {
+    let mut home = Home::lay_out("loader-ready-failed", &[]);
+    let mut session = home.model.session().clone();
+    session.plugin_groups.available = vec![tree(&ready_row())];
+    home.model = Model::open(&home.client, session.clone()).expect("the model opens");
+    home.cursor = Cursor::default();
+    home.send(Message::Show(Page::Add));
+    home.choose("Quark");
+    home.choose("Yes: Install it");
+    home.send(Message::Installed {
+        result: Err("the catalog cannot be reached".to_owned()),
+        session,
+    });
+    assert_eq!(
+        home.model.failure.as_deref(),
+        Some("the catalog cannot be reached")
+    );
+    assert!(home.drawn().contains("Quark"), "{}", home.drawn());
+}
+
+/// The address is agreed to once for the runs one question parts, and anew for the next thing that is added.
+#[test]
+fn an_address_is_agreed_to_once_however_often_the_action_asks() {
+    let mut home = home_with_a_place("loader-agreed-once");
+    let add = |home: &mut Home| {
+        home.send(Message::Show(Page::Add));
+        home.choose("Add place");
+        home.type_text("far");
+        home.enter();
+        home.type_text("https://far.example/v1");
+        home.enter();
+        assert_eq!(home.enter(), Command::None, "it asks first");
+        action_of(home.choose("Yes: Add place"))
+    };
+    add(&mut home);
+    home.send(Message::Finished(ActionResult::Answered(tree(&json!({
+        "ask": {"input": "url", "say": "Which one?", "choices": [
+            {"value": "https://far.example/v1", "label": "The far one"},
+            {"value": "https://other.example/v1", "label": "Another one"}
+        ]}
+    })))));
+    let again = action_of(home.choose("The far one"));
+    assert_eq!(
+        again.approved_reach.as_deref(),
+        Some("https://far.example/v1")
+    );
+    home.send(Message::Finished(ActionResult::Failed(
+        "it failed".to_owned(),
+    )));
+    assert_eq!(
+        home.choose("Another one"),
+        Command::None,
+        "another address is asked for anew"
+    );
+    assert!(
+        home.drawn().contains("https://other.example/v1"),
+        "{}",
+        home.drawn()
+    );
 }

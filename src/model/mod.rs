@@ -5,6 +5,7 @@ pub mod declared;
 mod loader;
 pub mod mapping;
 mod message;
+mod ready;
 mod screen;
 mod session;
 
@@ -21,6 +22,7 @@ use crate::runtime_client::{
 pub use answering::{Answering, Gone};
 pub use loader::{Chosen, Confirmation, Form, Listing, OWN_LOGIN_ITEM, Page};
 pub use message::{Command, ListRequest, Message};
+pub use ready::{Choosing, Pick, Pickable};
 pub use screen::{ActionResult, Field, FieldValue, Redacted, Screen};
 
 /// One plugin the session shows: its manifest as `ui` takes it, and the scope `config` reads and writes it in.
@@ -109,6 +111,8 @@ pub struct Model {
     awaited: Vec<(String, u32)>,
     /// The models chosen for what the application asks for, or why they cannot be read.
     pub mapping: Result<Mapping, String>,
+    /// What the user is told when models were chosen that the settings hold no more, or that cannot be told; no choice of none.
+    pub missing_choice: Option<String>,
     pub clock: Clock,
     /// Whether the user can leave for the application, which only a terminal the application can take over offers.
     pub can_start: bool,
@@ -118,6 +122,8 @@ pub struct Model {
     after_failure: Option<Command>,
     /// An item being taken out of its plugin's settings, until the plugin's next listing tells whether it is.
     leaving: Option<loader::Leaving>,
+    /// The entry picked whose plugin is being installed.
+    picking: Option<ready::Pick>,
     session: Session,
     json: JsonReader,
 }
@@ -137,11 +143,13 @@ impl Model {
             rounds: 0,
             awaited: Vec::new(),
             mapping: Ok(Mapping::default()),
+            missing_choice: None,
             clock: Clock::System,
             can_start: false,
             trail: Vec::new(),
             after_failure: None,
             leaving: None,
+            picking: None,
             session,
             json: client.json_reader(),
         };
@@ -255,12 +263,24 @@ impl Model {
                 self.notice = Some(CHECKING.to_owned());
                 Ok(self.list_all())
             }
+            Message::Pick(pick) => self.pick(&pick),
+            Message::Toggle(place) => self.toggle(place, client),
+            Message::Narrow(narrowed) => {
+                self.narrow(narrowed);
+                Ok(Command::None)
+            }
+            Message::GoOn => self.go_on_with_chosen(client),
+            Message::TypeInstead => {
+                self.type_instead();
+                Ok(Command::None)
+            }
             Message::Confirmed => self.confirmed(client),
             Message::Submit => self.submit(client),
             Message::SwitchOff { plugin } => self.ask_to_switch_off(&plugin),
             Message::SwitchOn { plugin } => self.switch(client, &plugin, true),
             Message::Choose(target) => self.choose(client, target),
             Message::TakeOut => self.take_out(client),
+            Message::StartWithOwnLogin => self.start_with_own_login(client),
             Message::InstallProvider { plugin } => self.install_provider(&plugin),
             Message::Start => self.refuse_while_busy().map(|()| {
                 self.left = Some(Left::Start);
@@ -499,6 +519,7 @@ impl Model {
                 unavailable.detail.unwrap_or_default()
             )),
             None if self.session.loader.is_some() => {
+                self.go_on_picking(&plugin)?;
                 self.notice = Some(format!("{}: installed", self.name_of(&plugin)));
                 Ok(self.list_all())
             }

@@ -1,0 +1,24 @@
+┌ Example Code / Add ──────────────────────────────────────────────────────────┐
+│                                                                              │
+│  What do you want to add?                                                    │
+│                                                                              │
+│› Quark                       some models free                                │
+│  Models on this PC           free, on your own hardware                      │
+│                                                                              │
+│  Not in this list                                                            │
+│  Add an endpoint             Custom endpoints                                │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc back

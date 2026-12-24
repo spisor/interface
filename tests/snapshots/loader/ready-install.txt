@@ -1,0 +1,24 @@
+┌ Example Code / Custom endpoints ─────────────────────────────────────────────┐
+│                                                                              │
+│  Quark is reached through Custom endpoints, which is not installed. Install  │
+│  it?                                                                         │
+│                                                                              │
+│› No, leave it                                                                │
+│  Yes: Install it                                                             │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  esc no

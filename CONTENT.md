@@ -21,15 +21,30 @@ with the session, and what can be done with an account comes from what the plugi
   window has none to hand over, so it offers no start.
 - Each provider that lists its items is asked on a thread of its own when the home opens, after each action and on `r`,
   and one that answers nothing for 20 seconds is stopped and said to be silent, while everything else stays usable. A page
-  says only what the provider told: a key it saved is "key saved" and never "works".
+  says only what the provider told: a key it saved is "key saved" and never "works". What a run's answer has as
+  `said` stands beside its "done".
 - An action with a `confirm` asks first and stands on No, and so does every change of what a plugin may reach, by the
   very address C answers (`action_reach`), which the run is handed as agreed to. A secret is masked at one length, kept in
   no history, and in no Debug output.
+- "+ Add a provider" shows first what plugins have ready to pick, as `actions.<action>.ready` and the catalog give it, that of
+  plugins that are not on yet too, and starts no process for it. Picking one tells its notes and asks for what it leaves
+  open; nothing runs before the form is sent. A plugin that is not on is installed or switched on first, once the user
+  agreed.
+- Choices an action's answer offers are a page of their own, the marked ones taken to begin with. Typing shows those with
+  that part in their name. An address the user agreed to is not asked about again when the action runs once more with what
+  its question was answered with; another address is.
 - A provider is switched off and on on its own page, for this loader alone. Before it goes, and before an item is taken
   out, the page says who answers what it answered (`src/model/answering.rs`, which decides that as routing does). The
   models of an item that is gone leave the map with it, also when its action was stopped halfway, which is then said.
-- The home and Models say when a request has nobody to answer it: with a provider on, the application no longer uses its
-  own login by itself.
+- While no model is chosen the application's own login answers, whichever providers are on. The home and Models say so and
+  how to choose one, and before the last chosen model goes the page says that the login answers then. An application whose
+  own login a map cannot name has nobody to answer it then.
+- The home and Models say when a request has nobody to answer it: once a model is chosen, the login answers only where it is
+  chosen. A chosen model that is gone is followed by the next one of its own chain alone, never by one that is called like
+  what is asked for; what nobody chose a model for is answered by the default, else by the first chain chosen. Settings of the
+  front door that cannot be read are said too, and never shown as no choice.
+- Chosen models that are missing are told from none, where the front door declares the setting of its map `remembered`: the home
+  and Models then say that nothing is sent, and the user chooses again or picks the entry that has their own login answer.
 - **Models** shows the chain chosen for each model the application asks for, "then" between a target and the one tried
   after it, and writes the front door's setting whole, slots it does not show kept. It says when two of a chain are
   served by one item, which a limit stops together. An application whose front door maps no models has no such page, and

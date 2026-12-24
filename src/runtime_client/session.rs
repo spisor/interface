@@ -103,6 +103,7 @@ impl RuntimeClient {
             layer: self.layer_of(number(declaration, "layer")?)?,
             choices: tree(declaration, "choices"),
             shape: tree(declaration, "shape"),
+            is_remembered: flag(declaration, "remembered")?,
         })
     }
 

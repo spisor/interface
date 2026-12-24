@@ -24,7 +24,7 @@ pub use types::{
     FieldKind, InstallRequest, Installed, ListState, LoaderFacts, ModelMapPlace, Navigation,
     NavigationEntry, Places, PluginGroups, PluginList, PluginRow, Problem, Reach, RunActionAnswer,
     RunActionRequest, SecretPlaces, SessionAnswer, SessionAnswerPlugin, SettingDeclaration,
-    SettingsLayer, SettingsView, Unavailable,
+    SettingNote, SettingsLayer, SettingsView, Unavailable,
 };
 
 const DECLARATION_FILE_NAME: &str = "library.json";
@@ -440,6 +440,10 @@ impl RuntimeClient {
                     ("type", optional_text_value(declaration.kind.as_deref())),
                     ("layer", Value::U32(self.layer_number(declaration.layer)?)),
                 ]);
+                members.insert(
+                    "remembered",
+                    Value::U32(u32::from(declaration.is_remembered)),
+                );
                 if let Some(choices) = &declaration.choices {
                     members.insert("choices", Value::Tree(choices.clone()));
                 }
@@ -532,6 +536,29 @@ impl RuntimeClient {
                     said: refused(error),
                 })
             }
+        }
+    }
+
+    /// What config tells the user of the setting at `key`, none for nothing.
+    pub fn config_note(
+        &self,
+        plugin: &ConfigPlugin,
+        key: &str,
+    ) -> Result<Option<SettingNote>, String> {
+        let inputs = Inputs::from([
+            ("plugin".to_owned(), self.config_plugin_value(plugin)?),
+            (
+                "argument".to_owned(),
+                Value::Struct(Members::from([("key", text_value(key))])),
+            ),
+        ]);
+        match RuntimeClient::answered(&self.services.config, "note", &inputs)? {
+            Some(Value::Struct(told)) => {
+                let is_lost = flag(&told, "is_lost")?;
+                Ok(optional_text(&told, "note").map(|said| SettingNote { said, is_lost }))
+            }
+            None | Some(Value::NoValue) => Ok(None),
+            Some(other) => Err(format!("config.note answered no note but {other:?}")),
         }
     }
 

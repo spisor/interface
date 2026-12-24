@@ -93,7 +93,7 @@ pub fn manifest() -> serde_json::Value {
             "greeting": {"type": "text", "label": "Greeting"},
             "loud": {"type": "toggle", "label": "Loud", "layer": "portable"},
             "token": {"type": "secret", "label": "Token"},
-            "routes": {"type": "structured", "label": "Routes", "shape": routes_shape()}
+            "routes": {"type": "structured", "label": "Routes", "shape": routes_shape(), "remembered": true}
         },
         "actions": {
             ACTION: {"label": "Greet", "call": {"service": "fixture.greeter", "method": "greet"}},
@@ -169,6 +169,7 @@ pub fn declaration(key: &str, kind: &str, layer: SettingsLayer) -> SettingDeclar
         layer,
         choices: None,
         shape: None,
+        is_remembered: false,
     }
 }
 
@@ -180,6 +181,7 @@ pub fn declarations() -> Vec<SettingDeclaration> {
         declaration("token", "secret", SettingsLayer::Default),
         SettingDeclaration {
             shape: Some(tree(&routes_shape())),
+            is_remembered: true,
             ..declaration("routes", "structured", SettingsLayer::Default)
         },
     ]
@@ -389,13 +391,13 @@ impl FixtureHome {
         receiver
     }
 
-    /// The pids the hung action's child and grandchild wrote, once both have.
+    /// The pids the hung action's child and grandchild wrote, each before when it started, once both have.
     pub fn hung_processes(&self) -> HungProcesses {
         let started = Instant::now();
         let read = |name: &str| {
             std::fs::read_to_string(self.pids.join(name))
                 .ok()
-                .and_then(|text| text.trim().parse::<u32>().ok())
+                .and_then(|text| text.split_whitespace().next()?.parse::<u32>().ok())
         };
         loop {
             if let (Some(child), Some(grandchild)) = (read("child"), read("grandchild")) {

@@ -2,6 +2,7 @@
 
 use super::loader::{Chosen, Page};
 use super::mapping::Target;
+use super::ready::Pick;
 use super::{ActionResult, Redacted, Session};
 use crate::runtime_client::{InstallRequest, Installed, NavigationEntry, RunActionRequest};
 
@@ -41,6 +42,16 @@ pub enum Message {
         action: String,
         item: Option<Chosen>,
     },
+    /// Goes to the form of an entry that is ready to pick, or asks to get the plugin it is for.
+    Pick(Pick),
+    /// Takes one of the choices an answer offers in or out.
+    Toggle(usize),
+    /// Shows only the choices with this in their name.
+    Narrow(String),
+    /// Goes on with the choices taken.
+    GoOn,
+    /// Types what the choices lack instead.
+    TypeInstead,
     /// Asks every provider again.
     Refresh,
     Confirmed,
@@ -49,6 +60,8 @@ pub enum Message {
     /// Puts a model where the Pick page stands in the slot's chain.
     Choose(Target),
     TakeOut,
+    /// Has the application's own login answer in the place of chosen models that are missing.
+    StartWithOwnLogin,
     InstallProvider {
         plugin: String,
     },

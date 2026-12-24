@@ -1,6 +1,6 @@
 ┌ Example Code ────────────────────────────────────────────────────────────────┐
 │                                                                              │
-│  Requests for Opus and Haiku are refused now: the chosen model is not there  │
+│  Requests for Deep and Quick are refused now: the chosen model is not there  │
 │  any more. Choose a model or "Your example login" under Models.              │
 │                                                                              │
 │  Start Example Code                                                          │

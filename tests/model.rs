@@ -278,15 +278,15 @@ fn a_structured_value_off_its_declared_shape_is_refused_in_c_s_words_naming_the_
     let config = home.session(&client).plugins[0].config.clone();
     open_settings(&mut model, &client);
     let off_shape = model
-        .read_json(r#"{"opus": [{"provider": "alpha"}]}"#)
+        .read_json(r#"{"deep": [{"provider": "alpha"}]}"#)
         .expect("the text is JSON");
     edit(&mut model, &client, "routes", off_shape);
     model.update(Message::Save, &client);
     let failure = model.failure.clone().expect("the refusal is shown");
-    assert!(failure.contains("opus[0]"), "{failure}");
+    assert!(failure.contains("deep[0]"), "{failure}");
     assert_eq!(client.config_get(&config, "routes"), Ok(None));
     let routes = model
-        .read_json(r#"{"opus": [{"provider": "alpha", "model": "claude-opus"}]}"#)
+        .read_json(r#"{"deep": [{"provider": "alpha", "model": "large-model"}]}"#)
         .expect("the text is JSON");
     edit(&mut model, &client, "routes", routes.clone());
     model.update(Message::Save, &client);

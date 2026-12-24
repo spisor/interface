@@ -22,7 +22,7 @@ use paste::{Arrivals, Arrived, drop_the_rest};
 
 use crate::browser::browse;
 use crate::command_line::UiRequest;
-use crate::model::{Command, Left, Message, Model, Screen, Session};
+use crate::model::{Choosing, Command, Left, Message, Model, Screen, Session};
 use crate::presentation::{Editing, editing_text, title_of};
 use crate::runtime_client::{FieldKind, RuntimeClient, WeivelLibraries};
 use crate::signals::{end_after, stop_actions_on_signal};
@@ -49,7 +49,9 @@ type Place = (usize, String, Option<String>);
 
 fn place_of(model: &Model) -> Place {
     let asked = match &model.screen {
-        Screen::Form(form) => form.asked.as_ref().map(|asked| asked.input.clone()),
+        Screen::Form(form) | Screen::Choosing(Choosing { form, .. }) => {
+            form.asked.as_ref().map(|asked| asked.input.clone())
+        }
         _ => None,
     };
     (model.depth(), title_of(model), asked)

@@ -1,5 +1,6 @@
-//! Who answers what the application asks for, as routing decides it: the first of a slot's chain that is there, else a
-//! model whose id holds the slot's name, else what stands in for every slot without one, else nobody.
+//! Who answers what the application asks for, as routing decides it: the application's own login while no model is chosen
+//! at all, else the first of a slot's chain that is there, for a slot without one the first that is there of what stands in
+//! for it, else nobody. No model answers in place of a chosen one but the next the user put behind it.
 
 use super::declared::{Items, Offered};
 use super::loader::Listing;
@@ -34,10 +35,6 @@ pub enum Answering {
     /// The application asks its own service on its own login, as without this program.
     Itself,
     Target(Target),
-    /// The one model whose id holds the slot's name.
-    Alike(String),
-    /// One of several such models.
-    SomeAlike,
     Nobody,
     /// Not known while a provider has not said which models it offers.
     Unknown,
@@ -105,42 +102,55 @@ impl Model {
         Ok(mapping)
     }
 
+    /// Whether no provider is on, or would be once `gone` is.
+    fn is_alone(&self, gone: Option<&Gone>) -> bool {
+        self.providers()
+            .into_iter()
+            .all(|plugin| gone.is_some_and(|gone| gone.is_provider(&plugin.config.plugin)))
+    }
+
+    /// Whether the application's own login answers because no model is chosen, though a provider is on.
+    pub fn is_own_login_left_alone(&self) -> bool {
+        self.own_login().is_some()
+            && !self.is_alone(None)
+            && self.missing_choice.is_none()
+            && self.mapping.as_ref().is_ok_and(Mapping::is_empty)
+    }
+
+    /// Whether nothing is sent until the user chooses their missing models again or their own login; without a provider it
+    /// goes on answering, as nobody else can be meant.
+    pub fn is_waiting_for_choice(&self) -> bool {
+        self.missing_choice.is_some() && !self.is_alone(None)
+    }
+
     /// Who answers `slot`, or would once `gone` is.
     pub fn answering(&self, slot: &str, gone: Option<&Gone>) -> Answering {
+        let is_alone = self.is_alone(gone);
         let Ok(mapping) = self.mapping_without(gone) else {
-            return Answering::Nobody;
+            return if is_alone {
+                Answering::Itself
+            } else {
+                Answering::Nobody
+            };
         };
-        let is_alone = self
-            .providers()
-            .into_iter()
-            .all(|plugin| gone.is_some_and(|gone| gone.is_provider(&plugin.config.plugin)));
-        if is_alone && mapping.is_empty() {
+        if mapping.is_empty() && !is_alone && self.missing_choice.is_some() {
+            return Answering::Nobody;
+        }
+        if mapping.is_empty() && (is_alone || self.own_login().is_some()) {
             return Answering::Itself;
         }
         let is_there = |target: &Target| self.is_there(target, gone);
-        if let Some(target) = mapping.chain(slot).iter().find(|target| is_there(target)) {
-            return Answering::Target(target.clone());
+        let chain = mapping.chain(slot);
+        let answers = if chain.is_empty() {
+            mapping.stand_in(self.slots(), is_there)
+        } else {
+            chain.iter().find(|target| is_there(target))
+        };
+        match answers {
+            Some(target) => Answering::Target(target.clone()),
+            None if self.is_offer_unknown(gone) => Answering::Unknown,
+            None => Answering::Nobody,
         }
-        let sought = slot.to_lowercase();
-        let alike: Vec<&Offered> = self
-            .offered(gone)
-            .into_iter()
-            .map(|(_, offered)| offered)
-            .filter(|offered| offered.id.to_lowercase().contains(&sought))
-            .collect();
-        match alike.as_slice() {
-            [only] => return Answering::Alike(only.name.clone()),
-            [] => {}
-            _ => return Answering::SomeAlike,
-        }
-        if self.is_offer_unknown(gone) {
-            return Answering::Unknown;
-        }
-        mapping
-            .stand_in(self.slots(), is_there)
-            .map_or(Answering::Nobody, |target| {
-                Answering::Target(target.clone())
-            })
     }
 
     /// The models of a map that go with `gone`.

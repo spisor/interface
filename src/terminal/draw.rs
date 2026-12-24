@@ -675,7 +675,7 @@ fn content(
         return (page.lines, page.selected);
     }
     match &model.screen {
-        Screen::Page(_) | Screen::Confirm(_) => (Vec::new(), None),
+        Screen::Page(_) | Screen::Confirm(_) | Screen::Choosing(_) => (Vec::new(), None),
         Screen::Form(form) => {
             let form = form_lines(painter, form, cursor, width);
             (form.lines, form.selected)
@@ -714,7 +714,7 @@ fn bottom_lines(
 ) -> Vec<Line<'static>> {
     let on_a_page = matches!(
         model.screen,
-        Screen::Page(_) | Screen::Form(_) | Screen::Confirm(_)
+        Screen::Page(_) | Screen::Form(_) | Screen::Confirm(_) | Screen::Choosing(_)
     );
     let line = |text: String, component| Line::from(painter.span(format!(" {text}"), component));
     let status = under_way(model)

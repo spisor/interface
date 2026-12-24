@@ -92,6 +92,16 @@ pub struct SettingDeclaration {
     pub layer: SettingsLayer,
     pub choices: Option<Tree>,
     pub shape: Option<Tree>,
+    /// Whether config tells its loss from never having been set.
+    pub is_remembered: bool,
+}
+
+/// What config tells the user of a setting as it stands, as a clause with what to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingNote {
+    pub said: String,
+    /// Whether the setting is lost: it holds nothing, though it did and nobody emptied it.
+    pub is_lost: bool,
 }
 
 /// Where secrets live, as places' resolve answers them.

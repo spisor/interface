@@ -2,14 +2,14 @@
 //! rows, and the rows with what choosing one asks of the model. No row claims more than its provider told.
 
 use crate::model::declared::{
-    Declared, Item, ItemState, Items, actions, plugin_name, setting_count,
+    Declared, Item, ItemState, Items, Ready, actions, plugin_name, setting_count,
 };
 use crate::model::mapping::{Mapping, Target};
 use crate::model::{
-    Answering, Chosen, Confirmation, Form, Gone, Listing, Message, Model, Page, Pending, Screen,
-    SessionPlugin,
+    Answering, Choosing, Chosen, Confirmation, Form, Gone, Listing, Message, Model, Page, Pending,
+    Pickable, Screen, SessionPlugin,
 };
-use crate::runtime_client::{EntryKind, NavigationEntry};
+use crate::runtime_client::{EntryKind, NavigationEntry, Problem};
 use crate::theme::Role;
 
 /// One line of a page: what it is, how it stands, and what choosing it does, nothing for a line that only tells.
@@ -298,17 +298,67 @@ fn slots_where(
     (!names.is_empty()).then(|| listed_in_words(&names))
 }
 
+/// Whose login answers while no model is chosen though a provider is on, and how to choose one.
+fn left_to_own_login(model: &Model) -> Option<String> {
+    let login = model.own_login()?;
+    model.is_own_login_left_alone().then(|| {
+        format!(
+            "No model is chosen, so \"{login}\" still answers and no provider is asked. To use a provider, choose one \
+             of its models under Models."
+        )
+    })
+}
+
+/// What the way back to the application's own login is called, none where a map cannot name it.
+fn start_with_own_login(model: &Model) -> Option<String> {
+    let login = model.own_login()?;
+    let named = login
+        .strip_prefix("Your ")
+        .map_or_else(|| login.to_owned(), |rest| format!("your {rest}"));
+    Some(format!("Start with {named}"))
+}
+
+/// The way on for a user whose chosen models are missing and who wants none of them any more.
+fn way_back_row(model: &Model) -> Option<Row> {
+    let label = start_with_own_login(model).filter(|_| model.is_waiting_for_choice())?;
+    Some(Row::choice(label, "", Message::StartWithOwnLogin))
+}
+
+/// Who answers once the only model that is chosen is taken out, nothing while more are chosen.
+fn left_after_the_last(model: &Model) -> String {
+    let is_last = model
+        .mapping
+        .as_ref()
+        .is_ok_and(|mapping| mapping.targets().count() == 1);
+    match model.own_login() {
+        Some(login) if is_last => format!("no model is chosen then, and {login} answers"),
+        _ => String::new(),
+    }
+}
+
 /// Which requests nobody answers, and what to do about it, none while each has an answer or it is not known.
 fn unanswered(model: &Model) -> Option<String> {
     if !model.maps_models() {
         return None;
     }
+    if model.is_waiting_for_choice() {
+        let why = model.missing_choice.as_deref().unwrap_or_default();
+        return Some(format!(
+            "{}. Until then prompts are refused, unless a session that still runs knows your earlier choice.",
+            capitalised(why)
+        ));
+    }
     let refused = slots_where(model, None, |answering| *answering == Answering::Nobody)?;
-    let is_nothing_chosen = model.mapping.as_ref().is_ok_and(Mapping::is_empty);
-    let why = if is_nothing_chosen {
-        "a provider is on, and no model is chosen"
-    } else {
-        "the chosen model is not there any more"
+    let why = match &model.mapping {
+        Err(why) => {
+            let why = first_line(why);
+            return Some(format!(
+                "{why}, so nobody knows what you chose for {refused}. An open window goes on with the models it had, and any \
+                 other prompt is refused. Repair it, then open this again."
+            ));
+        }
+        Ok(mapping) if mapping.is_empty() => "a provider is on, and no model is chosen",
+        Ok(_) => "the chosen model is not there any more",
     };
     let choose = model.own_login().map_or_else(
         || "Choose a model".to_owned(),
@@ -322,6 +372,13 @@ fn unanswered(model: &Model) -> Option<String> {
 fn models_summary(model: &Model) -> (String, Role) {
     match &model.mapping {
         Err(why) => (first_line(why).to_owned(), Role::DangerText),
+        Ok(_) if model.is_waiting_for_choice() => {
+            ("missing, choose them again".to_owned(), Role::DangerText)
+        }
+        Ok(_) if model.is_own_login_left_alone() => (
+            format!("none chosen, {} answers", own_login_name(model)),
+            Role::TextMuted,
+        ),
         Ok(mapping) if mapping.is_empty() && !model.providers().is_empty() => (
             "none chosen yet, choose at least one".to_owned(),
             Role::WarningText,
@@ -345,18 +402,22 @@ fn summary_row(label: &str, summary: (String, Role), page: Page) -> Row {
     Row::choice(label, summary.0, Message::Show(page)).standing(summary.1)
 }
 
-/// The enabled plugins the loader cannot run, each with why and what to do about it.
+/// The problems of the session, each with why and what to do about it: the enabled plugins the loader cannot run, and those
+/// that run on settings that cannot be read.
 fn problem_rows(model: &Model) -> Vec<Row> {
-    let problems = &model.session().problems;
-    if problems.is_empty() {
-        return Vec::new();
-    }
-    let mut rows = vec![Row::heading("Cannot start", "")];
-    for problem in problems {
-        rows.push(
-            Row::told(&problem.id, &problem.detail, Role::DangerText)
-                .advising(problem.fix.as_ref()),
-        );
+    let (running, stopped): (Vec<&Problem>, Vec<&Problem>) = model
+        .session()
+        .problems
+        .iter()
+        .partition(|problem| model.plugin_named(&problem.id).is_some());
+    let mut rows = Vec::new();
+    for (heading, problems) in [("Cannot start", stopped), ("Needs a repair", running)] {
+        if !problems.is_empty() {
+            rows.push(Row::heading(heading, ""));
+        }
+        rows.extend(problems.into_iter().map(|problem| {
+            Row::told(&problem.id, &problem.detail, Role::DangerText).advising(problem.fix.as_ref())
+        }));
     }
     rows
 }
@@ -382,6 +443,7 @@ fn home(model: &Model) -> Vec<Row> {
     ));
     if model.maps_models() {
         rows.push(summary_row("Models", models_summary(model), Page::Models));
+        rows.extend(way_back_row(model));
     }
     rows.push(Row::choice("Settings", "", Message::Show(Page::Settings)));
     rows.push(Row::choice("Leave", "", Message::Leave));
@@ -484,6 +546,22 @@ fn on_open_windows(model: &Model, on: bool) -> String {
     }
 }
 
+/// What a change of the models means for the windows that are open, which keep what they were started with.
+fn change_on_open_windows(model: &Model) -> String {
+    let application = application(model);
+    let without_login = model.own_login().map_or_else(String::new, |login| {
+        format!(
+            "A window that was opened without \"{login}\" cannot use it: open a new window, until then the next \
+             model answers, if there is one. "
+        )
+    });
+    format!(
+        "Open {application} windows follow a change with their next prompt, but only a new window shows the new name \
+         and takes the new model's size. {without_login}\
+         Shorten a long conversation before you choose a smaller model, since that one may no longer be able to."
+    )
+}
+
 fn switched_off(model: &Model, plugin: &str) -> Shown {
     let is_known = model
         .switched_off_providers()
@@ -539,8 +617,41 @@ fn provider(model: &Model, plugin: &str) -> Shown {
     }
 }
 
-fn add(model: &Model) -> Shown {
+/// An entry that is ready to pick, or the item it was added as already.
+fn pick_row(offered: &Pickable) -> Row {
+    match Model::page_of_pick(offered) {
+        Some(page) => Row::choice(&offered.label, "added already", Message::Show(page))
+            .standing(Role::SuccessText),
+        None => Row::choice(
+            &offered.label,
+            offered.said.clone().unwrap_or_default(),
+            Message::Pick(offered.pick.clone()),
+        ),
+    }
+}
+
+/// The lists of what is ready to pick that could not be read.
+fn unread_lists(model: &Model) -> Vec<Row> {
     let mut rows = Vec::new();
+    for plugin in model.providers() {
+        for action in actions(&plugin.description) {
+            if let Some(problem) = action.ready_problem {
+                let name = plugin_name(&plugin.description);
+                rows.push(Row::told(
+                    format!("The list of {name} is missing"),
+                    problem,
+                    Role::WarningText,
+                ));
+            }
+        }
+    }
+    rows
+}
+
+fn add(model: &Model) -> Shown {
+    let mut rows: Vec<Row> = model.pickable().iter().map(pick_row).collect();
+    rows.extend(unread_lists(model));
+    let picks = rows.len();
     for plugin in model.providers() {
         let name = plugin_name(&plugin.description);
         rows.extend(own_actions(plugin).iter().map(|action| Row {
@@ -554,6 +665,9 @@ fn add(model: &Model) -> Shown {
             "a further kind of provider",
             Message::InstallProvider { plugin: id },
         ));
+    }
+    if picks > 0 && rows.len() > picks {
+        rows.insert(picks, Row::heading("Not in this list", ""));
     }
     let lead = if rows.is_empty() {
         "No provider can be added: none is on, and the catalog offers none."
@@ -665,23 +779,21 @@ fn target_name(model: &Model, target: &Target) -> String {
 }
 
 /// Who answers, as the user knows them, none where nobody does or it is not known.
-fn answering_name(model: &Model, answering: &Answering, slot: &str) -> Option<String> {
+fn answering_name(model: &Model, answering: &Answering) -> Option<String> {
     match answering {
         Answering::Itself => Some(own_login_name(model)),
         Answering::Target(target) => Some(target_name(model, target)),
-        Answering::Alike(name) => Some(name.clone()),
-        Answering::SomeAlike => Some(format!("a model with {slot} in its name")),
         Answering::Nobody | Answering::Unknown => None,
     }
 }
 
 /// What is said of a slot nothing is chosen for: who answers it, and no name while that is not known for sure.
 fn unset(model: &Model, slot: &str) -> String {
-    if is_asking(model) {
+    let answering = model.answering(slot, None);
+    if is_asking(model) && answering != Answering::Itself {
         return "not chosen".to_owned();
     }
-    let answering = model.answering(slot, None);
-    answering_name(model, &answering, slot).map_or_else(
+    answering_name(model, &answering).map_or_else(
         || {
             if answering == Answering::Nobody {
                 "not chosen: its requests are refused".to_owned()
@@ -736,7 +848,7 @@ fn effects(model: &Model, gone: &Gone) -> Vec<String> {
         if then == model.answering(slot, None) {
             continue;
         }
-        let said = match answering_name(model, &then, slot) {
+        let said = match answering_name(model, &then) {
             Some(name) => format!("{name} answers"),
             None if then == Answering::Nobody => "the requests are refused".to_owned(),
             None => continue,
@@ -764,34 +876,37 @@ fn models(model: &Model) -> Shown {
             };
         }
     };
-    let rows = model
-        .slots()
-        .iter()
-        .map(|slot| {
-            let names: Vec<String> = mapping
-                .chain(slot)
-                .iter()
-                .map(|target| chosen_name(model, target))
-                .collect();
-            let is_all_there = mapping
-                .chain(slot)
-                .iter()
-                .all(|target| model.is_there(target, None));
-            let (said, role) = if names.is_empty() {
-                (unset(model, slot), Role::WarningText)
-            } else if is_all_there {
-                (names.join(", then "), Role::SuccessText)
+    let slots = model.slots().iter().map(|slot| {
+        let names: Vec<String> = mapping
+            .chain(slot)
+            .iter()
+            .map(|target| chosen_name(model, target))
+            .collect();
+        let is_all_there = mapping
+            .chain(slot)
+            .iter()
+            .all(|target| model.is_there(target, None));
+        let (said, role) = if names.is_empty() {
+            let role = if model.is_own_login_left_alone() {
+                Role::TextMuted
             } else {
-                (names.join(", then "), Role::WarningText)
+                Role::WarningText
             };
-            let page = Page::Slot { slot: slot.clone() };
-            Row::choice(capitalised(slot), said, Message::Show(page)).standing(role)
-        })
-        .collect();
+            (unset(model, slot), role)
+        } else if is_all_there {
+            (names.join(", then "), Role::SuccessText)
+        } else {
+            (names.join(", then "), Role::WarningText)
+        };
+        let page = Page::Slot { slot: slot.clone() };
+        Row::choice(capitalised(slot), said, Message::Show(page)).standing(role)
+    });
+    let rows = slots.chain(way_back_row(model)).collect();
     let mut lead = vec![format!(
         "What {} asks for, and the model that answers. Enter chooses one.",
         application(model)
     )];
+    lead.extend(left_to_own_login(model));
     lead.extend(unanswered(model));
     Shown {
         lead,
@@ -803,8 +918,10 @@ fn models(model: &Model) -> Shown {
 /// What holds for the order of `chain`: when the next one answers, and what two of them have in common.
 fn order_lead(model: &Model, chain: &[Target]) -> Vec<String> {
     let mut lead = vec![
-        "The first model answers. The next one does while the first is limited or cannot be reached."
+        "The first model answers. The next one does while the first is limited, paused, cannot be reached or has its key \
+         refused."
             .to_owned(),
+        change_on_open_windows(model),
     ];
     let shared = chain.iter().enumerate().find_map(|(place, target)| {
         let item = model.item_behind(target)?;
@@ -918,7 +1035,8 @@ fn pick(model: &Model, slot: &str, position: usize) -> Shown {
         .as_ref()
         .is_ok_and(|mapping| position < mapping.chain(slot).len());
     if is_set {
-        rows.push(Row::choice("Take it out", "", Message::TakeOut).standing(Role::DangerText));
+        let then = left_after_the_last(model);
+        rows.push(Row::choice("Take it out", then, Message::TakeOut).standing(Role::DangerText));
     }
     Shown {
         lead: vec![lead],
@@ -967,7 +1085,10 @@ fn page(model: &Model, page: &Page) -> Shown {
     };
     let shown = match page {
         Page::Home => Shown {
-            lead: unanswered(model).into_iter().collect(),
+            lead: left_to_own_login(model)
+                .into_iter()
+                .chain(unanswered(model))
+                .collect(),
             ..only(home(model))
         },
         Page::Providers => only(providers(model)),
@@ -1022,20 +1143,91 @@ fn confirmation(model: &Model, asked: &Confirmation) -> Shown {
     }
 }
 
+/// How many choices an answer may offer before their names are worth typing a part of.
+const FEW_CHOICES: usize = 12;
+
+/// How many of the choices are shown, and how to find one, none for a few.
+fn choices_shown(choosing: &Choosing) -> Option<String> {
+    let all = choosing.offers.len();
+    if !choosing.narrowed.is_empty() {
+        let shown = choosing.shown().len();
+        return Some(format!(
+            "{shown} of {all} have \"{}\" in their name.",
+            choosing.narrowed
+        ));
+    }
+    (all > FEW_CHOICES).then(|| format!("There are {all}. Type a part of a name to see fewer."))
+}
+
+fn choice_row(choosing: &Choosing, place: usize) -> Row {
+    let offer = &choosing.offers[place];
+    let label = match (choosing.takes_several(), choosing.chosen[place]) {
+        (false, _) => offer.label.clone(),
+        (true, true) => format!("[x] {}", offer.label),
+        (true, false) => format!("[ ] {}", offer.label),
+    };
+    Row::choice(
+        label,
+        offer.said.clone().unwrap_or_default(),
+        Message::Toggle(place),
+    )
+}
+
+fn choices(model: &Model, choosing: &Choosing) -> Shown {
+    let mut rows = Vec::new();
+    if choosing.takes_several() {
+        rows.push(match choosing.count() {
+            0 => Row::told("Choose at least one", "", Role::TextMuted),
+            count => Row::choice(format!("Go on with the {count} chosen"), "", Message::GoOn),
+        });
+    }
+    rows.extend(
+        choosing
+            .shown()
+            .into_iter()
+            .map(|place| choice_row(choosing, place)),
+    );
+    if choosing.takes_several() {
+        rows.push(Row::choice("Type them instead", "", Message::TypeInstead));
+    }
+    let say = choosing.form.asked.iter().map(|asked| asked.say.clone());
+    Shown {
+        path: form_path(model, &choosing.form),
+        lead: say.chain(choices_shown(choosing)).collect(),
+        rows,
+    }
+}
+
 /// The page the model shows, none on a screen that is no page of a loader's.
 pub fn shown(model: &Model) -> Option<Shown> {
     match &model.screen {
         Screen::Page(at) => Some(page(model, at)),
         Screen::Confirm(asked) => Some(confirmation(model, asked)),
+        Screen::Choosing(choosing) => Some(choices(model, choosing)),
         _ => None,
     }
 }
 
-pub fn form_title(model: &Model, form: &Form) -> String {
+fn form_path(model: &Model, form: &Form) -> Vec<String> {
     let mut path = vec![application(model), model.name_of(&form.plugin)];
     path.extend(form.item.iter().map(|item| item.label.clone()));
-    path.push(form.action.label.clone());
-    path.join(" / ")
+    path.push(match &form.picked {
+        Some(picked) => picked.label.clone(),
+        None => form.action.label.clone(),
+    });
+    path
+}
+
+pub fn form_title(model: &Model, form: &Form) -> String {
+    form_path(model, form).join(" / ")
+}
+
+fn picked_lead(picked: &Ready) -> Vec<String> {
+    let link = picked
+        .link
+        .iter()
+        .map(|link| format!("{}: {}", link.label, link.url));
+    picked.notes.iter().cloned().chain(link).collect()
 }
 
 /// The lines above a form's fields: what its action asked for last, else what the user is told of the action.
@@ -1044,7 +1236,10 @@ pub fn form_lead(form: &Form) -> Vec<String> {
         Some(asked) => std::iter::once(asked.say.clone())
             .chain(asked.url.clone())
             .collect(),
-        None => form.action.note.iter().cloned().collect(),
+        None => match &form.picked {
+            Some(picked) => picked_lead(picked),
+            None => form.action.note.iter().cloned().collect(),
+        },
     }
 }
 

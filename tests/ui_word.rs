@@ -2,7 +2,8 @@ mod support;
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Mutex, PoisonError};
 
 use spisor_interface::runtime_client::{RuntimeClient, WeivelLibraries};
 use support::{Scratch, core_library, runtime_library, standard_library};
@@ -14,8 +15,13 @@ const USAGE: &str =
 const NO_TERMINAL: &str =
     "spisor-interface ui: the terminal interface needs a terminal, and standard output is not one";
 
+/// Held while a program is copied and while one is started: a child started during a copy inherits the copy's open file,
+/// and Linux refuses to start a program that is open for writing.
+static COPY_OR_START: Mutex<()> = Mutex::new(());
+
 /// The program copied into `folder` with the core and the standard beside it, where it looks for them.
 fn program_in(folder: &Path) -> PathBuf {
+    let _alone = COPY_OR_START.lock().unwrap_or_else(PoisonError::into_inner);
     let program = folder.join(format!("spisor-interface{EXE_SUFFIX}"));
     std::fs::copy(env!("CARGO_BIN_EXE_spisor-interface"), &program).expect("the program is copied");
     for library in [core_library(), standard_library()] {
@@ -81,11 +87,21 @@ fn home_variables(base: &Path) -> Vec<(String, String)> {
     variables.iter().map(variable_of).collect()
 }
 
-fn run(program: &Path, arguments: &[&str], variables: &[(String, String)]) -> Output {
+fn start(program: &Path, arguments: &[&str], variables: &[(String, String)]) -> Child {
+    let _alone = COPY_OR_START.lock().unwrap_or_else(PoisonError::into_inner);
     Command::new(program)
         .args(arguments)
         .envs(variables.iter().map(|(name, value)| (name, value)))
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the program starts")
+}
+
+fn run(program: &Path, arguments: &[&str], variables: &[(String, String)]) -> Output {
+    start(program, arguments, variables)
+        .wait_with_output()
         .expect("the program runs")
 }
 
@@ -127,13 +143,13 @@ fn a_loader_c_does_not_know_exits_1_with_the_session_s_refusal() {
     let runtime = runtime_library();
     let output = run(
         &program,
-        &["ui", runtime.to_str().unwrap(), "claude-code-loader"],
+        &["ui", runtime.to_str().unwrap(), "example-app-loader"],
         &variables,
     );
     assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
     assert!(
         standard_error(&output)
-            .starts_with("spisor-interface ui: the host claude-code-loader is not registered"),
+            .starts_with("spisor-interface ui: the host example-app-loader is not registered"),
         "{}",
         standard_error(&output)
     );
@@ -152,7 +168,7 @@ fn the_window_reads_the_session_before_it_opens_and_exits_1_with_its_refusal() {
         &[
             "ui",
             runtime.to_str().unwrap(),
-            "claude-code-loader",
+            "example-app-loader",
             "--window",
         ],
         &variables,
@@ -160,7 +176,7 @@ fn the_window_reads_the_session_before_it_opens_and_exits_1_with_its_refusal() {
     assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
     assert!(
         standard_error(&output)
-            .starts_with("spisor-interface ui: the host claude-code-loader is not registered"),
+            .starts_with("spisor-interface ui: the host example-app-loader is not registered"),
         "{}",
         standard_error(&output)
     );

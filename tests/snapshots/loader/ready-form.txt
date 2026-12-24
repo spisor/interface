@@ -1,0 +1,24 @@
+┌ Example Code / Custom endpoints / Quark ─────────────────────────────────────┐
+│                                                                              │
+│  50 requests a day are free.                                                 │
+│  Quark's terms allow one account a person.                                   │
+│  Get a key: https://quark.example/keys                                       │
+│                                                                              │
+│› Key                         _                                               │
+│                                                                              │
+│  Send                                                                        │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ ctrl+o open the browser  enter next  esc back
