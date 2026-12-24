@@ -31,3 +31,9 @@ jobs:
       cargo_pretest: 'build --profile smallest'
       cargo_test: 'test --profile smallest --test size'
       cargo_args: '--locked'
+
+  promote:
+    needs: [test, size]
+    uses: intisy/workflows/.github/workflows/promote.yml@main
+    permissions:
+      contents: write
