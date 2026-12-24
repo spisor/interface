@@ -21,7 +21,8 @@ with the session, and what can be done with an account comes from what the plugi
   window has none to hand over, so it offers no start.
 - Each provider that lists its items is asked on a thread of its own when the home opens, after each action and on `r`,
   and one that answers nothing for 20 seconds is stopped and said to be silent, while everything else stays usable. A page
-  says only what the provider told: a key it saved is "key saved" and never "works".
+  says only what the provider told: a key it saved is "key saved" and never "works". What a run's answer has as
+  `said` stands beside its "done".
 - An action with a `confirm` asks first and stands on No, and so does every change of what a plugin may reach, by the
   very address C answers (`action_reach`), which the run is handed as agreed to. A secret is masked at one length, kept in
   no history, and in no Debug output.

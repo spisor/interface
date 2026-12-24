@@ -833,7 +833,10 @@ impl Model {
                 }
                 let label = self.called(plugin, action);
                 self.leave_action(plugin, action);
-                self.notice = Some(format!("{label}: done"));
+                self.notice = Some(match declared::text(&answer, "said") {
+                    Some(said) => format!("{label}: done. {said}"),
+                    None => format!("{label}: done"),
+                });
                 Ok(again)
             }
             ActionResult::Cancelled(_) => {
