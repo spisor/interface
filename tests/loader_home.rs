@@ -48,7 +48,7 @@ fn provider_manifest() -> Value {
                 "inputs": {
                     "a-name": {"type": "text", "label": "Short name", "help": "such as work"},
                     "b-address": {"type": "text", "label": "Address", "help": "such as https://api.example.com/v1"},
-                    "c-format": {"type": "choice", "label": "Format", "choices": ["openai", "gemini"]},
+                    "c-format": {"type": "choice", "label": "Format", "choices": ["packed", "spaced"]},
                     "d-models": {"type": "list", "label": "Models", "optional": true, "help": "with commas between them"},
                     "e-key": {"type": "secret", "label": "Key"}
                 }
@@ -114,7 +114,7 @@ fn loader_facts() -> LoaderFacts {
             front_door: PLUGIN.to_owned(),
             setting: "routes".to_owned(),
         }),
-        slots: vec!["opus".to_owned(), "haiku".to_owned()],
+        slots: vec!["deep".to_owned(), "quick".to_owned()],
         own_login: Some("Your example login".to_owned()),
         is_shortened: true,
     }
@@ -182,10 +182,10 @@ impl Home {
             .expect("the map goes");
     }
 
-    /// Chooses a model for Opus from the home.
+    /// Chooses a model for Deep from the home.
     fn choose_a_model(&mut self) {
         self.choose("Models");
-        self.choose("Opus");
+        self.choose("Deep");
         self.choose("+ Choose a model");
         self.choose("work large");
     }
@@ -359,7 +359,7 @@ fn with_nothing_chosen_the_own_login_answers_and_the_home_says_how_to_choose() {
         2,
         "{drawn}"
     );
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.press(KeyCode::Esc);
@@ -368,7 +368,7 @@ fn with_nothing_chosen_the_own_login_answers_and_the_home_says_how_to_choose() {
         !drawn.contains("still answers") && drawn.contains("not chosen: work large answers"),
         "{drawn}"
     );
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("work large");
     let drawn = home.drawn();
     assert!(
@@ -430,7 +430,7 @@ fn chosen_models_that_are_missing_wait_for_the_user_to_choose_again_or_their_own
     let drawn = home.drawn();
     assert!(!drawn.contains("missing"), "{drawn}");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("work large");
     home.choose("Take it out");
     home.open_again();
@@ -660,7 +660,7 @@ fn a_provider_is_added_through_its_form_and_the_key_is_never_shown() {
     let request = action_of(home.enter());
     assert_eq!(request.action, "add");
     assert_eq!(input_text(&request, "a-name").as_deref(), Some("quark"));
-    assert_eq!(input_text(&request, "c-format").as_deref(), Some("gemini"));
+    assert_eq!(input_text(&request, "c-format").as_deref(), Some("spaced"));
     assert_eq!(input_text(&request, "d-models"), None);
     assert_eq!(input_text(&request, "e-key").as_deref(), Some(SECRET_TEXT));
     let failed = ActionResult::Failed("the address answered nothing".to_owned());
@@ -773,7 +773,7 @@ fn a_model_gets_a_target_and_the_next_one_and_both_are_stored() {
     let mut home = Home::with_providers("loader-models");
     home.choose("Models");
     home.assert_snapshot("models-none");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.assert_snapshot("pick");
     home.choose("work large");
@@ -787,7 +787,7 @@ fn a_model_gets_a_target_and_the_next_one_and_both_are_stored() {
     let chain = again
         .mapping
         .expect("the stored map reads")
-        .chain("opus")
+        .chain("deep")
         .to_vec();
     assert_eq!(
         chain
@@ -801,17 +801,17 @@ fn a_model_gets_a_target_and_the_next_one_and_both_are_stored() {
             .collect::<Vec<_>>(),
         [("custom", "work/large"), ("custom", "home/small")]
     );
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("First");
     home.choose("Take it out");
-    assert_eq!(home.model.mapping.as_ref().unwrap().chain("opus").len(), 1);
+    assert_eq!(home.model.mapping.as_ref().unwrap().chain("deep").len(), 1);
 }
 
 #[test]
 fn the_own_login_can_answer_first_and_shows_its_limit_where_it_is_known() {
     let mut home = Home::with_providers("loader-own-login");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.assert_snapshot("pick-own-login");
     home.choose("Your example login");
@@ -864,7 +864,7 @@ fn the_own_login_can_answer_first_and_shows_its_limit_where_it_is_known() {
 fn two_models_of_one_key_are_said_to_be_limited_together() {
     let mut home = Home::with_providers("loader-shared-key");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.choose("+ Add one behind it");
@@ -879,13 +879,13 @@ fn two_models_of_one_key_are_said_to_be_limited_together() {
 fn a_provider_is_switched_off_only_after_saying_who_answers_then() {
     let mut home = Home::with_providers("loader-switch-off");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.choose("+ Add one behind it");
     home.choose("Your example login");
     home.press(KeyCode::Esc);
-    home.choose("Haiku");
+    home.choose("Quick");
     home.choose("+ Choose a model");
     home.choose("home small");
     home.press(KeyCode::Esc);
@@ -922,7 +922,7 @@ fn a_provider_that_is_off_says_what_open_windows_get_once_it_is_on() {
 fn a_model_that_is_gone_is_said_to_be_so_before_the_application_starts() {
     let mut home = Home::with_providers("loader-gone");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.press(KeyCode::Esc);
@@ -989,7 +989,7 @@ fn a_long_list_is_gone_through_by_pages_and_to_its_ends() {
         .collect();
     home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     let on = |home: &mut Home, key: KeyCode, label: &str| {
         home.press(key);
@@ -1033,7 +1033,7 @@ fn a_refused_choice_is_said_without_a_word_of_the_setting() {
     }
     home.model = Model::open(&home.client, session).expect("the model opens");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("Your example login");
     let failure = home.model.failure.clone().expect("it is refused");
@@ -1078,7 +1078,7 @@ fn a_plugin_is_switched_off_and_on_for_its_loader_and_stays_known_meanwhile() {
 
 const PLACE: &str = "https://a.example/v1";
 
-/// A loader's home whose native plugin really holds one place it may reach, its two models chosen for Opus and Haiku.
+/// A loader's home whose native plugin really holds one place it may reach, its two models chosen for Deep and Quick.
 fn home_with_a_place(name: &str) -> Home {
     let fixture = FixtureHome::lay_out_with_actions(name);
     let client = client();
@@ -1106,7 +1106,7 @@ fn home_with_a_place(name: &str) -> Home {
     session.loader = Some(loader_facts());
     let mut home = Home::over(fixture, client, session);
     home.listed(NATIVE_PLUGIN, places("ready"));
-    for (slot, model) in [("Opus", "work large"), ("Haiku", "work fast")] {
+    for (slot, model) in [("Deep", "work large"), ("Quick", "work fast")] {
         home.choose("Models");
         home.choose(slot);
         home.choose("+ Choose a model");
@@ -1159,7 +1159,7 @@ fn a_removal_names_the_address_and_who_answers_then_and_runs_only_agreed_to() {
 fn a_removal_says_that_the_own_login_left_alone_in_a_chain_answers_for_all() {
     let mut home = home_with_a_place("loader-remove-login-left");
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Add one behind it");
     home.choose("Your example login");
     home.press(KeyCode::Esc);
@@ -1169,7 +1169,7 @@ fn a_removal_says_that_the_own_login_left_alone_in_a_chain_answers_for_all() {
     home.choose("Remove place");
     let drawn = home.drawn();
     assert!(
-        drawn.contains("Opus and Haiku: Your example login answers then."),
+        drawn.contains("Deep and Quick: Your example login answers then."),
         "{drawn}"
     );
 }
@@ -1269,12 +1269,12 @@ fn no_model_answers_because_it_is_called_like_what_is_asked_for() {
     let mut answer = endpoints();
     answer["models"] = json!([
         {"id": "work/large", "name": "work large"},
-        {"id": "home/my-opus", "name": "home my-opus"},
-        {"id": "home/my-haiku", "name": "home my-haiku"},
+        {"id": "home/my-deep", "name": "home my-deep"},
+        {"id": "home/my-quick", "name": "home my-quick"},
     ]);
     home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
     home.choose("Models");
-    home.choose("Opus");
+    home.choose("Deep");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.press(KeyCode::Esc);
@@ -1377,12 +1377,12 @@ fn ready_manifest() -> Value {
             "id": "quark", "label": "Quark", "said": "some models free",
             "notes": ["50 requests a day are free.", "Quark's terms allow one account a person."],
             "link": {"label": "Get a key", "url": "https://quark.example/keys"},
-            "input": {"a-name": "quark", "b-address": "https://quark.example/v1", "c-format": "openai"}
+            "input": {"a-name": "quark", "b-address": "https://quark.example/v1", "c-format": "packed"}
         },
         {
             "id": "local", "label": "Models on this PC", "said": "free, on your own hardware",
             "notes": ["Nothing leaves this PC."],
-            "input": {"a-name": "local", "b-address": "http://localhost:1/v1", "c-format": "openai"},
+            "input": {"a-name": "local", "b-address": "http://localhost:1/v1", "c-format": "packed"},
             "withoutInputs": ["e-key"]
         }
     ]});

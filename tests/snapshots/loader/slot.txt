@@ -1,4 +1,4 @@
-┌ Example Code / Models / Opus ────────────────────────────────────────────────┐
+┌ Example Code / Models / Deep ────────────────────────────────────────────────┐
 │                                                                              │
 │  The first model answers. The next one does while the first is limited,      │
 │  paused, cannot be reached or has its key refused.                           │

@@ -1,7 +1,7 @@
 ┌ fixture-plugin settings ─────────────────────────────────────────────────────┐
 │  Greeting                    text       hi  unsaved                          │
 │  Loud                        toggle     (not set)                            │
-│  Routes                      json       {"opus":[{"provider":"al…  unsaved   │
+│  Routes                      json       {"deep":[{"provider":"al…  unsaved   │
 │› Token                       secret     ••••••••  unsaved                    │
 │                                                                              │
 │                                                                              │

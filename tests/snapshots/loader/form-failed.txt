@@ -6,7 +6,7 @@
 │                              such as work                                    │
 │  Address                     http://127.0.0.1:1/v1                           │
 │                              such as https://api.example.com/v1              │
-│  Format                       openai  [gemini]                               │
+│  Format                       packed  [spaced]                               │
 │  Models (optional)           -                                               │
 │                              with commas between them                        │
 │  Key                         ••••••••                                        │

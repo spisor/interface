@@ -127,13 +127,13 @@ fn a_loader_c_does_not_know_exits_1_with_the_session_s_refusal() {
     let runtime = runtime_library();
     let output = run(
         &program,
-        &["ui", runtime.to_str().unwrap(), "claude-code-loader"],
+        &["ui", runtime.to_str().unwrap(), "example-app-loader"],
         &variables,
     );
     assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
     assert!(
         standard_error(&output)
-            .starts_with("spisor-interface ui: the host claude-code-loader is not registered"),
+            .starts_with("spisor-interface ui: the host example-app-loader is not registered"),
         "{}",
         standard_error(&output)
     );
@@ -152,7 +152,7 @@ fn the_window_reads_the_session_before_it_opens_and_exits_1_with_its_refusal() {
         &[
             "ui",
             runtime.to_str().unwrap(),
-            "claude-code-loader",
+            "example-app-loader",
             "--window",
         ],
         &variables,
@@ -160,7 +160,7 @@ fn the_window_reads_the_session_before_it_opens_and_exits_1_with_its_refusal() {
     assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
     assert!(
         standard_error(&output)
-            .starts_with("spisor-interface ui: the host claude-code-loader is not registered"),
+            .starts_with("spisor-interface ui: the host example-app-loader is not registered"),
         "{}",
         standard_error(&output)
     );

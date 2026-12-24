@@ -11,7 +11,7 @@
 │    such as                           │
 │    https://api.example.com/v1        │
 │  Format                              │
-│    [openai]  gemini                  │
+│    [packed]  spaced                  │
 │  Models (optional)                   │
 │    -                                 │
 │    with commas between them          │
