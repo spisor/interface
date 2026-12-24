@@ -303,8 +303,8 @@ fn left_to_own_login(model: &Model) -> Option<String> {
     let login = model.own_login()?;
     model.is_own_login_left_alone().then(|| {
         format!(
-            "No model is chosen, so \"{login}\" still answers and no provider is asked. To use a provider, choose one \
-             of its models under Models."
+            "No model is chosen, so \"{login}\" still answers, as long as you are signed in with it, and no provider is \
+             asked. To use a provider, choose one of its models under Models."
         )
     })
 }

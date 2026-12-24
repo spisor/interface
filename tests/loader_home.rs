@@ -346,7 +346,7 @@ fn with_nothing_chosen_the_own_login_answers_and_the_home_says_how_to_choose() {
     let mut home = Home::with_providers("loader-nothing-chosen");
     let drawn = home.drawn();
     assert!(
-        drawn.contains("so \"Your example login\" still answers"),
+        drawn.contains("so \"Your example login\" still answers, as long as"),
         "{drawn}"
     );
     assert!(!drawn.contains("refused"), "{drawn}");

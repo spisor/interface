@@ -1,8 +1,9 @@
 ┌ Example Code ────────────────────────┐
 │                                      │
 │  No model is chosen, so "Your        │
-│  example login" still answers and    │
-│  no provider is asked. To use a      │
+│  example login" still answers, as    │
+│  long as you are signed in with it,  │
+│  and no provider is asked. To use a  │
 │  provider, choose one of its models  │
 │  under Models.                       │
 │                                      │
@@ -16,7 +17,6 @@
 │    answers                           │
 │  Settings                            │
 │  Leave                               │
-│                                      │
 │                                      │
 │                                      │
 │                                      │

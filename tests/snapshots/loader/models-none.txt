@@ -1,12 +1,12 @@
 ┌ Example Code / Models ───────────────────────────────────────────────────────┐
 │                                                                              │
 │  What Example Code asks for, and the model that answers. Enter chooses one.  │
-│  No model is chosen, so "Your example login" still answers and no provider   │
-│  is asked. To use a provider, choose one of its models under Models.         │
+│  No model is chosen, so "Your example login" still answers, as long as you   │
+│  are signed in with it, and no provider is asked. To use a provider, choose  │
+│  one of its models under Models.                                             │
 │                                                                              │
 │› Deep                        not chosen: Your example login answers          │
 │  Quick                       not chosen: Your example login answers          │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
