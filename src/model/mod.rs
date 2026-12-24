@@ -111,6 +111,8 @@ pub struct Model {
     awaited: Vec<(String, u32)>,
     /// The models chosen for what the application asks for, or why they cannot be read.
     pub mapping: Result<Mapping, String>,
+    /// Whether models were chosen that the settings hold no more, which is no choice of none.
+    pub is_choice_missing: bool,
     pub clock: Clock,
     /// Whether the user can leave for the application, which only a terminal the application can take over offers.
     pub can_start: bool,
@@ -141,6 +143,7 @@ impl Model {
             rounds: 0,
             awaited: Vec::new(),
             mapping: Ok(Mapping::default()),
+            is_choice_missing: false,
             clock: Clock::System,
             can_start: false,
             trail: Vec::new(),
@@ -277,6 +280,7 @@ impl Model {
             Message::SwitchOn { plugin } => self.switch(client, &plugin, true),
             Message::Choose(target) => self.choose(client, target),
             Message::TakeOut => self.take_out(client),
+            Message::StartWithOwnLogin => self.start_with_own_login(client),
             Message::InstallProvider { plugin } => self.install_provider(&plugin),
             Message::Start => self.refuse_while_busy().map(|()| {
                 self.left = Some(Left::Start);

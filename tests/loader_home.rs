@@ -161,6 +161,32 @@ impl Home {
         home
     }
 
+    /// The same home as the user finds it when they open the interface again.
+    fn open_again(&mut self) {
+        let session = self.model.session().clone();
+        self.model = Model::open(&self.client, session).expect("the model opens");
+        self.model.can_start = true;
+        self.cursor = Cursor::default();
+        self.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
+        self.listed(SIGN_IN, ActionResult::Answered(tree(&json!({"items": []}))));
+    }
+
+    /// Loses the chosen models as an editor or another program would, past the interface.
+    fn lose_the_choice(&self) {
+        let front_door = self.model.session().plugins[0].config.clone();
+        self.client
+            .config_set(&front_door, "routes", &Tree::Null)
+            .expect("the map goes");
+    }
+
+    /// Chooses a model for Opus from the home.
+    fn choose_a_model(&mut self) {
+        self.choose("Models");
+        self.choose("Opus");
+        self.choose("+ Choose a model");
+        self.choose("work large");
+    }
+
     fn send(&mut self, message: Message) -> Command {
         let command = self.cursor.send(&mut self.model, message, &self.client);
         self.cursor.settle(&self.model);
@@ -370,6 +396,45 @@ fn an_application_whose_own_login_no_map_can_name_refuses_what_nobody_was_chosen
     );
 }
 
+/// The note of a choice outlives the file the choice was in, so its loss is no choice of none.
+#[test]
+fn chosen_models_that_are_missing_wait_for_the_user_to_choose_again_or_their_own_login() {
+    let mut home = Home::with_providers("loader-choice-missing");
+    home.choose_a_model();
+    home.lose_the_choice();
+    home.open_again();
+    let drawn = home.drawn();
+    assert!(drawn.contains("so nothing is sent"), "{drawn}");
+    assert!(!drawn.contains("still answers"), "{drawn}");
+    home.assert_snapshot("home-missing");
+    home.choose("Models");
+    assert!(
+        home.drawn().contains("its requests are refused"),
+        "{}",
+        home.drawn()
+    );
+    home.choose("Start with your example login");
+    let drawn = home.drawn();
+    assert!(drawn.contains("still answers"), "{drawn}");
+    home.open_again();
+    assert!(home.drawn().contains("still answers"), "{}", home.drawn());
+
+    home.choose_a_model();
+    home.lose_the_choice();
+    home.open_again();
+    home.choose_a_model();
+    home.open_again();
+    let drawn = home.drawn();
+    assert!(!drawn.contains("missing"), "{drawn}");
+    home.choose("Models");
+    home.choose("Opus");
+    home.choose("work large");
+    home.choose("Take it out");
+    home.open_again();
+    let drawn = home.drawn();
+    assert!(drawn.contains("still answers"), "{drawn}");
+}
+
 /// A file that is damaged reads as one that says nothing, which would show a choice that is there as none.
 #[test]
 fn settings_that_cannot_be_read_are_said_and_are_no_missing_choice() {
@@ -385,7 +450,10 @@ fn settings_that_cannot_be_read_are_said_and_are_no_missing_choice() {
     home.model = Model::open(&home.client, session).expect("the model opens");
     home.cursor = Cursor::default();
     let drawn = home.drawn();
-    assert!(drawn.contains("are refused now: config.json"), "{drawn}");
+    assert!(
+        drawn.contains("config.json cannot be read, so nobody knows"),
+        "{drawn}"
+    );
     assert!(!drawn.contains("still answers"), "{drawn}");
     home.assert_snapshot("home-damaged");
     let mut alone = Home::lay_out("loader-damaged-alone", &[]);

@@ -1,0 +1,24 @@
+┌ Example Code ────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│  The models you chose are missing from your settings, so nothing is sent.    │
+│  Choose them again under Models, or pick "Start with your example login".    │
+│                                                                              │
+│› Start Example Code                                                          │
+│  Providers                   2 on, 1 needs attention                         │
+│  Accounts                    4                                               │
+│  Models                      missing, choose them again                      │
+│  Start with your example login                                               │
+│  Settings                                                                    │
+│  Leave                                                                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  q leave

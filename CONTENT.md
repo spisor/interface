@@ -41,6 +41,9 @@ with the session, and what can be done with an account comes from what the plugi
   own login a map cannot name has nobody to answer it then.
 - The home and Models say when a request has nobody to answer it: once a model is chosen, the login answers only where it is
   chosen. Settings of the front door that cannot be read are said too, and never shown as no choice.
+- A choice is noted in the loader's settings beside the front door's switch (`plugins.<front door>.modelsChosen`), so chosen
+  models that are missing are told from none: the home and Models then say that nothing is sent, and the user chooses again or
+  picks the entry that has their own login answer, which takes the note away.
 - **Models** shows the chain chosen for each model the application asks for, "then" between a target and the one tried
   after it, and writes the front door's setting whole, slots it does not show kept. It says when two of a chain are
   served by one item, which a limit stops together. An application whose front door maps no models has no such page, and

@@ -309,6 +309,21 @@ fn left_to_own_login(model: &Model) -> Option<String> {
     })
 }
 
+/// What the way back to the application's own login is called, none where a map cannot name it.
+fn start_with_own_login(model: &Model) -> Option<String> {
+    let login = model.own_login()?;
+    let named = login
+        .strip_prefix("Your ")
+        .map_or_else(|| login.to_owned(), |rest| format!("your {rest}"));
+    Some(format!("Start with {named}"))
+}
+
+/// The way on for a user whose chosen models are missing and who wants none of them any more.
+fn way_back_row(model: &Model) -> Option<Row> {
+    let label = start_with_own_login(model).filter(|_| model.is_waiting_for_choice())?;
+    Some(Row::choice(label, "", Message::StartWithOwnLogin))
+}
+
 /// Who answers once the only model that is chosen is taken out, nothing while more are chosen.
 fn left_after_the_last(model: &Model) -> String {
     let is_last = model
@@ -326,12 +341,21 @@ fn unanswered(model: &Model) -> Option<String> {
     if !model.maps_models() {
         return None;
     }
+    if model.is_waiting_for_choice() {
+        let or_login = start_with_own_login(model)
+            .map_or_else(String::new, |label| format!(", or pick \"{label}\""));
+        return Some(format!(
+            "The models you chose are missing from your settings, so nothing is sent. Choose them again under \
+             Models{or_login}."
+        ));
+    }
     let refused = slots_where(model, None, |answering| *answering == Answering::Nobody)?;
     let why = match &model.mapping {
         Err(why) => {
             let why = first_line(why);
             return Some(format!(
-                "Requests for {refused} are refused now: {why}. Repair it, then open this again."
+                "{why}, so nobody knows what you chose for {refused}. An open window goes on with the models it had, and any \
+                 other prompt is refused. Repair it, then open this again."
             ));
         }
         Ok(mapping) if mapping.is_empty() => "a provider is on, and no model is chosen",
@@ -349,6 +373,9 @@ fn unanswered(model: &Model) -> Option<String> {
 fn models_summary(model: &Model) -> (String, Role) {
     match &model.mapping {
         Err(why) => (first_line(why).to_owned(), Role::DangerText),
+        Ok(_) if model.is_waiting_for_choice() => {
+            ("missing, choose them again".to_owned(), Role::DangerText)
+        }
         Ok(_) if model.is_own_login_left_alone() => (
             format!("none chosen, {} answers", own_login_name(model)),
             Role::TextMuted,
@@ -417,6 +444,7 @@ fn home(model: &Model) -> Vec<Row> {
     ));
     if model.maps_models() {
         rows.push(summary_row("Models", models_summary(model), Page::Models));
+        rows.extend(way_back_row(model));
     }
     rows.push(Row::choice("Settings", "", Message::Show(Page::Settings)));
     rows.push(Row::choice("Leave", "", Message::Leave));
@@ -851,35 +879,32 @@ fn models(model: &Model) -> Shown {
             };
         }
     };
-    let rows = model
-        .slots()
-        .iter()
-        .map(|slot| {
-            let names: Vec<String> = mapping
-                .chain(slot)
-                .iter()
-                .map(|target| chosen_name(model, target))
-                .collect();
-            let is_all_there = mapping
-                .chain(slot)
-                .iter()
-                .all(|target| model.is_there(target, None));
-            let (said, role) = if names.is_empty() {
-                let role = if model.is_own_login_left_alone() {
-                    Role::TextMuted
-                } else {
-                    Role::WarningText
-                };
-                (unset(model, slot), role)
-            } else if is_all_there {
-                (names.join(", then "), Role::SuccessText)
+    let slots = model.slots().iter().map(|slot| {
+        let names: Vec<String> = mapping
+            .chain(slot)
+            .iter()
+            .map(|target| chosen_name(model, target))
+            .collect();
+        let is_all_there = mapping
+            .chain(slot)
+            .iter()
+            .all(|target| model.is_there(target, None));
+        let (said, role) = if names.is_empty() {
+            let role = if model.is_own_login_left_alone() {
+                Role::TextMuted
             } else {
-                (names.join(", then "), Role::WarningText)
+                Role::WarningText
             };
-            let page = Page::Slot { slot: slot.clone() };
-            Row::choice(capitalised(slot), said, Message::Show(page)).standing(role)
-        })
-        .collect();
+            (unset(model, slot), role)
+        } else if is_all_there {
+            (names.join(", then "), Role::SuccessText)
+        } else {
+            (names.join(", then "), Role::WarningText)
+        };
+        let page = Page::Slot { slot: slot.clone() };
+        Row::choice(capitalised(slot), said, Message::Show(page)).standing(role)
+    });
+    let rows = slots.chain(way_back_row(model)).collect();
     let mut lead = vec![format!(
         "What {} asks for, and the model that answers. Enter chooses one.",
         application(model)
