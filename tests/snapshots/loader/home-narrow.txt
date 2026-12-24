@@ -1,10 +1,10 @@
 ┌ Example Code ────────────────────────┐
 │                                      │
-│  Requests for Opus and Haiku are     │
-│  refused now: a provider is on, and  │
-│  no model is chosen. Choose a model  │
-│  or "Your example login" under       │
-│  Models.                             │
+│  No model is chosen, so "Your        │
+│  example login" still answers and    │
+│  no provider is asked. To use a      │
+│  provider, choose one of its models  │
+│  under Models.                       │
 │                                      │
 │› Start Example Code                  │
 │  Providers                           │
@@ -12,8 +12,8 @@
 │  Accounts                            │
 │    4, 1 limited until 14:30          │
 │  Models                              │
-│    none chosen yet, choose at least  │
-│    one                               │
+│    none chosen, Your example login   │
+│    answers                           │
 │  Settings                            │
 │  Leave                               │
 │                                      │

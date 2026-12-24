@@ -311,6 +311,92 @@ fn the_home_starts_the_application_with_its_first_entry() {
     assert_eq!(home.model.left, Some(Left::Start));
 }
 
+/// Until a model is chosen no provider is asked, so nothing is refused either, and the user reads how to choose.
+#[test]
+fn with_nothing_chosen_the_own_login_answers_and_the_home_says_how_to_choose() {
+    let mut home = Home::with_providers("loader-nothing-chosen");
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("so \"Your example login\" still answers"),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("refused"), "{drawn}");
+    home.choose("Models");
+    let drawn = home.drawn();
+    assert_eq!(
+        drawn
+            .matches("not chosen: Your example login answers")
+            .count(),
+        2,
+        "{drawn}"
+    );
+    home.choose("Opus");
+    home.choose("+ Choose a model");
+    home.choose("work large");
+    home.press(KeyCode::Esc);
+    let drawn = home.drawn();
+    assert!(
+        !drawn.contains("still answers") && drawn.contains("not chosen: work large answers"),
+        "{drawn}"
+    );
+    home.choose("Opus");
+    home.choose("work large");
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("no model is chosen then, and Your example"),
+        "{drawn}"
+    );
+    home.choose("Take it out");
+    home.press(KeyCode::Esc);
+    home.press(KeyCode::Esc);
+    let drawn = home.drawn();
+    assert!(drawn.contains("still answers"), "{drawn}");
+}
+
+#[test]
+fn an_application_whose_own_login_no_map_can_name_refuses_what_nobody_was_chosen_for() {
+    let mut home = Home::with_providers("loader-no-own-login");
+    let mut session = home.model.session().clone();
+    let loader = session.loader.as_mut().expect("the loader is there");
+    loader.own_login = None;
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.cursor = Cursor::default();
+    home.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
+    home.listed(SIGN_IN, ActionResult::Answered(tree(&json!({"items": []}))));
+    let drawn = home.drawn();
+    assert!(
+        drawn.contains("are refused now: a provider is on, and no"),
+        "{drawn}"
+    );
+}
+
+/// A file that is damaged reads as one that says nothing, which would show a choice that is there as none.
+#[test]
+fn settings_that_cannot_be_read_are_said_and_are_no_missing_choice() {
+    let damaged = Problem {
+        id: PLUGIN.to_owned(),
+        version: Some("1.0.0".to_owned()),
+        detail: "config.json cannot be read".to_owned(),
+        fix: Some("repair the file, or put it back".to_owned()),
+    };
+    let mut home = Home::with_providers("loader-damaged");
+    let mut session = home.model.session().clone();
+    session.problems.push(damaged.clone());
+    home.model = Model::open(&home.client, session).expect("the model opens");
+    home.cursor = Cursor::default();
+    let drawn = home.drawn();
+    assert!(drawn.contains("are refused now: config.json"), "{drawn}");
+    assert!(!drawn.contains("still answers"), "{drawn}");
+    home.assert_snapshot("home-damaged");
+    let mut alone = Home::lay_out("loader-damaged-alone", &[]);
+    let mut session = alone.model.session().clone();
+    session.problems.push(damaged);
+    alone.model = Model::open(&alone.client, session).expect("the model opens");
+    let drawn = alone.drawn();
+    assert!(drawn.contains("config.json cannot be read"), "{drawn}");
+    assert!(!drawn.contains("refused"), "{drawn}");
+}
+
 #[test]
 fn a_home_without_providers_says_whose_login_the_application_uses() {
     let mut home = Home::lay_out("loader-home-empty", &[]);
@@ -1113,6 +1199,10 @@ fn an_unset_model_names_the_one_that_is_called_like_it() {
     answer["models"] = json!([{"id": "work/large", "name": "work large"}, {"id": "home/my-haiku", "name": "home my-haiku"}]);
     home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
     home.choose("Models");
+    home.choose("Opus");
+    home.choose("+ Choose a model");
+    home.choose("work large");
+    home.press(KeyCode::Esc);
     let drawn = home.drawn();
     assert!(
         drawn.contains("not chosen: home my-haiku answers"),

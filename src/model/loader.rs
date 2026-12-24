@@ -931,11 +931,23 @@ impl Model {
         self.model_map_place().is_some()
     }
 
+    /// What is wrong with a plugin that is on all the same, such as settings of it that cannot be read.
+    fn problem_of(&self, plugin: &str) -> Option<String> {
+        self.plugin_named(plugin)?;
+        let problems = &self.session().problems;
+        let problem = problems.iter().find(|problem| problem.id == plugin)?;
+        Some(problem.detail.clone())
+    }
+
     /// Reads the map anew as the front door's setting holds it.
     pub(super) fn read_mapping(&mut self, client: &RuntimeClient) {
         let Some(place) = self.model_map_place().cloned() else {
             return;
         };
+        if let Some(problem) = self.problem_of(&place.front_door) {
+            self.mapping = Err(problem);
+            return;
+        }
         self.mapping = match self.plugin_named(&place.front_door) {
             Some(plugin) => client
                 .config_get(&plugin.config, &place.setting)
