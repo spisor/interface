@@ -1,6 +1,6 @@
 //! Who answers what the application asks for, as routing decides it: the application's own login while no model is chosen
-//! at all, else the first of a slot's chain that is there, else a model whose id holds the slot's name, else what stands in
-//! for every slot without one, else nobody.
+//! at all, else the first of a slot's chain that is there, for a slot without one the first that is there of what stands in
+//! for it, else nobody. No model answers in place of a chosen one but the next the user put behind it.
 
 use super::declared::{Items, Offered};
 use super::loader::Listing;
@@ -35,10 +35,6 @@ pub enum Answering {
     /// The application asks its own service on its own login, as without this program.
     Itself,
     Target(Target),
-    /// The one model whose id holds the slot's name.
-    Alike(String),
-    /// One of several such models.
-    SomeAlike,
     Nobody,
     /// Not known while a provider has not said which models it offers.
     Unknown,
@@ -144,29 +140,17 @@ impl Model {
             return Answering::Itself;
         }
         let is_there = |target: &Target| self.is_there(target, gone);
-        if let Some(target) = mapping.chain(slot).iter().find(|target| is_there(target)) {
-            return Answering::Target(target.clone());
+        let chain = mapping.chain(slot);
+        let answers = if chain.is_empty() {
+            mapping.stand_in(self.slots(), is_there)
+        } else {
+            chain.iter().find(|target| is_there(target))
+        };
+        match answers {
+            Some(target) => Answering::Target(target.clone()),
+            None if self.is_offer_unknown(gone) => Answering::Unknown,
+            None => Answering::Nobody,
         }
-        let sought = slot.to_lowercase();
-        let alike: Vec<&Offered> = self
-            .offered(gone)
-            .into_iter()
-            .map(|(_, offered)| offered)
-            .filter(|offered| offered.id.to_lowercase().contains(&sought))
-            .collect();
-        match alike.as_slice() {
-            [only] => return Answering::Alike(only.name.clone()),
-            [] => {}
-            _ => return Answering::SomeAlike,
-        }
-        if self.is_offer_unknown(gone) {
-            return Answering::Unknown;
-        }
-        mapping
-            .stand_in(self.slots(), is_there)
-            .map_or(Answering::Nobody, |target| {
-                Answering::Target(target.clone())
-            })
     }
 
     /// The models of a map that go with `gone`.

@@ -1264,20 +1264,32 @@ fn a_removal_that_changed_nothing_leaves_its_models_chosen() {
 }
 
 #[test]
-fn an_unset_model_names_the_one_that_is_called_like_it() {
-    let mut home = Home::with_providers("loader-alike");
+fn no_model_answers_because_it_is_called_like_what_is_asked_for() {
+    let mut home = Home::with_providers("loader-called-like-it");
     let mut answer = endpoints();
-    answer["models"] = json!([{"id": "work/large", "name": "work large"}, {"id": "home/my-haiku", "name": "home my-haiku"}]);
+    answer["models"] = json!([
+        {"id": "work/large", "name": "work large"},
+        {"id": "home/my-opus", "name": "home my-opus"},
+        {"id": "home/my-haiku", "name": "home my-haiku"},
+    ]);
     home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
     home.choose("Models");
     home.choose("Opus");
     home.choose("+ Choose a model");
     home.choose("work large");
     home.press(KeyCode::Esc);
-    let drawn = home.drawn();
+    let chosen = home.drawn();
     assert!(
-        drawn.contains("not chosen: home my-haiku answers"),
-        "{drawn}"
+        chosen.contains("not chosen: work large answers"),
+        "{chosen}"
+    );
+    answer["models"].as_array_mut().unwrap().remove(0);
+    home.listed(PROVIDER, ActionResult::Answered(tree(&answer)));
+    let gone = home.drawn();
+    assert!(gone.contains("(not there any more)"), "{gone}");
+    assert!(
+        gone.contains("not chosen: its requests are refused"),
+        "{gone}"
     );
 }
 

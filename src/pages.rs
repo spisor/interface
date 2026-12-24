@@ -552,7 +552,7 @@ fn change_on_open_windows(model: &Model) -> String {
     let without_login = model.own_login().map_or_else(String::new, |login| {
         format!(
             "A window that was opened without \"{login}\" cannot use it: open a new window, until then the next \
-             model answers. "
+             model answers, if there is one. "
         )
     });
     format!(
@@ -779,12 +779,10 @@ fn target_name(model: &Model, target: &Target) -> String {
 }
 
 /// Who answers, as the user knows them, none where nobody does or it is not known.
-fn answering_name(model: &Model, answering: &Answering, slot: &str) -> Option<String> {
+fn answering_name(model: &Model, answering: &Answering) -> Option<String> {
     match answering {
         Answering::Itself => Some(own_login_name(model)),
         Answering::Target(target) => Some(target_name(model, target)),
-        Answering::Alike(name) => Some(name.clone()),
-        Answering::SomeAlike => Some(format!("a model with {slot} in its name")),
         Answering::Nobody | Answering::Unknown => None,
     }
 }
@@ -795,7 +793,7 @@ fn unset(model: &Model, slot: &str) -> String {
     if is_asking(model) && answering != Answering::Itself {
         return "not chosen".to_owned();
     }
-    answering_name(model, &answering, slot).map_or_else(
+    answering_name(model, &answering).map_or_else(
         || {
             if answering == Answering::Nobody {
                 "not chosen: its requests are refused".to_owned()
@@ -850,7 +848,7 @@ fn effects(model: &Model, gone: &Gone) -> Vec<String> {
         if then == model.answering(slot, None) {
             continue;
         }
-        let said = match answering_name(model, &then, slot) {
+        let said = match answering_name(model, &then) {
             Some(name) => format!("{name} answers"),
             None if then == Answering::Nobody => "the requests are refused".to_owned(),
             None => continue,

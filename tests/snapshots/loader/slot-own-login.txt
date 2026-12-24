@@ -5,9 +5,9 @@
 │  Open Example Code windows follow a change with their next prompt, but only  │
 │  a new window shows the new name and takes the new model's size. A window    │
 │  that was opened without "Your example login" cannot use it: open a new      │
-│  window, until then the next model answers. Shorten a long conversation      │
-│  before you choose a smaller model, since that one may no longer be able     │
-│  to.                                                                         │
+│  window, until then the next model answers, if there is one. Shorten a long  │
+│  conversation before you choose a smaller model, since that one may no       │
+│  longer be able to.                                                          │
 │  With another model beside it, Example Code may shorten a long conversation  │
 │  earlier, so that this model can take over.                                  │
 │                                                                              │

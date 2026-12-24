@@ -40,7 +40,9 @@ with the session, and what can be done with an account comes from what the plugi
   how to choose one, and before the last chosen model goes the page says that the login answers then. An application whose
   own login a map cannot name has nobody to answer it then.
 - The home and Models say when a request has nobody to answer it: once a model is chosen, the login answers only where it is
-  chosen. Settings of the front door that cannot be read are said too, and never shown as no choice.
+  chosen. A chosen model that is gone is followed by the next one of its own chain alone, never by one that is called like
+  what is asked for; what nobody chose a model for is answered by the default, else by the first chain chosen. Settings of the
+  front door that cannot be read are said too, and never shown as no choice.
 - Chosen models that are missing are told from none, where the front door declares the setting of its map `remembered`: the home
   and Models then say that nothing is sent, and the user chooses again or picks the entry that has their own login answer.
 - **Models** shows the chain chosen for each model the application asks for, "then" between a target and the one tried
