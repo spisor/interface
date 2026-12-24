@@ -89,11 +89,13 @@ pub struct Form {
 }
 
 impl Form {
+    /// @implNote What the action says of an input that may stay empty is wrong for a picked entry, which needs it.
     pub fn help(&self, key: &str) -> Option<&str> {
         self.action
             .inputs
             .iter()
             .find(|input| input.declaration.key == key)
+            .filter(|input| self.picked.is_none() || !input.optional)
             .and_then(|input| input.help.as_deref())
     }
 

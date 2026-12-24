@@ -1395,6 +1395,24 @@ fn a_service_that_was_added_leads_to_its_own_page() {
 }
 
 #[test]
+fn a_picked_service_that_needs_its_key_is_not_said_to_do_without() {
+    let mut manifest = ready_manifest();
+    let key = &mut manifest["actions"]["add"]["inputs"]["e-key"];
+    key["optional"] = json!(true);
+    key["help"] = json!("left empty where none is checked");
+    let mut home = Home::lay_out("loader-ready-key", &[manifest]);
+    home.listed(
+        PROVIDER,
+        ActionResult::Answered(tree(&json!({"items": []}))),
+    );
+    home.send(Message::Show(Page::Add));
+    home.choose("Quark");
+    let drawn = home.drawn();
+    assert!(drawn.contains("Key"), "{drawn}");
+    assert!(!drawn.contains("left empty"), "{drawn}");
+}
+
+#[test]
 fn a_list_of_services_that_cannot_be_read_is_said_where_one_is_picked() {
     let mut manifest = ready_manifest();
     manifest["actions"]["add"]["ready"] = json!({
