@@ -92,6 +92,16 @@ pub struct SettingDeclaration {
     pub layer: SettingsLayer,
     pub choices: Option<Tree>,
     pub shape: Option<Tree>,
+    /// Whether config tells its loss from never having been set.
+    pub is_remembered: bool,
+}
+
+/// What config tells the user of a setting as it stands, as a clause with what to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingNote {
+    pub said: String,
+    /// Whether the setting is lost: it holds nothing, though it did and nobody emptied it.
+    pub is_lost: bool,
 }
 
 /// Where secrets live, as places' resolve answers them.
@@ -113,8 +123,6 @@ pub struct ConfigPlugin {
     pub places: Option<SecretPlaces>,
     /// The manifest's access list, by which config keeps a setting naming what the plugin may reach apart.
     pub access: Option<Tree>,
-    /// The setting that holds the plugin's model map as a front door, with which config keeps the note of a choice.
-    pub model_map: Option<String>,
 }
 
 /// Every place as places' resolve answers it for an environment.

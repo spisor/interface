@@ -343,7 +343,10 @@ fn unanswered(model: &Model) -> Option<String> {
     }
     if model.is_waiting_for_choice() {
         let why = model.missing_choice.as_deref().unwrap_or_default();
-        return Some(format!("Nothing is sent: {why}."));
+        return Some(format!(
+            "{}. Until then prompts are refused, unless a session that still runs knows your earlier choice.",
+            capitalised(why)
+        ));
     }
     let refused = slots_where(model, None, |answering| *answering == Answering::Nobody)?;
     let why = match &model.mapping {

@@ -17,6 +17,9 @@ use crate::runtime_client::{
     FieldKind, ModelMapPlace, Problem, Reach, RunActionRequest, RuntimeClient,
 };
 
+const MODELS_LOST: &str = "the models you chose are missing from your settings, so choose them again or start with your \
+                           own login";
+
 /// The item a front door lists the application's own login under.
 pub const OWN_LOGIN_ITEM: &str = "own-login";
 
@@ -965,7 +968,12 @@ impl Model {
             .and_then(|stored| Mapping::read(stored.as_ref()));
         if self.mapping.as_ref().is_ok_and(Mapping::is_empty) {
             match client.config_note(&front_door, &place.setting) {
-                Ok(told) => self.missing_choice = told,
+                Ok(told) => {
+                    self.missing_choice = told.map(|note| match note.is_lost {
+                        true => MODELS_LOST.to_owned(),
+                        false => note.said,
+                    });
+                }
                 Err(why) => self.mapping = Err(why),
             }
         }

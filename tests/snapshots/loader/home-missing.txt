@@ -1,7 +1,8 @@
 ┌ Example Code ────────────────────────────────────────────────────────────────┐
 │                                                                              │
-│  Nothing is sent: the models you chose are missing from your settings, so    │
-│  choose them again or start with your own login.                             │
+│  The models you chose are missing from your settings, so choose them again   │
+│  or start with your own login. Until then prompts are refused, unless a      │
+│  session that still runs knows your earlier choice.                          │
 │                                                                              │
 │› Start Example Code                                                          │
 │  Providers                   2 on, 1 needs attention                         │
@@ -10,7 +11,6 @@
 │  Start with your example login                                               │
 │  Settings                                                                    │
 │  Leave                                                                       │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

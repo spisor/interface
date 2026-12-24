@@ -93,7 +93,7 @@ pub fn manifest() -> serde_json::Value {
             "greeting": {"type": "text", "label": "Greeting"},
             "loud": {"type": "toggle", "label": "Loud", "layer": "portable"},
             "token": {"type": "secret", "label": "Token"},
-            "routes": {"type": "structured", "label": "Routes", "shape": routes_shape()}
+            "routes": {"type": "structured", "label": "Routes", "shape": routes_shape(), "remembered": true}
         },
         "actions": {
             ACTION: {"label": "Greet", "call": {"service": "fixture.greeter", "method": "greet"}},
@@ -169,6 +169,7 @@ pub fn declaration(key: &str, kind: &str, layer: SettingsLayer) -> SettingDeclar
         layer,
         choices: None,
         shape: None,
+        is_remembered: false,
     }
 }
 
@@ -180,6 +181,7 @@ pub fn declarations() -> Vec<SettingDeclaration> {
         declaration("token", "secret", SettingsLayer::Default),
         SettingDeclaration {
             shape: Some(tree(&routes_shape())),
+            is_remembered: true,
             ..declaration("routes", "structured", SettingsLayer::Default)
         },
     ]
@@ -461,7 +463,6 @@ impl FixtureHome {
                 settings,
                 places: Some(places.secrets.clone()),
                 access: None,
-                model_map: Some("routes".to_owned()),
             },
             description: tree(&manifest),
         }
