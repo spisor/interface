@@ -314,7 +314,7 @@ fn replaced_choice(model: &Model) -> Option<String> {
     model.is_own_choice_replaced.then(|| {
         format!(
             "The models you chose for {} alone are missing from its settings, so the ones you chose for all your \
-             applications answer until you choose again.",
+             applications answer. Choosing again changes those for all of them.",
             application(model)
         )
     })

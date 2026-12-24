@@ -1,8 +1,8 @@
 ┌ Example Code ────────────────────────────────────────────────────────────────┐
 │                                                                              │
 │  The models you chose for Example Code alone are missing from its settings,  │
-│  so the ones you chose for all your applications answer until you choose     │
-│  again.                                                                      │
+│  so the ones you chose for all your applications answer. Choosing again      │
+│  changes those for all of them.                                              │
 │                                                                              │
 │› Start Example Code                                                          │
 │  Providers                   2 on, 1 needs attention                         │
