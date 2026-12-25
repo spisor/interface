@@ -19,7 +19,7 @@ frozen as revision 1 of `terminal.pages`.
    | asked `tell` | the page is opened, after each of the others, and after `changed`. It answers by calling `title`, `text`, `row` and the other parts |
    | told `chosen` | the user pressed Enter on a row, or a key the page takes |
    | told `filled` | the user left a field with another value |
-   | asked `draw` | an area of the page is to be filled: after each `tell`, and when the window has another width |
+   | asked `draw` | an area of the page is to be filled: after each `tell`, and when the window has another width. Not where the window has no column for it |
    | told `left` | the page is open no more |
 
 4. `close` gives everything back. The table and what its `context` points at must live until then.
@@ -111,10 +111,20 @@ when it is scrolled. For a picture that moves, the program calls `changed`.
 Inside `chosen` the program calls `hand_over`, starts the other program, waits for its end, and returns. Until then the
 terminal is as it was before `run`, and the user's Ctrl+C is for the other program alone; any other signal still counts, and
 `run` ends with it once `chosen` returned. There is no call to take the terminal back: the library does it when `chosen`
-returns, and draws the page anew.
+returns, and draws the page anew. What has to be prepared for the other program is done inside `chosen` too, after
+`hand_over`, and said on the plain terminal.
+
+**A program looks at what `hand_over` answers** and starts nothing where it is refused, or the other program would stand in
+its page. It is refused outside `chosen`, and `run` then ends with that refusal.
 
 It takes the terminal back however it was left, also by a program that was killed: its modes, the colours, the cursor, the
-mouse, the part of the window that scrolls, and on POSIX the foreground. What was typed meanwhile and not read is dropped.
+mouse, the part of the window that scrolls, and on POSIX the foreground, which it never takes from the shell. What was typed
+meanwhile and not read is dropped. A `close` inside that `chosen` leaves the terminal as it was before `run`, and one from
+another thread waits until the other program ended.
+
+**Ctrl+Z**, on POSIX: when the other program stops, the library stops the program with it, so the shell has the keyboard, and
+`fg` brings both back. Where no shell would do that, the other program goes on at once. The program does nothing for it, and
+may start the other one in its own group of processes or in another.
 
 To leave the pages for good and then start a program, call `leave` instead, and start it after `run`.
 
@@ -170,9 +180,10 @@ found out here.
 ## Signals
 
 While `run` runs, SIGHUP, SIGINT, SIGQUIT, SIGTERM and a console's events end it with `TERMINAL_REASON_SIGNAL` and the
-system's number, the terminal put back. The program then ends its own work and closes the pages last. Afterwards a signal
-does what it did before. On Windows the system ends the program as soon as the pages are closed, or after 4.5 seconds.
-Elsewhere a second signal puts the terminal back and ends the program at once.
+system's number, the terminal put back, also where the signal came with a terminal that is gone. The program then ends its own
+work and closes the pages last: until `close` the signals stay the library's. Afterwards a signal does what it did before. On Windows the system ends the program as soon as the pages are closed, or after 4.5 seconds.
+Elsewhere a second signal puts the terminal back and ends the program at once, but for SIGHUP: a shell with jobs passes on
+what the system told the program already, so repeated hangups count as one.
 
 ## Limits
 
