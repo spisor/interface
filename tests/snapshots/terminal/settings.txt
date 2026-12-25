@@ -21,4 +21,4 @@
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- up/down move  enter change  x remove  s save  esc back
+ up/down move  enter change  s save  esc back  x remove

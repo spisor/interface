@@ -50,7 +50,7 @@ pub fn hints(model: &Model, cursor: &Cursor) -> &'static str {
         }
         Screen::Navigation => "up/down move  enter open  q quit",
         Screen::Settings { .. } if selected_secret(model, cursor).is_some() => {
-            "up/down move  enter change  x remove  s save  esc back"
+            "up/down move  enter change  s save  esc back  x remove"
         }
         Screen::Settings { .. } => "up/down move  enter change  s save  esc back",
         Screen::Action { .. } if shows_a_running_action(model) => "c cancel  esc back",
