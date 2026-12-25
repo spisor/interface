@@ -390,6 +390,17 @@ fn a_secret_cleared_then_saved_is_left_as_it_was() {
 }
 
 #[test]
+fn a_blank_text_typed_for_a_secret_then_saved_leaves_it_as_it_was() {
+    let home = FixtureHome::lay_out("window-secret-blank");
+    let mut window = window_on_the_settings(&home);
+    let before = token(&window).clone();
+    type_into_the_token(&mut window, "  ");
+    drop(window.update(Message::Save));
+    assert_eq!(window.model().failure, None);
+    assert_eq!(token(&window), &before);
+}
+
+#[test]
 fn an_action_c_ran_shows_its_result_and_a_failing_one_its_failure() {
     let home = FixtureHome::lay_out_with_actions("window-ran");
     let client = client();

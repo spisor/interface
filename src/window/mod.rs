@@ -12,7 +12,7 @@ pub use view::{component, view};
 use crate::browser::browse;
 use crate::command_line::UiRequest;
 use crate::model::{self, Command, Form, Model, Redacted, Screen, Session};
-use crate::presentation::{Editing, typed_value};
+use crate::presentation::{Editing, typed_change};
 use crate::runtime_client::{RuntimeClient, WeivelLibraries};
 use crate::signals::{end_after, stop_actions_on_signal};
 use crate::theme::{Role, Scheme, Theme};
@@ -88,14 +88,12 @@ impl Typing {
             self.drafts.remove(position);
             return None;
         };
-        match typed_value(
-            field.declaration.kind,
-            &self.drafts[position].buffer,
-            |text| model.read_json(text),
-        ) {
-            Ok(value) => {
+        match typed_change(field, &self.drafts[position].buffer, |text| {
+            model.read_json(text)
+        }) {
+            Ok(change) => {
                 self.drafts.remove(position);
-                Some(model::Message::Edit {
+                change.map(|value| model::Message::Edit {
                     field: key.to_owned(),
                     value: Redacted(value),
                 })
