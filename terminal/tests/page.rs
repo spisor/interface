@@ -295,3 +295,93 @@ fn a_page_drawn_without_a_theme_takes_the_terminal_s_own_colours_and_none_withou
     let cells = &terminal.backend().buffer().content;
     assert!(cells.iter().all(|cell| cell.fg == Color::Reset));
 }
+
+fn long_text(what: &str) -> Part {
+    let lines: Vec<String> = (1..=40).map(|line| format!("{what} {line}.")).collect();
+    Part::Text {
+        text: lines.join("\n"),
+        role: Role::Text,
+    }
+}
+
+fn seen_after(page: &Told, keys: &[KeyCode]) -> String {
+    let keys = keys.iter().copied().map(press).collect();
+    drawn(&walked(page, WIDE, keys, &painter(ColourDepth::None)))
+}
+
+#[test]
+fn a_page_without_rows_scrolls_and_never_past_its_ends() {
+    let page = Told::new([Sheet {
+        parts: vec![long_text("line")],
+        ..Sheet::default()
+    }]);
+    let first = seen_after(&page, &[]);
+    assert!(first.contains("line 1.") && !first.contains("line 14."));
+    let down = seen_after(&page, &[KeyCode::Down]);
+    assert!(down.contains("line 13."), "{down}");
+    let last = seen_after(&page, &[KeyCode::End]);
+    assert!(
+        last.contains("line 40.") && last.contains("line 28."),
+        "{last}"
+    );
+    let past = [KeyCode::PageDown; 9];
+    assert_eq!(seen_after(&page, &past), last);
+    let back = seen_after(&page, &[&past[..], &[KeyCode::Up]].concat());
+    assert!(
+        !back.contains("line 40.") && back.contains("line 27."),
+        "{back}"
+    );
+    assert_eq!(seen_after(&page, &[KeyCode::End, KeyCode::Home]), first);
+}
+
+#[test]
+fn text_around_the_rows_is_reached_and_no_row_out_of_sight_is_chosen() {
+    let mut keys = vec![key("d", "take out")];
+    keys.push(key("enter", "open"));
+    let page = Told::new([Sheet {
+        parts: vec![
+            long_text("before"),
+            row(Some("no"), "No", "", Role::Text),
+            row(Some("yes"), "Yes", "", Role::Text),
+            long_text("after"),
+        ],
+        keys,
+        ..Sheet::default()
+    }]);
+    assert!(seen_after(&page, &[]).contains("\u{203a} No"));
+    let top = seen_after(&page, &[KeyCode::Home]);
+    assert!(top.contains("before 1.") && !top.contains("No"), "{top}");
+    let end = seen_after(&page, &[KeyCode::End, KeyCode::End]);
+    assert!(end.contains("after 40."), "{end}");
+    assert_eq!(*page.heard.borrow(), Vec::<String>::new());
+    let returned = seen_after(
+        &page,
+        &[
+            KeyCode::Home,
+            KeyCode::Char('d'),
+            KeyCode::Enter,
+            KeyCode::Enter,
+        ],
+    );
+    assert!(returned.contains("\u{203a} No"), "{returned}");
+    assert_eq!(*page.heard.borrow(), [":d", "no:enter"]);
+}
+
+#[test]
+fn every_window_size_draws() {
+    let page = Told::new([orchard()]);
+    let painter = painter(ColourDepth::None);
+    for height in 1..=8 {
+        for width in [1, 3, 10, 60] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a terminal");
+            let sheet = page.tell().expect("it says what stands on it");
+            let mut cursor = terminal_pages::sheet::Cursor::default();
+            cursor.follow(&sheet);
+            terminal
+                .draw(|frame| {
+                    terminal_pages::draw::draw(frame, &painter, "Orchard", &sheet, &mut cursor);
+                })
+                .expect("it draws");
+        }
+    }
+}

@@ -25,7 +25,10 @@ fn row_lines(painter: &Painter, lines: &mut Lines, row: &Row, cursor: &Cursor, w
 }
 
 fn lines_of(painter: &Painter, sheet: &Sheet, cursor: &Cursor, width: usize) -> Lines {
-    let mut lines = Lines::default();
+    let mut lines = Lines {
+        view: cursor.view,
+        ..Lines::default()
+    };
     let mut was_text = None;
     for part in &sheet.parts {
         let is_text = matches!(part, Part::Text { .. });
@@ -43,8 +46,9 @@ fn lines_of(painter: &Painter, sheet: &Sheet, cursor: &Cursor, width: usize) -> 
     lines
 }
 
-/// Draws `sheet` into the whole frame, titled `name` with the page's own title behind it.
-pub fn draw(frame: &mut Frame, painter: &Painter, name: &str, sheet: &Sheet, cursor: &Cursor) {
+/// Draws `sheet` into the whole frame, titled `name` with the page's own title behind it, and tells `cursor` what is
+/// seen of it.
+pub fn draw(frame: &mut Frame, painter: &Painter, name: &str, sheet: &Sheet, cursor: &mut Cursor) {
     let title = [name, &sheet.title]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -55,8 +59,10 @@ pub fn draw(frame: &mut Frame, painter: &Painter, name: &str, sheet: &Sheet, cur
         beside: &sheet.beside,
         keys: &hints(sheet),
     };
-    framed(frame, painter, &around, |width, _| Content {
+    let seen = framed(frame, painter, &around, |width, _| Content {
         lines: lines_of(painter, sheet, cursor, width),
         beneath: Vec::new(),
     });
+    cursor.view.top = seen.top;
+    cursor.is_in_sight = seen.is_selected_in_sight;
 }

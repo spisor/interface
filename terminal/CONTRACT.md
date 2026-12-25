@@ -58,6 +58,9 @@ Enter on a row is always told to the page. Esc leaves, unless the page takes it.
 Page Down, Home, End, `j` and `k` move the cursor, unless the page takes the letter. The cursor stays on its row by the id when
 the page changes. A paste does nothing.
 
+Where no row is left that way, the same keys scroll the page, so a page of text alone is read to its end. While the
+cursor's row is out of sight, a key of the page is told with an empty row, and Enter only brings the row back.
+
 ## Colours
 
 A role says what a colour is for. A theme gives each role one colour for each scheme, `colour` as `0xRRGGBB` and `sixteen` as the
