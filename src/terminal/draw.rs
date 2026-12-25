@@ -523,7 +523,11 @@ fn content(painter: &Painter, model: &Model, cursor: &Cursor, width: usize) -> L
             Some(cursor.selected + 1),
         ),
     };
-    Lines { lines, selected }
+    Lines {
+        lines,
+        selected,
+        ..Lines::default()
+    }
 }
 
 /// What stands beneath the rows: the work under way or what the last message did, then why it failed, each wrapped and
@@ -571,7 +575,7 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, de
         beside: "",
         keys: keys::hints(model, cursor),
     };
-    framed(frame, &painter, &around, |width, limit| Content {
+    let _ = framed(frame, &painter, &around, |width, limit| Content {
         beneath: bottom_lines(&painter, model, width, limit),
         lines: content(&painter, model, cursor, width),
     });

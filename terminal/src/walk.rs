@@ -82,7 +82,7 @@ pub fn walk<B: Backend>(
     asked.change();
     loop {
         terminal
-            .draw(|frame| draw(frame, painter, name, &sheet, &cursor))
+            .draw(|frame| draw(frame, painter, name, &sheet, &mut cursor))
             .map_err(|error| {
                 Refused::of_the_terminal(format!("the terminal could not be drawn: {error}"))
             })?;

@@ -75,11 +75,40 @@ impl Painter {
     }
 }
 
+/// Which part of the lines is in the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct View {
+    pub top: usize,
+    /// The user moved the lines themselves, so the row the cursor is on may be out of sight.
+    pub is_scrolled: bool,
+}
+
+impl View {
+    /// The first line shown of `count` in `height`, with the selected one in sight unless the user scrolled.
+    fn first(self, selected: Option<usize>, count: usize, height: usize) -> usize {
+        let top = match selected {
+            Some(line) if !self.is_scrolled => self
+                .top
+                .clamp((line + 1).saturating_sub(height.max(1)), line),
+            _ => self.top,
+        };
+        top.min(count.saturating_sub(height))
+    }
+}
+
+/// What came to be seen of the lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Seen {
+    pub top: usize,
+    pub is_selected_in_sight: bool,
+}
+
 /// Lines with the first one of the row the cursor is on, none where there is no row to choose.
 #[derive(Default)]
 pub struct Lines {
     pub lines: Vec<Line<'static>>,
     pub selected: Option<usize>,
+    pub view: View,
 }
 
 impl Lines {
@@ -155,11 +184,6 @@ pub fn value_width(width: usize) -> usize {
     }
 }
 
-/// The first line shown, so that the line the cursor is on stays inside `height`.
-fn first_shown(selected_line: Option<usize>, height: usize) -> usize {
-    selected_line.map_or(0, |line| (line + 1).saturating_sub(height))
-}
-
 /// What stands in the frame: the lines, and those kept in sight beneath them.
 pub struct Content {
     pub lines: Lines,
@@ -194,14 +218,14 @@ pub fn framed(
     painter: &Painter,
     around: &Around,
     content: impl FnOnce(usize, usize) -> Content,
-) {
+) -> Seen {
     let area = frame.area();
     frame.render_widget(
         Block::new().style(painter.style(Role::Text, Role::Background)),
         area,
     );
     if area.height < 3 {
-        return;
+        return Seen::default();
     }
     let outer = Rect {
         height: area.height - 1,
@@ -226,7 +250,7 @@ pub fn framed(
         height: inner.height - beneath_height,
         ..inner
     };
-    draw_lines(frame, painter, lines, rows);
+    let seen = draw_lines(frame, painter, lines, rows);
     if beneath_height > 0 {
         let area = Rect {
             y: rows.y + rows.height,
@@ -238,17 +262,20 @@ pub fn framed(
     let keys = cut(around.keys, usize::from(area.width).saturating_sub(1));
     let keys = painter.muted(format!(" {keys}"), Role::Background);
     frame.render_widget(Paragraph::new(Line::from(keys)), footer);
+    seen
 }
 
-fn draw_lines(frame: &mut Frame, painter: &Painter, content: Lines, area: Rect) {
+fn draw_lines(frame: &mut Frame, painter: &Painter, content: Lines, area: Rect) -> Seen {
     let height = usize::from(area.height);
-    let first = first_shown(content.selected, height);
+    let first = content
+        .view
+        .first(content.selected, content.lines.len(), height);
     let shown: Vec<Line<'static>> = content.lines.into_iter().skip(first).collect();
     frame.render_widget(Paragraph::new(shown), area);
     let selected = content
         .selected
-        .filter(|line| painter.paints_selection() && (first..first + height).contains(line));
-    if let Some(line) = selected {
+        .filter(|line| (first..first + height).contains(line));
+    if let Some(line) = selected.filter(|_| painter.paints_selection()) {
         let row = Rect {
             y: area.y + u16::try_from(line - first).unwrap_or(0),
             height: 1,
@@ -257,5 +284,9 @@ fn draw_lines(frame: &mut Frame, painter: &Painter, content: Lines, area: Rect) 
         frame
             .buffer_mut()
             .set_style(row, painter.background(Role::Selection));
+    }
+    Seen {
+        top: first,
+        is_selected_in_sight: selected.is_some(),
     }
 }

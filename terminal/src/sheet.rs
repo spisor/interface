@@ -1,5 +1,6 @@
 //! What stands on a page, as its program said it.
 
+use crate::paint::View;
 use crate::theme::Role;
 
 /// One line to choose or, without an `id`, one that only tells.
@@ -39,11 +40,13 @@ pub struct Sheet {
     pub keys: Vec<Key>,
 }
 
-/// Where the cursor stands: the row's place among those that can be chosen, and its id.
+/// Where the cursor stands: the row's place among those that can be chosen, its id, and what is seen of the page.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Cursor {
     pub place: usize,
     pub id: Option<String>,
+    pub view: View,
+    pub is_in_sight: bool,
 }
 
 impl Sheet {
@@ -61,6 +64,20 @@ impl Cursor {
     pub fn stand(&mut self, sheet: &Sheet, place: usize) {
         self.place = place.min(sheet.choices().count().saturating_sub(1));
         self.id = sheet.choices().nth(self.place).map(str::to_owned);
+    }
+
+    /// Stands on `place` with its row in sight.
+    pub fn move_to(&mut self, sheet: &Sheet, place: usize) {
+        self.stand(sheet, place);
+        self.view.is_scrolled = false;
+    }
+
+    /// Shows the page from the line `top` on, wherever the cursor stands; drawing keeps it within the page.
+    pub fn scroll_to(&mut self, top: usize) {
+        self.view = View {
+            top,
+            is_scrolled: true,
+        };
     }
 
     /// Follows its row to where the sheet has it now, and stays at its place when the row is gone.

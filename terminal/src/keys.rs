@@ -60,16 +60,25 @@ pub fn handle(key: &KeyEvent, sheet: &Sheet, cursor: &mut Cursor) -> Outcome {
             Outcome::Nothing
         };
     }
-    let row = || cursor.id.clone().unwrap_or_default();
+    let row = cursor
+        .id
+        .clone()
+        .filter(|_| cursor.is_in_sight)
+        .unwrap_or_default();
+    let is_hidden = cursor.id.is_some() && !cursor.is_in_sight;
+    if key.code == KeyCode::Enter && is_hidden {
+        cursor.view.is_scrolled = false;
+        return Outcome::Nothing;
+    }
     if let Some(taken) = sheet.keys.iter().find(|taken| is_pressed(&taken.name, key)) {
         return Outcome::Chosen {
-            row: row(),
+            row,
             key: taken.name.clone(),
         };
     }
     match key.code {
-        KeyCode::Enter if cursor.id.is_some() => Outcome::Chosen {
-            row: row(),
+        KeyCode::Enter if !row.is_empty() => Outcome::Chosen {
+            row,
             key: ENTER.to_owned(),
         },
         KeyCode::Esc => Outcome::Back,
@@ -80,18 +89,31 @@ pub fn handle(key: &KeyEvent, sheet: &Sheet, cursor: &mut Cursor) -> Outcome {
     }
 }
 
+/// Moves the cursor, or the page where no row is left that way or the cursor's own is out of sight.
 fn move_by(code: KeyCode, sheet: &Sheet, cursor: &mut Cursor) {
-    let place = cursor.place;
-    let to = match code {
-        KeyCode::Up | KeyCode::Char('k') => place.saturating_sub(1),
-        KeyCode::Down | KeyCode::Char('j') => place + 1,
-        KeyCode::PageUp => place.saturating_sub(ROWS_OF_A_PAGE),
-        KeyCode::PageDown => place + ROWS_OF_A_PAGE,
-        KeyCode::Home => 0,
-        KeyCode::End => usize::MAX,
+    let (is_down, steps) = match code {
+        KeyCode::Up | KeyCode::Char('k') => (false, 1),
+        KeyCode::Down | KeyCode::Char('j') => (true, 1),
+        KeyCode::PageUp => (false, ROWS_OF_A_PAGE),
+        KeyCode::PageDown => (true, ROWS_OF_A_PAGE),
+        KeyCode::Home => (false, usize::MAX),
+        KeyCode::End => (true, usize::MAX),
         _ => return,
     };
-    cursor.stand(sheet, to);
+    let moved = |from: usize| {
+        if is_down {
+            from.saturating_add(steps)
+        } else {
+            from.saturating_sub(steps)
+        }
+    };
+    let last = sheet.choices().count().saturating_sub(1);
+    let place = moved(cursor.place).min(last);
+    if cursor.is_in_sight && place != cursor.place {
+        cursor.move_to(sheet, place);
+    } else {
+        cursor.scroll_to(moved(cursor.view.top));
+    }
 }
 
 /// The keys the page takes, as its last line shows them, with the way out it has not named itself.
