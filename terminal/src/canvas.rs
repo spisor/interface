@@ -59,12 +59,20 @@ impl Canvas {
             return Vec::new();
         }
         let mut buffer = Buffer::empty(area);
+        buffer.set_style(area, painter.style(Role::Text, Role::Background));
         for put in &self.puts {
             let mut style = painter.style(put.role, put.background);
             if put.is_bold {
                 style = style.add_modifier(Modifier::BOLD);
             }
             let (column, line) = (short(put.column), short(put.line));
+            if let Some(before) = column
+                .checked_sub(1)
+                .map(|before| &mut buffer[(before, line)])
+                && width_of(before.symbol()) > 1
+            {
+                before.set_symbol(" ");
+            }
             buffer.set_stringn(column, line, &put.text, self.columns - put.column, style);
         }
         buffer

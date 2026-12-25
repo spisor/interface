@@ -195,19 +195,25 @@ impl Walk<'_> {
     /// Has the program fill the areas of the page seen, where it was told anew or the window has another width.
     fn draw_areas(&mut self, width: usize) -> Result<(), Refused> {
         let columns = width.saturating_sub(AROUND_THE_LINES);
-        let program = self.program;
+        let (program, asked) = (self.program, self.asked);
         let seen = self.seen();
         if seen.drawn_for == Some(columns) {
             return Ok(());
         }
         let areas: Vec<Area> = seen.sheet.areas().cloned().collect();
         seen.canvases.clear();
+        seen.drawn_for = Some(columns);
+        if columns == 0 {
+            return Ok(());
+        }
         for Area { id, lines } in areas {
             let mut canvas = Canvas::new(columns, lines);
             program.draw(&seen.name, &id, &mut canvas)?;
             seen.canvases.push((id, canvas));
+            if asked.is_ending() {
+                break;
+            }
         }
-        seen.drawn_for = Some(columns);
         Ok(())
     }
 
@@ -257,6 +263,7 @@ impl Walk<'_> {
         let mut arrivals = Arrivals::new(cfg!(windows));
         self.asked.change();
         let mut was_told = false;
+        let mut drawn_at = None;
         loop {
             if let Some(ending) = self.asked.ending() {
                 return Ok(ending);
@@ -280,16 +287,24 @@ impl Walk<'_> {
             let size = terminal.size().map_err(not_drawn)?;
             if self.asked.is_drawn_over.swap(false, Ordering::AcqRel) {
                 terminal.resize(size.into()).map_err(not_drawn)?;
+                drawn_at = None;
             }
-            self.draw_areas(size.width.into())?;
-            let (path, is_first) = (self.path(), self.open.len() == 1);
-            let seen = self.seen();
-            let is_new = !std::mem::replace(&mut seen.was_drawn, true);
-            terminal
-                .draw(|frame| draw(frame, painter, &path, is_first, seen))
-                .map_err(not_drawn)?;
-            if is_new && !was_told {
-                continue;
+            // Nothing is drawn while nothing happens.
+            if was_told || drawn_at != Some(size) {
+                self.draw_areas(size.width.into())?;
+                if self.asked.is_ending() {
+                    continue;
+                }
+                let (path, is_first) = (self.path(), self.open.len() == 1);
+                let seen = self.seen();
+                let is_new = !std::mem::replace(&mut seen.was_drawn, true);
+                terminal
+                    .draw(|frame| draw(frame, painter, &path, is_first, seen))
+                    .map_err(not_drawn)?;
+                drawn_at = Some(size);
+                if is_new && !was_told {
+                    continue;
+                }
             }
             was_told = false;
             let wait = if self.asked.changed.load(Ordering::Acquire) {
@@ -302,6 +317,9 @@ impl Walk<'_> {
                     "the terminal's events could not be read: {error}"
                 ))
             })?;
+            if arrived.is_some() {
+                drawn_at = None;
+            }
             match arrived {
                 Some(Arrived::Key(key)) => {
                     self.seen().is_the_users();
