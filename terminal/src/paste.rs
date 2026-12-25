@@ -7,20 +7,24 @@ use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use super::keys::types_a_character;
-
 /// How soon after a key the next one follows in a paste, which is sooner than a hand types it.
 const NEXT_PASTED: Duration = Duration::from_millis(20);
 /// How long what is pasted may pause and still belong to one paste.
 const PASTE_PAUSE: Duration = Duration::from_millis(300);
 /// From how many characters that came at once they are pasted for sure.
 const SURELY_PASTED: usize = 4;
-/// How long nothing may come before what was typed or pasted counts as over when the interface is left.
+/// How long nothing may come before what was typed or pasted counts as over when the terminal is given back.
 const LEAVING_PAUSE: Duration = Duration::from_millis(50);
 const LONGEST_LEAVING: Duration = Duration::from_secs(2);
 /// What a terminal puts around a paste once it was asked to, and a Windows console hands over as keys like the rest.
 const PASTE_BEGINS: &str = "\u{1b}[200~";
 const PASTE_ENDS: &str = "\u{1b}[201~";
+
+/// Whether `key` types its character: Control with Alt is how a Windows console tells of AltGr, which types @ or \ on
+/// many keyboards.
+pub fn types_a_character(key: &KeyEvent) -> bool {
+    !key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT)
+}
 
 /// Where events come from: the next one within the time given, none when none came.
 pub type Source<'a> = dyn FnMut(Duration) -> io::Result<Option<Event>> + 'a;
@@ -30,7 +34,7 @@ pub type Source<'a> = dyn FnMut(Duration) -> io::Result<Option<Event>> + 'a;
 pub enum Arrived {
     Key(KeyEvent),
     Paste(String),
-    /// Something the interface has no use for, as a key let go.
+    /// Something no page has a use for, as a key let go.
     Other,
 }
 

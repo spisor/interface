@@ -10,7 +10,7 @@ use crate::model::{
     Pickable, Screen, SessionPlugin,
 };
 use crate::runtime_client::{EntryKind, NavigationEntry, Problem};
-use crate::theme::Role;
+use terminal_pages::theme::Role;
 
 /// One line of a page: what it is, how it stands, and what choosing it does, nothing for a line that only tells.
 #[derive(Debug, Clone, PartialEq)]

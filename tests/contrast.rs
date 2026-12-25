@@ -1,7 +1,6 @@
 use ratatui::style::Color;
-use spisor_interface::theme::{
-    ColourDepth, Rgb, Role, RoleUse, Scheme, Theme, ansi256_colour, contrast,
-};
+use spisor_interface::theme::{accents, of_preferences, themed};
+use terminal_pages::theme::{ColourDepth, Rgb, Role, RoleUse, Scheme, ansi256_colour, contrast};
 
 const WCAG_TEXT_CONTRAST: f64 = 4.5;
 const SIXTEEN_COLOUR_CONTRAST: f64 = 3.0;
@@ -35,9 +34,9 @@ fn at_256_colours_every_text_role_on_every_background_role_still_meets_4_5_to_1(
     let texts = roles_of(RoleUse::Text);
     let backgrounds = roles_of(RoleUse::Background);
     let mut failing = Vec::new();
-    for accent in Theme::accents() {
+    for accent in accents() {
         for scheme in Scheme::ALL {
-            let theme = Theme::new(scheme, Some(accent));
+            let theme = themed(scheme, Some(accent));
             let colour = |role: Role| match theme.terminal_colour(role, ColourDepth::Ansi256) {
                 Some(Color::Indexed(index)) => ansi256_colour(index),
                 other => panic!("{} is {other:?} at 256 colours", role.name()),
@@ -69,9 +68,9 @@ fn at_16_colours_every_text_role_on_every_painted_background_reads_at_3_to_1_in_
         .filter(|role| *role != Role::Selection)
         .collect();
     let mut failing = Vec::new();
-    for accent in Theme::accents() {
+    for accent in accents() {
         for scheme in Scheme::ALL {
-            let theme = Theme::new(scheme, Some(accent));
+            let theme = themed(scheme, Some(accent));
             let colour = |role: Role| {
                 xterm_default(theme.terminal_colour(role, ColourDepth::Ansi16).unwrap())
             };
@@ -105,13 +104,15 @@ fn every_text_role_on_every_background_role_meets_wcag_4_5_to_1_in_both_schemes_
     let backgrounds = roles_of(RoleUse::Background);
     assert!(!texts.is_empty() && !backgrounds.is_empty());
     let mut failing = Vec::new();
-    for accent in Theme::accents() {
+    for accent in accents() {
         for scheme in Scheme::ALL {
-            let theme = Theme::new(scheme, Some(accent));
+            let theme = themed(scheme, Some(accent));
             for text in &texts {
                 for background in &backgrounds {
-                    let ratio =
-                        contrast(theme.role(*text, scheme), theme.role(*background, scheme));
+                    let ratio = contrast(
+                        theme.role(*text, scheme).unwrap(),
+                        theme.role(*background, scheme).unwrap(),
+                    );
                     if ratio < WCAG_TEXT_CONTRAST {
                         failing.push(format!(
                             "{} on {} ({scheme:?}, accent {accent}): {ratio:.2}",
@@ -128,22 +129,22 @@ fn every_text_role_on_every_background_role_meets_wcag_4_5_to_1_in_both_schemes_
 
 #[test]
 fn every_accent_but_the_neutral_is_offered_and_an_unknown_one_keeps_the_file_s_own() {
-    let accents: Vec<&str> = Theme::accents().collect();
+    let accents: Vec<&str> = accents().collect();
     assert_eq!(accents, vec!["amber", "blue", "green", "red"]);
-    let unknown = Theme::new(Scheme::Dark, Some("magenta"));
-    let neutral = Theme::new(Scheme::Dark, Some("slate"));
-    let default = Theme::new(Scheme::Dark, None);
+    let unknown = themed(Scheme::Dark, Some("magenta"));
+    let neutral = themed(Scheme::Dark, Some("slate"));
+    let default = themed(Scheme::Dark, None);
     assert_eq!(unknown, default);
     assert_eq!(neutral, default);
-    assert_eq!(default, Theme::new(Scheme::Dark, Some("blue")));
-    assert_ne!(default, Theme::new(Scheme::Dark, Some("green")));
+    assert_eq!(default, themed(Scheme::Dark, Some("blue")));
+    assert_ne!(default, themed(Scheme::Dark, Some("green")));
 }
 
 #[test]
 fn at_16_colours_every_role_maps_to_one_of_the_16() {
-    for accent in Theme::accents() {
+    for accent in accents() {
         for scheme in Scheme::ALL {
-            let theme = Theme::new(scheme, Some(accent));
+            let theme = themed(scheme, Some(accent));
             for role in Role::ALL {
                 let colour = theme.terminal_colour(role, ColourDepth::Ansi16);
                 assert!(
@@ -179,9 +180,9 @@ fn at_16_colours_every_role_maps_to_one_of_the_16() {
 /// A status or accent text in muted text's colour reads as de-emphasised, the opposite of what it says.
 #[test]
 fn at_16_colours_no_status_or_accent_text_takes_muted_text_s_colour() {
-    for accent in Theme::accents() {
+    for accent in accents() {
         for scheme in Scheme::ALL {
-            let theme = Theme::new(scheme, Some(accent));
+            let theme = themed(scheme, Some(accent));
             let muted = theme.terminal_colour(Role::TextMuted, ColourDepth::Ansi16);
             for role in [
                 Role::AccentText,
@@ -203,7 +204,7 @@ fn at_16_colours_no_status_or_accent_text_takes_muted_text_s_colour() {
 #[test]
 fn at_256_colours_every_role_maps_to_a_palette_index_every_terminal_agrees_on() {
     for scheme in Scheme::ALL {
-        let theme = Theme::new(scheme, None);
+        let theme = themed(scheme, None);
         for role in Role::ALL {
             let colour = theme.terminal_colour(role, ColourDepth::Ansi256);
             assert!(
@@ -218,9 +219,9 @@ fn at_256_colours_every_role_maps_to_a_palette_index_every_terminal_agrees_on() 
 #[test]
 fn in_truecolour_a_role_is_its_token_value_and_with_no_colour_it_is_none() {
     for scheme in Scheme::ALL {
-        let theme = Theme::new(scheme, None);
+        let theme = themed(scheme, None);
         for role in Role::ALL {
-            let rgb = theme.role(role, scheme);
+            let rgb = theme.role(role, scheme).unwrap();
             assert_eq!(
                 theme.terminal_colour(role, ColourDepth::TrueColour),
                 Some(Color::Rgb(rgb.red, rgb.green, rgb.blue))
@@ -240,15 +241,15 @@ fn the_preferences_choose_the_scheme_and_the_accent_and_system_follows_the_termi
         ])
     };
     assert_eq!(
-        Theme::of_preferences(&preferences("light", "green"), Scheme::Dark),
-        Theme::new(Scheme::Light, Some("green"))
+        of_preferences(&preferences("light", "green"), Scheme::Dark),
+        themed(Scheme::Light, Some("green"))
     );
     assert_eq!(
-        Theme::of_preferences(&preferences("system", "blue"), Scheme::Light),
-        Theme::new(Scheme::Light, None)
+        of_preferences(&preferences("system", "blue"), Scheme::Light),
+        themed(Scheme::Light, None)
     );
     assert_eq!(
-        Theme::of_preferences(&Tree::Record(Vec::new()), Scheme::Dark),
-        Theme::new(Scheme::Dark, None)
+        of_preferences(&Tree::Record(Vec::new()), Scheme::Dark),
+        themed(Scheme::Dark, None)
     );
 }

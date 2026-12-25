@@ -18,7 +18,8 @@ use spisor_interface::runtime_client::{
 };
 use spisor_interface::terminal::keys::{Outcome, handle};
 use spisor_interface::terminal::{Cursor, draw};
-use spisor_interface::theme::{ColourDepth, Role, Scheme, Theme};
+use spisor_interface::theme::themed;
+use terminal_pages::theme::{ColourDepth, Role, Scheme};
 use weivel_rust::host::Tree;
 
 const WIDTH: u16 = 80;
@@ -39,7 +40,7 @@ fn model_in(home: &FixtureHome, client: &RuntimeClient) -> Model {
 fn buffer_of(model: &Model, cursor: &Cursor, depth: ColourDepth) -> Buffer {
     let mut terminal =
         Terminal::new(TestBackend::new(WIDTH, HEIGHT)).expect("the test terminal is made");
-    let theme = Theme::new(Scheme::Dark, None);
+    let theme = themed(Scheme::Dark, None);
     terminal
         .draw(|frame| draw(frame, model, cursor, &theme, depth))
         .expect("the frame draws");
@@ -379,7 +380,7 @@ fn at_16_colours_every_cell_is_one_of_the_16() {
     }
     assert_selected_row_reversed_and_bold(&buffer, SELECTED_NAVIGATION_ROW);
     let background =
-        Theme::new(Scheme::Dark, None).terminal_colour(Role::Background, ColourDepth::Ansi16);
+        themed(Scheme::Dark, None).terminal_colour(Role::Background, ColourDepth::Ansi16);
     for column in 1..WIDTH - 1 {
         assert_eq!(
             Some(buffer[(column, SELECTED_NAVIGATION_ROW)].bg),
@@ -457,7 +458,7 @@ fn in_truecolour_the_selected_row_lies_on_the_selection_role_and_the_rest_on_the
         },
         ColourDepth::TrueColour,
     );
-    let theme = Theme::new(Scheme::Dark, None);
+    let theme = themed(Scheme::Dark, None);
     let colour = |role: Role| {
         theme
             .terminal_colour(role, ColourDepth::TrueColour)
@@ -500,7 +501,7 @@ fn an_empty_home_equals_its_snapshot_and_the_selection_lies_on_its_one_row() {
     let model = Model::open(&client, session).expect("the model opens");
     let buffer = buffer_of(&model, &Cursor::default(), ColourDepth::TrueColour);
     assert_snapshot("empty-home", &buffer);
-    let selection = Theme::new(Scheme::Dark, None)
+    let selection = themed(Scheme::Dark, None)
         .terminal_colour(Role::Selection, ColourDepth::TrueColour)
         .unwrap();
     let selected_rows: Vec<u16> = (0..HEIGHT)

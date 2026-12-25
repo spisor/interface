@@ -8,7 +8,6 @@ pub mod model;
 pub mod pages;
 pub mod presentation;
 pub mod runtime_client;
-pub mod signals;
 pub mod terminal;
 pub mod theme;
 pub mod work;
