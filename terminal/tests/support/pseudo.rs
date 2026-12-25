@@ -1,0 +1,179 @@
+//! A pseudo terminal in which this very test binary runs again as a program with pages of its own.
+
+use std::io::{Read, Write};
+use std::num::NonZero;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
+
+use super::described::{LIBRARY, built_library};
+
+pub const MODE: &str = "TERMINAL_PAGES_TEST_MODE";
+pub const REPORT: &str = "TERMINAL_PAGES_TEST_REPORT";
+const PATIENCE: Duration = Duration::from_secs(30);
+/// What a console asks before it starts anything, where the cursor is, and the answer.
+const WHERE_IS_THE_CURSOR: &str = "\u{1b}[6n";
+const AT_THE_TOP: &[u8] = b"\x1b[1;1R";
+
+struct Seen {
+    screen: vt100::Parser,
+    raw: String,
+}
+
+pub struct Pseudo {
+    seen: Arc<Mutex<Seen>>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    child: Box<dyn Child + Send + Sync>,
+    report: PathBuf,
+    _master: Box<dyn MasterPty + Send>,
+}
+
+impl Pseudo {
+    /// Starts the test `program` of this binary as the program in the terminal, in `mode`.
+    pub fn start(program: &str, mode: &str, columns: u16, variables: &[(&str, &str)]) -> Pseudo {
+        let size = PtySize {
+            rows: 24,
+            cols: columns,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let pair = native_pty_system()
+            .openpty(size)
+            .expect("a pseudo terminal");
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+        let report = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "report-{}-{}",
+            std::process::id(),
+            STARTED.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_file(&report);
+        let mut command = CommandBuilder::new(std::env::current_exe().expect("the test's path"));
+        command.args([program, "--exact", "--nocapture", "--test-threads=1"]);
+        command.env(MODE, mode);
+        command.env(REPORT, &report);
+        command.env(LIBRARY, built_library());
+        command.env("TERM", "xterm-256color");
+        command.env_remove("NO_COLOR");
+        for (name, value) in variables {
+            command.env(name, value);
+        }
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .expect("the program starts");
+        drop(pair.slave);
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("a writer")));
+        let seen = Arc::new(Mutex::new(Seen {
+            screen: vt100::Parser::new(
+                NonZero::new(24).unwrap(),
+                NonZero::new(columns).unwrap(),
+                0,
+            ),
+            raw: String::new(),
+        }));
+        let mut reader = pair.master.try_clone_reader().expect("a reader");
+        let (into, answers) = (Arc::clone(&seen), Arc::clone(&writer));
+        std::thread::spawn(move || {
+            let mut bytes = [0; 4096];
+            while let Ok(count @ 1..) = reader.read(&mut bytes) {
+                let part = String::from_utf8_lossy(&bytes[..count]).into_owned();
+                if part.contains(WHERE_IS_THE_CURSOR) {
+                    let _ = answers.lock().unwrap().write_all(AT_THE_TOP);
+                }
+                let mut seen = into.lock().unwrap();
+                seen.screen.process(&bytes[..count]);
+                seen.raw.push_str(&part);
+            }
+        });
+        Pseudo {
+            seen,
+            writer,
+            child,
+            report,
+            _master: pair.master,
+        }
+    }
+
+    pub fn screen(&self) -> String {
+        self.seen.lock().unwrap().screen.screen().contents()
+    }
+
+    pub fn is_drawn_on(&self) -> bool {
+        let seen = self.seen.lock().unwrap();
+        let screen = seen.screen.screen();
+        screen.alternate_screen() || screen.hide_cursor() || screen.bracketed_paste()
+    }
+
+    pub fn wait_for(&self, text: &str) {
+        self.wait_until(text, |pseudo| pseudo.screen().contains(text));
+    }
+
+    fn wait_until(&self, what: &str, is_so: impl Fn(&Pseudo) -> bool) {
+        let began = Instant::now();
+        while !is_so(self) {
+            assert!(
+                began.elapsed() < PATIENCE,
+                "`{what}` never came; the terminal shows:\n{}\nreport: {:?}",
+                self.screen(),
+                std::fs::read_to_string(&self.report)
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Types `keys`, each by itself so that they are no paste.
+    pub fn press(&self, keys: &[&str]) {
+        for key in keys {
+            let mut writer = self.writer.lock().unwrap();
+            writer.write_all(key.as_bytes()).expect("the key is typed");
+            writer.flush().expect("the key is handed over");
+            drop(writer);
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+
+    pub fn process_id(&self) -> u32 {
+        self.child.process_id().expect("a program that runs")
+    }
+
+    /// Waits for the program's end and answers how it ended and what it wrote down.
+    pub fn ended(&mut self) -> (ExitStatus, Vec<String>) {
+        let began = Instant::now();
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("the program is waited for") {
+                break status;
+            }
+            assert!(
+                began.elapsed() < PATIENCE,
+                "the program never ended; the terminal shows:\n{}",
+                self.screen()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        let report = std::fs::read_to_string(&self.report).unwrap_or_default();
+        let _ = std::fs::remove_file(&self.report);
+        (status, report.lines().map(str::to_owned).collect())
+    }
+}
+
+impl Drop for Pseudo {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Writes a line down for the test that started this program.
+pub fn note(line: impl AsRef<str>) {
+    let report = std::env::var_os(REPORT).expect("the report's path");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(report)
+        .expect("the report opens");
+    writeln!(file, "{}", line.as_ref()).expect("the report is written");
+}

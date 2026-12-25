@@ -24,7 +24,7 @@ harness = false
 [dependencies]
 weivel-rust.workspace = true
 ratatui.workspace = true
-terminal-pages = { path = "terminal" }
+terminal-pages = { path = "terminal", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
@@ -45,6 +45,11 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# A library must catch its own panics, which it cannot once they end the program.
+[profile.smallest-library]
+inherits = "smallest"
+panic = "unwind"
 
 [workspace]
 members = ["scripts/native", "terminal"]
