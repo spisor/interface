@@ -88,6 +88,12 @@ impl Asked {
         }
     }
 
+    /// The signal that came, whatever else was asked.
+    pub fn a_signal(&self) -> Option<Ending> {
+        self.ending()
+            .filter(|ending| matches!(ending, Ending::Signal(_)))
+    }
+
     pub fn is_ending(&self) -> bool {
         held(&self.ending).is_some()
     }
