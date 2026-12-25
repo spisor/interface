@@ -319,14 +319,16 @@ mod modes {
         }
 
         /// A program with jobs of its own puts itself in the terminal's foreground, and killed it stays there. The shell's
-        /// is never taken: where that has the keyboard this process is in the background, and the system stops it until
+        /// is never taken, nor that of a shell inside another one: where that has the keyboard this process is in the background, and the system stops it until
         /// the user brings it back.
         pub fn take_back(&self) {
             on_the_terminal(|terminal| {
                 // SAFETY: they take numbers alone.
                 let is_left_behind = unsafe {
                     let now = libc::tcgetpgrp(terminal);
-                    now != libc::getpgrp() && now != libc::getpgid(libc::getsid(0))
+                    let shells = [libc::getsid(0), libc::getppid()];
+                    now != libc::getpgrp()
+                        && !shells.map(|shell| libc::getpgid(shell)).contains(&now)
                 };
                 if is_left_behind {
                     // SAFETY: as above, and the group is this process's own.

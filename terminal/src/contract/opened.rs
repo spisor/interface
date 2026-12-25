@@ -91,6 +91,8 @@ pub struct Opened {
     /// While another program has the terminal.
     #[cfg(unix)]
     watch: Mutex<Option<Watch>>,
+    /// Whether a page closed the pages while they are walked through.
+    is_closed_inside: AtomicBool,
     is_running: Mutex<bool>,
     ran: Condvar,
 }
@@ -104,6 +106,10 @@ struct Running<'a>(&'a Opened);
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
+        // A page closed the pages; until now the terminal was taken, and a signal had to find it put back.
+        if self.0.is_closed_inside.swap(false, Ordering::AcqRel) {
+            self.0.close_for_good();
+        }
         *held(&self.0.is_running) = false;
         self.0.ran.notify_all();
     }
@@ -126,6 +132,7 @@ impl Opened {
             signals: Mutex::default(),
             #[cfg(unix)]
             watch: Mutex::default(),
+            is_closed_inside: AtomicBool::new(false),
             is_running: Mutex::default(),
             ran: Condvar::new(),
         }
@@ -263,6 +270,14 @@ impl Opened {
             let running = held(&self.is_running);
             drop(self.ran.wait_while(running, |is_running| *is_running));
         }
+        if self.is_on_its_thread() && *held(&self.is_running) {
+            self.is_closed_inside.store(true, Ordering::Release);
+        } else {
+            self.close_for_good();
+        }
+    }
+
+    fn close_for_good(&self) {
         self.shared.close();
         drop(held(&self.signals).take());
     }
@@ -288,6 +303,7 @@ impl Opened {
     pub fn run(&self) -> Result<Ending, Refused> {
         let _running = self.start()?;
         drop(held(&self.signals).take());
+        *held(&self.fault) = None;
         // What was asked for outside a walk ends none.
         let _ = self.shared.asked.ending();
         let (heard, waiting) = (Arc::clone(&self.shared), Arc::clone(&self.shared));
