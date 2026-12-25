@@ -362,7 +362,7 @@ impl FixtureHome {
     }
 
     /// The model of [`LOADER`]'s session as C reads it, on the screen of [`NATIVE_PLUGIN`]'s `action` once the worker
-    /// ran it through C's child start and handed back how it ended, as either renderer does.
+    /// ran it through C's child start and handed back how it ended, as the terminal does.
     pub fn ran(&self, client: &RuntimeClient, action: &str) -> Model {
         let (mut model, request) = self.running(client, action);
         let actions = Actions::default();

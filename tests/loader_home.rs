@@ -140,7 +140,6 @@ impl Home {
 
     fn over(fixture: FixtureHome, client: RuntimeClient, session: Session) -> Home {
         let mut model = Model::open(&client, session).expect("the model opens");
-        model.can_start = true;
         model.clock = Clock::Fixed {
             now: NOON,
             offset_minutes: 60,
@@ -165,7 +164,6 @@ impl Home {
     fn open_again(&mut self) {
         let session = self.model.session().clone();
         self.model = Model::open(&self.client, session).expect("the model opens");
-        self.model.can_start = true;
         self.cursor = Cursor::default();
         self.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
         self.listed(SIGN_IN, ActionResult::Answered(tree(&json!({"items": []}))));
@@ -516,13 +514,6 @@ fn a_home_without_providers_says_whose_login_the_application_uses() {
     home.assert_snapshot("home-empty");
     home.choose("Leave");
     assert_eq!(home.model.left, Some(Left::Quit));
-}
-
-#[test]
-fn a_renderer_that_cannot_hand_its_terminal_over_offers_no_start() {
-    let mut home = Home::lay_out("loader-home-no-start", &[]);
-    home.model.can_start = false;
-    assert!(!home.drawn().contains("Start"));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 {
   "format": 3,
   "name": "interface",
-  "description": "spisor's terminal and window interface: it draws runtime's ui service and decides nothing itself.",
+  "description": "spisor's terminal interface: it draws runtime's ui service and decides nothing itself.",
   "topics": [
     "shared"
   ],

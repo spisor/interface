@@ -273,7 +273,6 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
     })?;
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
     if model.session().loader.is_some() {
-        model.can_start = true;
         if let Some(page) = request.screen.clone() {
             model.open_on(page, &client);
         }

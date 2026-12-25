@@ -1,27 +1,25 @@
-//! The command line every interface item accepts, `ui <runtime library> [<loader>] [--window] [--screen <screen>]`.
+//! The command line every interface item accepts, `ui <runtime library> [<loader>] [--screen <screen>]`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::model::{Left, Page};
-use crate::{terminal, window};
+use crate::terminal;
 
 pub const USAGE: &str =
-    "usage: spisor-interface ui <runtime library> [<loader>] [--window] [--screen <screen>]";
+    "usage: spisor-interface ui <runtime library> [<loader>] [--screen <screen>]";
 pub const USAGE_EXIT: u8 = 2;
 pub const FAILED_EXIT: u8 = 1;
 /// How the interface has spisor-host start the loader's application in its place, `RUNTIME_INTERFACE_START_EXIT` in C.
 pub const START_EXIT: u8 = 90;
 
 const UI_WORD: &str = "ui";
-const WINDOW_FLAG: &str = "--window";
 const SCREEN_FLAG: &str = "--screen";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiRequest {
     pub runtime_library: PathBuf,
     pub loader: Option<String>,
-    pub window: bool,
     /// The page a loader's home opens on, none for the home itself.
     pub screen: Option<Page>,
 }
@@ -41,20 +39,15 @@ pub fn request_of(command_line: Vec<OsString>) -> Option<UiRequest> {
     let mut request = UiRequest {
         runtime_library: PathBuf::from(runtime_library),
         loader: None,
-        window: false,
         screen: None,
     };
     while let Some(word) = words.next() {
         match word.to_str() {
-            Some(WINDOW_FLAG) if !request.window => request.window = true,
             Some(SCREEN_FLAG) if request.screen.is_none() => {
                 request.screen = Some(Page::named(words.next()?.to_str()?)?);
             }
             Some(loader)
-                if !is_flag(&word)
-                    && request.loader.is_none()
-                    && !request.window
-                    && request.screen.is_none() =>
+                if !is_flag(&word) && request.loader.is_none() && request.screen.is_none() =>
             {
                 request.loader = Some(loader.to_owned());
             }
@@ -70,12 +63,7 @@ pub fn main(command_line: Vec<OsString>) -> u8 {
         eprintln!("{USAGE}");
         return USAGE_EXIT;
     };
-    let outcome = if request.window {
-        window::run(&request).map(|()| Left::Quit)
-    } else {
-        terminal::run(&request)
-    };
-    match outcome {
+    match terminal::run(&request) {
         Ok(Left::Quit) => 0,
         Ok(Left::Start) => START_EXIT,
         Err(failure) => {
@@ -97,13 +85,12 @@ mod tests {
     }
 
     #[test]
-    fn the_ui_word_takes_a_runtime_library_a_loader_and_the_window_flag() {
+    fn the_ui_word_takes_a_runtime_library_a_loader_and_a_screen() {
         assert_eq!(
-            request(&["ui", "runtime.dll", "example-app-loader", "--window"]),
+            request(&["ui", "runtime.dll", "example-app-loader"]),
             Some(UiRequest {
                 runtime_library: PathBuf::from("runtime.dll"),
                 loader: Some("example-app-loader".to_owned()),
-                window: true,
                 screen: None,
             })
         );
@@ -112,7 +99,6 @@ mod tests {
             Some(UiRequest {
                 runtime_library: PathBuf::from("runtime.dll"),
                 loader: None,
-                window: false,
                 screen: None,
             })
         );
@@ -127,7 +113,6 @@ mod tests {
             Some(UiRequest {
                 runtime_library: PathBuf::from("runtime.dll"),
                 loader: Some("example-app-loader".to_owned()),
-                window: false,
                 screen: Some(Page::Models),
             })
         );
@@ -149,11 +134,10 @@ mod tests {
     fn a_runtime_library_path_need_not_be_utf8_but_a_loader_must() {
         let path = not_utf8();
         assert_eq!(
-            request_of(vec!["ui".into(), path.clone(), "--window".into()]),
+            request_of(vec!["ui".into(), path.clone()]),
             Some(UiRequest {
                 runtime_library: PathBuf::from(&path),
                 loader: None,
-                window: true,
                 screen: None,
             })
         );
@@ -170,9 +154,9 @@ mod tests {
             &["host"],
             &["host", "runtime.dll"],
             &["ui"],
-            &["ui", "--window"],
-            &["ui", "runtime.dll", "--window", "loader"],
-            &["ui", "runtime.dll", "--window", "--window"],
+            &["ui", "--screen"],
+            &["ui", "runtime.dll", "--window"],
+            &["ui", "runtime.dll", "loader", "--window"],
             &["ui", "runtime.dll", "one", "two"],
             &["ui", "runtime.dll", "--terminal"],
             &["ui", "runtime.dll", "--screen", "models"],
