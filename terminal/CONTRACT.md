@@ -123,8 +123,10 @@ meanwhile and not read is dropped. A `close` inside that `chosen` leaves the ter
 another thread waits until the other program ended.
 
 **Ctrl+Z**, on POSIX: when the other program stops, the library stops the program with it, so the shell has the keyboard, and
-`fg` brings both back. Where no shell would do that, the other program goes on at once. The program does nothing for it, and
-may start the other one in its own group of processes or in another.
+`fg` brings both back; after `bg` the other one runs on until it reads. Where no shell would do that, the other program goes on
+at once. The program does nothing for it. It may start the other one in its own group of processes, or in another that it puts
+into the terminal's foreground, as a shell does. One it left in the background gets the foreground when it asks for the
+keyboard.
 
 To leave the pages for good and then start a program, call `leave` instead, and start it after `run`.
 
@@ -192,5 +194,11 @@ what the system told the program already, so repeated hangups count as one.
 - The keys in the last line are the page's and cannot depend on the row the cursor is on.
 - The search takes letters as they are stored: one with its accent beside it, as in file names from a Mac, is not found by the
   one written as a single character.
+- Ctrl+Z in another program is seen where that is one the program started itself. A program behind a script, which stops itself
+  alone and not the script with it, is not seen: the system tells it to the script only. The user then has no prompt until
+  they send it SIGCONT from another window. Start the program itself, or let the script end in `exec`.
+- A window closed in the very moment a key is read may leave the program running without a window, on one processor:
+  crossterm 0.29 never returns from reading a terminal that is gone. The library looks before it lets it read, so the
+  moment is short.
 - The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "space change", "on", "off",
   "This is not a number.", "What you pasted has several lines, and this takes one.", "Nothing here has that in it.".
