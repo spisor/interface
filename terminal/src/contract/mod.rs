@@ -42,6 +42,7 @@ unsafe extern "C" fn open(
             let program = sized::read(program).ok_or(Why::Malformed)?;
             if [program.tell, program.left].contains(&None)
                 || [program.chosen, program.filled].contains(&None)
+                || program.draw.is_none()
             {
                 return Err(Why::Malformed);
             }
@@ -152,6 +153,38 @@ unsafe extern "C" fn back(_: *mut c_void, terminal: *mut table::Opened) -> Statu
     unsafe {
         on_opened("back", terminal, null_mut(), |opened| {
             opened.send(Move::Back)
+        })
+    }
+}
+
+unsafe extern "C" fn hand_over(_: *mut c_void, terminal: *mut table::Opened) -> Status {
+    unsafe {
+        on_opened("hand_over", terminal, null_mut(), |opened| {
+            opened.hand_over()
+        })
+    }
+}
+
+unsafe extern "C" fn area(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    area: *const table::Area,
+) -> Status {
+    unsafe {
+        on_opened("area", terminal, null_mut(), |opened| {
+            opened.say(|sheet| given::area(sheet, area))
+        })
+    }
+}
+
+unsafe extern "C" fn put(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    put: *const table::Put,
+) -> Status {
+    unsafe {
+        on_opened("put", terminal, null_mut(), |opened| {
+            opened.put(|canvas| given::put(canvas, put))
         })
     }
 }
@@ -332,6 +365,7 @@ static PAGES: Pages = Pages {
     leave,
     go,
     back,
+    hand_over,
     title,
     text,
     heading,
@@ -339,6 +373,8 @@ static PAGES: Pages = Pages {
     row,
     bar,
     field,
+    area,
+    put,
     tab,
     search,
     status,

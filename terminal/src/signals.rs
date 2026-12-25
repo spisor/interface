@@ -1,6 +1,8 @@
 //! The signals that end a program in a terminal, taken so that the terminal is put back first: SIGHUP, SIGINT, SIGQUIT
 //! and SIGTERM; a console's Ctrl+C, Ctrl+Break and close. Given back, each does again what it did before.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// The signals as long as they are taken; dropped, it gives them back.
 #[must_use = "dropped, it gives the signals back"]
 pub struct Taken {
@@ -29,6 +31,13 @@ pub fn end_after(signal: i32) {
     }
     #[cfg(not(unix))]
     let _ = signal;
+}
+
+/// While another program has the terminal, the user's Ctrl+C and Ctrl+\\ are for that one.
+static IS_ANOTHERS: AtomicBool = AtomicBool::new(false);
+
+pub fn leave_the_keyboard_to_another(is_anothers: bool) {
+    IS_ANOTHERS.store(is_anothers, Ordering::Release);
 }
 
 type Then = Box<dyn Fn(i32) + Send + Sync>;
@@ -148,6 +157,11 @@ mod system {
         let then = Arc::new(then);
         let mut was_signalled = false;
         while let Some(signal) = heard().filter(|byte| *byte != GIVEN_BACK) {
+            if [SIGINT, SIGQUIT].contains(&signal.into())
+                && super::IS_ANOTHERS.load(Ordering::Acquire)
+            {
+                continue;
+            }
             if was_signalled {
                 stage::put_back_or_give_up();
                 super::end_after(signal.into());
@@ -198,7 +212,10 @@ mod system {
 mod system {
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
+    };
     use windows_sys::core::BOOL;
 
     use super::Then;
@@ -212,6 +229,10 @@ mod system {
     /// The routine the console calls on its own thread for each of its events. All is done before it returns, since
     /// the console ends the process as soon as it does.
     pub extern "system" fn console_event(event: u32) -> BOOL {
+        let is_a_key = [CTRL_C_EVENT, CTRL_BREAK_EVENT].contains(&event);
+        if is_a_key && super::IS_ANOTHERS.load(Ordering::Acquire) {
+            return 1;
+        }
         let then = then().clone();
         if let Some(then) = then {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| then(event as i32)));

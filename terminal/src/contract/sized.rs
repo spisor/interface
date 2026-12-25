@@ -4,7 +4,7 @@
 use std::mem::{MaybeUninit, offset_of, size_of};
 use std::ptr::{copy_nonoverlapping, from_ref, write_bytes};
 
-use super::table::{Bar, Column, Ending, Field, Options, Program, Refusal, Row};
+use super::table::{Area, Bar, Column, Ending, Field, Options, Program, Put, Refusal, Row};
 
 /// A struct that begins with its `size`, a U32.
 ///
@@ -31,7 +31,9 @@ first_shape!(Column, rank: u32);
 first_shape!(Row, about: *const u8);
 first_shape!(Bar, detail: *const u8);
 first_shape!(Field, problem: *const u8);
-first_shape!(Program, left: usize);
+first_shape!(Area, lines: u32);
+first_shape!(Put, is_bold: u32);
+first_shape!(Program, draw: usize);
 
 unsafe fn size_of_callers<T>(callers: *const T) -> usize {
     unsafe { callers.cast::<u32>().read() as usize }

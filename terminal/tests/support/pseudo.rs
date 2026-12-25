@@ -104,7 +104,11 @@ impl Pseudo {
     pub fn is_drawn_on(&self) -> bool {
         let seen = self.seen.lock().unwrap();
         let screen = seen.screen.screen();
-        screen.alternate_screen() || screen.hide_cursor() || screen.bracketed_paste()
+        let hears_the_mouse = screen.mouse_protocol_mode() != vt100::MouseProtocolMode::None;
+        screen.alternate_screen()
+            || screen.hide_cursor()
+            || screen.bracketed_paste()
+            || hears_the_mouse
     }
 
     #[cfg(unix)]
@@ -123,7 +127,7 @@ impl Pseudo {
         self.wait_until(text, |pseudo| pseudo.screen().contains(text));
     }
 
-    fn wait_until(&self, what: &str, is_so: impl Fn(&Pseudo) -> bool) {
+    pub fn wait_until(&self, what: &str, is_so: impl Fn(&Pseudo) -> bool) {
         let began = Instant::now();
         while !is_so(self) {
             assert!(
@@ -149,6 +153,12 @@ impl Pseudo {
 
     pub fn process_id(&self) -> u32 {
         self.child.process_id().expect("a program that runs")
+    }
+
+    /// What the program wrote down so far.
+    pub fn report(&self) -> Vec<String> {
+        let report = std::fs::read_to_string(&self.report).unwrap_or_default();
+        report.lines().map(str::to_owned).collect()
     }
 
     /// Waits for the program's end and answers how it ended and what it wrote down.
@@ -188,4 +198,10 @@ pub fn note(line: impl AsRef<str>) {
         .open(report)
         .expect("the report opens");
     writeln!(file, "{}", line.as_ref()).expect("the report is written");
+}
+
+/// What was written down so far, for a program that waits for another.
+pub fn noted() -> String {
+    let report = std::env::var_os(REPORT).expect("the report's path");
+    std::fs::read_to_string(report).unwrap_or_default()
 }

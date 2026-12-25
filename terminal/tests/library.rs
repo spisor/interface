@@ -10,7 +10,8 @@ use support::described::{
     Described, MALFORMED, REFUSED, Struct, built_library, crate_folder, layout, weivel_library,
 };
 use terminal_pages::contract::table::{
-    Bar, Cell, Choice, Colour, Column, Ending, Field, Options, Pages, Program, Refusal, Row,
+    Area, Bar, Cell, Choice, Colour, Column, Ending, Field, Options, Pages, Program, Put, Refusal,
+    Row,
 };
 
 #[test]
@@ -41,10 +42,13 @@ fn every_member_lies_where_the_text_says() {
     print_struct!(Field, "terminal_field",
         [size id label kind value is_held choices choice_count help problem], []);
     print_struct!(Choice, "terminal_choice", [value label], []);
+    print_struct!(Area, "terminal_area", [size id lines], []);
+    print_struct!(Put, "terminal_put", [size column line text role background is_bold], []);
     print_struct!(Pages, "terminal_pages", [size context],
-        [open run changed leave go back title text heading column row bar field tab search status key stand
+        [open run changed leave go back hand_over title text heading column row bar field area put tab search status key stand
          close release_refusal]);
-    print_struct!(Program, "terminal_program", [size context], [tell chosen filled left]);
+    print_struct!(Program, "terminal_program", [size context], [tell chosen filled left draw]);
+
     let texts: String = layout()
         .lines()
         .filter_map(|line| {
@@ -76,7 +80,12 @@ fn silent_program(described: &Described) -> Struct<'_> {
     described.set_function(&mut program, "chosen", hears_nothing as *const _);
     described.set_function(&mut program, "filled", hears_nothing as *const _);
     described.set_function(&mut program, "left", says_nothing as *const _);
+    described.set_function(&mut program, "draw", draws_nothing as *const _);
     program
+}
+
+unsafe extern "C" fn draws_nothing(_: usize, _: usize, _: usize, _: u32, _: u32) -> u32 {
+    0
 }
 
 /// `open` under the test's own harness, where standard output is no terminal, or with something wrong.

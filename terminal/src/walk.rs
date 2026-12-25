@@ -8,13 +8,14 @@ use std::time::Duration;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 
+use crate::canvas::Canvas;
 use crate::draw::draw;
 use crate::keys::{Outcome, handle};
 use crate::open::{Filled, Open};
-use crate::paint::Painter;
+use crate::paint::{AROUND_THE_LINES, Painter};
 use crate::paste::{Arrivals, Arrived, Source};
 use crate::refused::Refused;
-use crate::sheet::Sheet;
+use crate::sheet::{Area, Sheet};
 use crate::typing::wipe;
 
 /// How long nothing may happen before what another thread asked for is looked at.
@@ -30,6 +31,8 @@ pub trait Program {
     fn chosen(&self, page: &str, row: &str, key: &str) -> Result<(), Refused>;
     /// The user gave `field` a value.
     fn filled(&self, page: &str, field: &str, value: &str) -> Result<(), Refused>;
+    /// The program fills `area`, which has the size of `canvas`.
+    fn draw(&self, page: &str, area: &str, canvas: &mut Canvas) -> Result<(), Refused>;
     /// The page is open no more.
     fn left(&self, page: &str) -> Result<(), Refused>;
 }
@@ -57,6 +60,7 @@ pub enum Move {
 #[derive(Debug, Default)]
 pub struct Asked {
     changed: AtomicBool,
+    is_drawn_over: AtomicBool,
     ending: Mutex<Option<Ending>>,
     moves: Mutex<VecDeque<Move>>,
 }
@@ -69,6 +73,11 @@ impl Asked {
     /// The page is told anew.
     pub fn change(&self) {
         self.changed.store(true, Ordering::Release);
+    }
+
+    /// Another program drew on the terminal, so nothing of what is drawn stands there any more.
+    pub fn was_drawn_over(&self) {
+        self.is_drawn_over.store(true, Ordering::Release);
     }
 
     /// The walk ends. A signal says why whatever else was asked, since it ends the program; else the first to ask does.
@@ -183,6 +192,25 @@ impl Walk<'_> {
         Ok(true)
     }
 
+    /// Has the program fill the areas of the page seen, where it was told anew or the window has another width.
+    fn draw_areas(&mut self, width: usize) -> Result<(), Refused> {
+        let columns = width.saturating_sub(AROUND_THE_LINES);
+        let program = self.program;
+        let seen = self.seen();
+        if seen.drawn_for == Some(columns) {
+            return Ok(());
+        }
+        let areas: Vec<Area> = seen.sheet.areas().cloned().collect();
+        seen.canvases.clear();
+        for Area { id, lines } in areas {
+            let mut canvas = Canvas::new(columns, lines);
+            program.draw(&seen.name, &id, &mut canvas)?;
+            seen.canvases.push((id, canvas));
+        }
+        seen.drawn_for = Some(columns);
+        Ok(())
+    }
+
     fn tell(&mut self) -> Result<bool, Refused> {
         let name = self.seen().name.clone();
         let sheet = self.program.tell(&name)?;
@@ -246,14 +274,20 @@ impl Walk<'_> {
                 was_told = true;
                 continue;
             }
+            let not_drawn = |error: B::Error| {
+                Refused::of_the_terminal(format!("the terminal could not be drawn: {error}"))
+            };
+            let size = terminal.size().map_err(not_drawn)?;
+            if self.asked.is_drawn_over.swap(false, Ordering::AcqRel) {
+                terminal.resize(size.into()).map_err(not_drawn)?;
+            }
+            self.draw_areas(size.width.into())?;
             let (path, is_first) = (self.path(), self.open.len() == 1);
             let seen = self.seen();
             let is_new = !std::mem::replace(&mut seen.was_drawn, true);
             terminal
                 .draw(|frame| draw(frame, painter, &path, is_first, seen))
-                .map_err(|error| {
-                    Refused::of_the_terminal(format!("the terminal could not be drawn: {error}"))
-                })?;
+                .map_err(not_drawn)?;
             if is_new && !was_told {
                 continue;
             }

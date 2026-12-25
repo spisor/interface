@@ -1,6 +1,7 @@
 //! A page that is open: what its program said of it, and what only the user's side knows, as where the cursor stands
 //! and what is being typed.
 
+use crate::canvas::Canvas;
 use crate::paint::View;
 use crate::sheet::{Choice, Field, Kind, OFF, ON, Row, Sheet};
 use crate::typing::{Editing, wipe};
@@ -119,6 +120,9 @@ pub struct Open {
     /// Whether the cursor goes to a field with a problem, which it does after a choice, until then too.
     was_chosen: bool,
     pub was_drawn: bool,
+    /// What the program drew into its areas, by their ids, and how wide they were then.
+    pub canvases: Vec<(String, Canvas)>,
+    pub drawn_for: Option<usize>,
 }
 
 impl Open {
@@ -136,6 +140,7 @@ impl Open {
     /// Takes what the program says of the page now. What is being typed stays.
     pub fn tell(&mut self, told: Sheet) {
         self.told = told;
+        self.drawn_for = None;
         self.narrow();
         let was_chosen = self.was_chosen;
         let wanted = self.told.stand.clone().filter(|_| self.may_stand);

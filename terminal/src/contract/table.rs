@@ -99,9 +99,30 @@ pub struct Choice {
     pub label: *const c_char,
 }
 
+#[repr(C)]
+pub struct Area {
+    pub size: u32,
+    pub id: *const c_char,
+    pub lines: u32,
+}
+
+#[repr(C)]
+pub struct Put {
+    pub size: u32,
+    pub column: u32,
+    pub line: u32,
+    pub text: *const c_char,
+    pub role: u32,
+    pub background: u32,
+    pub is_bold: u32,
+}
+
 pub type ToldPage = unsafe extern "C" fn(*mut c_void, *const c_char) -> Status;
 pub type ToldValue =
     unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char) -> Status;
+
+pub type DrawnArea =
+    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32) -> Status;
 
 /// The program's own table, which it hands in.
 #[repr(C)]
@@ -113,6 +134,7 @@ pub struct Program {
     pub chosen: Option<ToldValue>,
     pub filled: Option<ToldValue>,
     pub left: Option<ToldPage>,
+    pub draw: Option<DrawnArea>,
 }
 
 type Plain = unsafe extern "C" fn(*mut c_void, *mut Opened) -> Status;
@@ -138,6 +160,7 @@ pub struct Pages {
     pub leave: unsafe extern "C" fn(*mut c_void, *mut Opened, u32) -> Status,
     pub go: OneText,
     pub back: Plain,
+    pub hand_over: Plain,
     pub title: TwoTexts,
     pub text: TextInRole,
     pub heading: OneText,
@@ -145,6 +168,8 @@ pub struct Pages {
     pub row: Given<Row>,
     pub bar: Given<Bar>,
     pub field: Given<Field>,
+    pub area: Given<Area>,
+    pub put: Given<Put>,
     pub tab:
         unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char, *const c_char, u32) -> Status,
     pub search: OneText,

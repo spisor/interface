@@ -5,6 +5,7 @@
 #[cfg(all(feature = "contract", panic = "abort"))]
 compile_error!("a panic must become a refusal, so this library is built with panic = \"unwind\"");
 
+pub mod canvas;
 #[cfg(feature = "contract")]
 pub mod contract;
 pub mod draw;

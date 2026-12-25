@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use ratatui::crossterm::event::{Event, KeyCode};
 use support::told::{Told, assert_snapshot, painter, press, typed};
+use terminal_pages::canvas::Put;
 use terminal_pages::open::Open;
 use terminal_pages::sheet::{
-    Align, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
+    Align, Area, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
 };
 use terminal_pages::theme::{ColourDepth, Role};
 use terminal_pages::walk::{Ending, Move};
@@ -659,4 +660,85 @@ fn what_is_typed_and_why_it_is_wrong_are_in_sight() {
         typed.contains("7_") && typed.contains("room for 10."),
         "{typed}"
     );
+}
+
+fn put(column: usize, line: usize, text: &str, role: Role, background: Role) -> Put {
+    Put {
+        column,
+        line,
+        text: text.to_owned(),
+        role,
+        background,
+        is_bold: false,
+    }
+}
+
+fn with_an_area() -> Sheet {
+    Sheet {
+        parts: vec![
+            thing_named("above"),
+            Part::Area(Area {
+                id: "map".to_owned(),
+                lines: 4,
+            }),
+            thing_named("below"),
+        ],
+        ..Sheet::default()
+    }
+}
+
+#[test]
+fn an_area_is_drawn_by_the_program_cell_by_cell_and_nothing_gets_out_of_it() {
+    let drawing = vec![
+        put(0, 0, "\u{2588}", Role::SuccessText, Role::Background),
+        put(3, 1, "a tree", Role::Text, Role::Selection),
+        put(5, 1, "T", Role::DangerText, Role::Background),
+        put(
+            70,
+            2,
+            "\u{65e5}\u{672c}\u{8a9e} cut at the edge",
+            Role::Text,
+            Role::Background,
+        ),
+        put(0, 4, "below it", Role::Text, Role::Background),
+        put(500, 0, "beside it", Role::Text, Role::Background),
+    ];
+    let program = Told::new([with_an_area()]).drawing(drawing);
+    let (terminal, _) = program.walk(WIDE, Vec::new(), &painter(ColourDepth::Ansi16));
+    let drawn = support::told::drawn(&terminal);
+    let lines: Vec<&str> = drawn.lines().collect();
+    let first = lines
+        .iter()
+        .position(|line| line.contains('\u{2588}'))
+        .expect("it is drawn");
+    assert!(lines[first].starts_with("\u{2502}  \u{2588}"), "{drawn}");
+    assert!(lines[first + 1].contains("     a Tree"), "{drawn}");
+    assert!(
+        lines[first + 2].contains('\u{65e5}') && !lines[first + 2].contains("edge"),
+        "{drawn}"
+    );
+    assert!(
+        lines[first + 4].contains("below") && !drawn.contains("below it"),
+        "{drawn}"
+    );
+    assert!(
+        !drawn.contains("beside it") && lines[first + 2].ends_with('\u{2502}'),
+        "{drawn}"
+    );
+    let cells = &terminal.backend().buffer().content;
+    let danger = cells
+        .iter()
+        .find(|cell| cell.symbol() == "T")
+        .expect("the T");
+    assert_eq!(danger.fg, ratatui::style::Color::Red);
+    assert_eq!(*program.drew.borrow(), ["map 74x4"]);
+}
+
+#[test]
+fn an_area_is_drawn_again_only_when_the_page_is_told_anew() {
+    let program = Told::new([with_an_area()]);
+    program.after(NARROW, &[KeyCode::Down, KeyCode::Up]);
+    assert_eq!(*program.drew.borrow(), ["map 44x4"]);
+    program.after(NARROW, &[KeyCode::Enter]);
+    assert_eq!(program.drew.borrow().len(), 3);
 }

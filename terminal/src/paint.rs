@@ -15,6 +15,8 @@ const INDENT: &str = "    ";
 /// The columns below which a row's second part stands under its first instead of beside it.
 const NARROW: usize = 56;
 const LABEL_COLUMN: usize = 28;
+/// The columns a frame and the gaps within it take of a window.
+pub const AROUND_THE_LINES: usize = 6;
 /// The columns between a page's title and what stands beside it, below which only the title is shown.
 const TITLE_GAP: usize = 2;
 

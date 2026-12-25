@@ -11,6 +11,7 @@ use ratatui::crossterm::event;
 use super::given::Options;
 use super::guard::{OK, Why};
 use super::table;
+use crate::canvas::Canvas;
 use crate::paint::Painter;
 use crate::paste::drop_the_rest;
 use crate::refused::Refused;
@@ -64,12 +65,16 @@ pub struct Opened {
     shared: Arc<Shared>,
     /// What the page has said so far, while it is asked.
     sheet: Mutex<Option<Sheet>>,
+    /// What the program has drawn so far, while it is asked to.
+    canvas: Mutex<Option<Canvas>>,
     /// The first thing that went wrong while the page was asked.
     fault: Mutex<Option<Refused>>,
     /// The panic after which nothing is done any more.
     broken: Mutex<Option<Refused>>,
     /// Whether the program is being called and may send the user to another page.
     is_heard: AtomicBool,
+    /// Whether it is being told what was chosen, and may hand the terminal over.
+    is_told_a_choice: AtomicBool,
     is_running: Mutex<bool>,
     ran: Condvar,
 }
@@ -101,9 +106,11 @@ impl Opened {
             program,
             shared: Arc::default(),
             sheet: Mutex::default(),
+            canvas: Mutex::default(),
             fault: Mutex::default(),
             broken: Mutex::default(),
             is_heard: AtomicBool::new(false),
+            is_told_a_choice: AtomicBool::new(false),
             is_running: Mutex::default(),
             ran: Condvar::new(),
         }
@@ -161,6 +168,25 @@ impl Opened {
             return Err(not_now());
         }
         let said = more(held(&self.sheet).as_mut().ok_or_else(not_now)?);
+        self.remember_the_fault_of(said)
+    }
+
+    /// Lets the program draw something more while it is asked to.
+    pub fn put(&self, more: impl FnOnce(&mut Canvas) -> Result<(), Why>) -> Result<(), Why> {
+        let not_now = || {
+            Why::from(Refused::new(
+                "the program is not being asked to draw an area",
+                "draw inside `draw`, and call `changed` to be asked again",
+            ))
+        };
+        if !self.is_on_its_thread() {
+            return Err(not_now());
+        }
+        let said = more(held(&self.canvas).as_mut().ok_or_else(not_now)?);
+        self.remember_the_fault_of(said)
+    }
+
+    fn remember_the_fault_of(&self, said: Result<(), Why>) -> Result<(), Why> {
         let fault = match &said {
             Ok(()) => return said,
             Err(Why::Refused(refused)) => refused.clone(),
@@ -171,6 +197,31 @@ impl Opened {
         };
         held(&self.fault).get_or_insert(fault);
         said
+    }
+
+    /// Puts the terminal back until the program returned, so that it can start another one in it.
+    pub fn hand_over(&self) -> Result<(), Why> {
+        if !self.is_on_its_thread() || !self.is_told_a_choice.load(Ordering::Acquire) {
+            return Err(Refused::new(
+                "the program is not being told what was chosen",
+                "hand the terminal over inside `chosen`, and return once the other program ended",
+            )
+            .into());
+        }
+        signals::leave_the_keyboard_to_another(true);
+        stage::hand_over();
+        Ok(())
+    }
+
+    fn take_back(&self) -> Result<(), Refused> {
+        let was_handed_over = stage::take_back().map_err(Refused::of_the_terminal);
+        signals::leave_the_keyboard_to_another(false);
+        if was_handed_over? {
+            // What was typed for the other program is not for the page.
+            drop_the_rest(&mut next_event);
+            self.shared.asked.was_drawn_over();
+        }
+        Ok(())
     }
 
     /// Ends a walk another thread is on, and returns once it called the program for the last time.
@@ -302,10 +353,31 @@ impl Program for Opened {
 
     fn chosen(&self, page: &str, row: &str, key: &str) -> Result<(), Refused> {
         let context = self.program.context;
-        self.call("chosen", true, [page, row, key], |[page, row, key]| {
+        self.is_told_a_choice.store(true, Ordering::Release);
+        let told = self.call("chosen", true, [page, row, key], |[page, row, key]| {
             let chosen = self.program.chosen;
             chosen.map(|chosen| unsafe { chosen(context, page, row, key) })
-        })
+        });
+        self.is_told_a_choice.store(false, Ordering::Release);
+        if !self.may_be_called() {
+            signals::leave_the_keyboard_to_another(false);
+            return told;
+        }
+        self.take_back()?;
+        told
+    }
+
+    fn draw(&self, page: &str, area: &str, canvas: &mut Canvas) -> Result<(), Refused> {
+        let context = self.program.context;
+        let count = |length: usize| u32::try_from(length).unwrap_or(u32::MAX);
+        let (columns, lines) = (count(canvas.columns()), count(canvas.lines()));
+        *held(&self.canvas) = Some(std::mem::take(canvas));
+        let drawn = self.call("draw", false, [page, area], |[page, area]| {
+            let draw = self.program.draw;
+            draw.map(|draw| unsafe { draw(context, page, area, columns, lines) })
+        });
+        *canvas = held(&self.canvas).take().unwrap_or_default();
+        drawn
     }
 
     fn filled(&self, page: &str, field: &str, value: &str) -> Result<(), Refused> {
