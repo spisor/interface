@@ -255,6 +255,15 @@ pub unsafe fn column(sheet: &mut Sheet, callers: *const table::Column) -> Result
     Ok(())
 }
 
+/// How many columns a row said now stands in, none where it stands in none.
+fn columns_now(sheet: &Sheet) -> Option<usize> {
+    let ends = |part: &&Part| matches!(part, Part::Heading(_) | Part::Columns(_));
+    match sheet.parts.iter().rev().find(ends) {
+        Some(Part::Columns(columns)) => Some(columns.len()),
+        _ => None,
+    }
+}
+
 pub unsafe fn row(sheet: &mut Sheet, callers: *const table::Row) -> Result<(), Why> {
     let given = unsafe { sized::read(callers) }.ok_or(Why::Malformed)?;
     if given.label.is_null() {
@@ -269,6 +278,17 @@ pub unsafe fn row(sheet: &mut Sheet, callers: *const table::Row) -> Result<(), W
             })
         })
         .collect::<Result<Vec<Cell>, Why>>()?;
+    if let Some(columns) = columns_now(sheet).filter(|columns| cells.len() >= *columns) {
+        let room = columns - 1;
+        return Err(Refused::new(
+            format!(
+                "the row has {} cells and the columns room for {room}",
+                cells.len()
+            ),
+            "call `column` for each cell too, the first one being for the labels",
+        )
+        .into());
+    }
     let about = unsafe { text(given.about) }.unwrap_or_default();
     let row = Row {
         id: unsafe { own_id(sheet, given.id) }?,

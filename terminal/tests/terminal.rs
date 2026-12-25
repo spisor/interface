@@ -284,6 +284,12 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
             note(format!("{} {}", orchard.secret(), orchard.tab("all", 1)));
             return OK;
         }
+        "too-many-cells" => {
+            let column = orchard.column("tree");
+            let row = orchard.row(Some("pear"), "Pear", "grows", 0);
+            note(format!("{column} {row}"));
+            return OK;
+        }
         "answers-7" => return 7,
         "runs-again" => {
             let (status, _, detail) = orchard.run();
@@ -647,6 +653,10 @@ fn a_page_that_says_something_wrong_ends_the_walk_with_why() {
         ("answers-7", "the program answered 7 to `tell`"),
         ("a-shown-secret", "a secret was handed in to be shown"),
         ("fields-and-tabs", "the Tab key is for both"),
+        (
+            "too-many-cells",
+            "the row has 1 cells and the columns room for 0",
+        ),
         ("id-of-other-bytes", "is no UTF-8"),
     ] {
         let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);

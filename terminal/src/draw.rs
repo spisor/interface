@@ -43,6 +43,9 @@ impl Drawing<'_> {
         let label = self.painter.span(label, Role::Text);
         self.lines
             .row_with(self.painter, is_selected, label, values, self.width);
+        if is_selected {
+            self.lines.selected_to = self.lines.lines.len().checked_sub(1);
+        }
     }
 
     fn tabs(&mut self, tabs: &[Tab]) {
@@ -120,12 +123,13 @@ impl Drawing<'_> {
     }
 
     fn bar(&mut self, bar: &Bar) {
-        let full = bar.thousandths.unwrap_or(0) as usize * BAR_COLUMNS;
-        let full = full.div_ceil(1000).min(BAR_COLUMNS);
-        let share = bar.thousandths.map_or_else(
-            || "    -".to_owned(),
-            |thousandths| format!("{:>4}%", (thousandths + 5) / 10),
-        );
+        // Full means full, and empty that nothing is there: what is between never looks like either.
+        let of = |all: u32| {
+            bar.thousandths
+                .map(|share| (share * all / 1000).max(share.min(1)))
+        };
+        let full = of(BAR_COLUMNS as u32).unwrap_or(0) as usize;
+        let share = of(100).map_or_else(|| "    -".to_owned(), |share| format!("{share:>4}%"));
         let drawn = vec![
             self.painter.span(FULL.repeat(full), bar.role),
             self.painter

@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use ratatui::crossterm::event::{Event, KeyCode};
 use support::told::{Told, assert_snapshot, painter, press, typed};
+use terminal_pages::open::Open;
 use terminal_pages::sheet::{
     Align, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
 };
@@ -499,4 +500,163 @@ fn a_page_whose_thing_is_gone_goes_back_and_two_that_send_each_other_on_are_name
     let why = ending.expect_err("they never end").detail;
     assert!(why.contains("\"trees\"") && why.contains("\"\""), "{why}");
     assert_eq!(program.left.borrow().last().map(String::as_str), Some(""));
+}
+
+fn thing_named(id: &str) -> Part {
+    row(id, id, &[], "")
+}
+
+#[test]
+fn where_the_program_wants_the_cursor_counts_until_the_next_key() {
+    let added = |stand: Option<&str>| Sheet {
+        parts: ["pear", "plum", "cherry"].map(thing_named).to_vec(),
+        stand: stand.map(str::to_owned),
+        ..Sheet::default()
+    };
+    // The page says twice that it adds, and names the new row only then, as slow work does.
+    let slow = || {
+        let sheets = [added(None), added(None), added(None), added(Some("cherry"))];
+        Told::new(sheets).then(|heard, asked| {
+            if heard == "tell " {
+                asked.change();
+            }
+        })
+    };
+    let after = |events: &[Event]| {
+        let quiet = [Event::FocusGained, Event::FocusGained, Event::FocusGained];
+        let events = [events, &quiet].concat();
+        let (terminal, _) = slow().walk(WIDE, events, &painter(ColourDepth::None));
+        support::told::drawn(&terminal)
+    };
+    let drawn = after(&[]);
+    assert!(drawn.contains("\u{203a} cherry"), "{drawn}");
+    let moved = after(&[press(KeyCode::Down)]);
+    assert!(
+        moved.contains("\u{203a} plum"),
+        "the cursor is the user's again: {moved}"
+    );
+}
+
+#[test]
+fn a_page_come_back_to_with_esc_keeps_its_cursor_and_the_program_that_goes_back_may_move_it() {
+    let mut always_stands = home();
+    always_stands.stand = Some("harvest".to_owned());
+    let program = orchard(always_stands).then(|heard, asked| match heard {
+        "start:enter" => asked.send(Move::Go("trees".to_owned())),
+        "trees/old-pear:c" => asked.send(Move::Back),
+        _ => {}
+    });
+    let to_the_trees = [KeyCode::Home, KeyCode::Enter];
+    let esc = program.after(WIDE, &[&to_the_trees[..], &[KeyCode::Esc]].concat());
+    assert!(esc.contains("\u{203a} Start"), "{esc}");
+    let sent = [
+        &to_the_trees[..],
+        &[KeyCode::Down, KeyCode::Up, KeyCode::Char('c')],
+    ]
+    .concat();
+    let sent = program.after(WIDE, &sent);
+    assert!(sent.contains("\u{203a} Harvest"), "{sent}");
+}
+
+#[test]
+fn every_key_belongs_to_the_search_while_it_is_typed() {
+    let mut sheet = trees();
+    sheet.keys.push(key("delete", "fell it"));
+    let program = orchard(sheet);
+    let begun = [KeyCode::Char('/'), KeyCode::Char('p')];
+    let others = [
+        KeyCode::Delete,
+        KeyCode::Left,
+        KeyCode::Tab,
+        KeyCode::BackTab,
+        KeyCode::Insert,
+    ];
+    let drawn = program.after(WIDE, &[&begun[..], &others[..]].concat());
+    assert!(drawn.contains("/ p_"), "{drawn}");
+    assert_eq!(*program.heard.borrow(), Vec::<String>::new());
+    program.after(
+        WIDE,
+        &[&begun[..], &[KeyCode::Enter, KeyCode::Delete]].concat(),
+    );
+    assert_eq!(*program.heard.borrow(), ["old-pear:delete"]);
+}
+
+#[test]
+fn the_last_line_shows_how_a_field_is_changed_and_no_key_that_is_not_heard() {
+    let program = orchard(form());
+    let last = |keys: &[KeyCode]| {
+        let drawn = program.after(WIDE, keys);
+        drawn.lines().last().expect("a last line").to_owned()
+    };
+    assert_eq!(last(&[]), " esc leave");
+    assert_eq!(
+        last(&[KeyCode::Down]),
+        " space change   x clear   esc leave"
+    );
+}
+
+#[test]
+fn a_bar_is_full_only_when_all_of_it_is_and_empty_only_when_nothing_is() {
+    let shown = |thousandths: u32| {
+        let sheet = Sheet {
+            parts: vec![bar("Well", Some(thousandths), "")],
+            ..Sheet::default()
+        };
+        let drawn = Told::new([sheet]).after(WIDE, &[]);
+        let before = drawn.split('%').next().expect("a share");
+        let percent = before.rsplit([' ', '\u{2588}', '\u{2591}']).next();
+        (
+            drawn.matches('\u{2588}').count(),
+            percent.unwrap_or_default().to_owned(),
+        )
+    };
+    let expected = [
+        (0, 0, "0"),
+        (1, 1, "1"),
+        (510, 10, "51"),
+        (999, 19, "99"),
+        (1000, 20, "100"),
+    ];
+    for (thousandths, blocks, percent) in expected {
+        assert_eq!(
+            shown(thousandths),
+            (blocks, percent.to_owned()),
+            "{thousandths}"
+        );
+    }
+}
+
+#[test]
+fn a_secret_whose_field_becomes_another_kind_is_not_shown() {
+    let only = |kind| Sheet {
+        parts: vec![Part::Field(field("code", "Code", kind, ""))],
+        ..Sheet::default()
+    };
+    let mut open = Open::new(String::new());
+    open.tell(only(Kind::Secret));
+    open.paste("s3cret");
+    open.tell(only(Kind::Text));
+    let draft = open.draft.expect("the cursor is on the field");
+    assert_eq!(draft.editing.buffer, "");
+}
+
+#[test]
+fn what_is_typed_and_why_it_is_wrong_are_in_sight() {
+    let lines: Vec<String> = (1..=40).map(|line| format!("line {line}")).collect();
+    let mut count = field("count", "Trees", Kind::Number, "");
+    count.problem = "The field has room for 10.".to_owned();
+    let text = Part::Text {
+        text: lines.join("\n"),
+        role: Role::Text,
+    };
+    let program = Told::new([Sheet {
+        parts: vec![text, Part::Field(count)],
+        ..Sheet::default()
+    }]);
+    assert!(!program.after(WIDE, &[]).contains("Trees"));
+    let typed = program.after(WIDE, &[KeyCode::Char('7')]);
+    assert!(
+        typed.contains("7_") && typed.contains("room for 10."),
+        "{typed}"
+    );
 }

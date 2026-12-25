@@ -10,15 +10,28 @@ pub const EDITING_CARET: &str = "_";
 const CARET_WITHIN: &str = "\u{2502}";
 const FIRST_ROOM: usize = 64;
 
-/// Overwrites `text`, so that nothing of a secret stays in memory that is used no more.
+/// Overwrites all the memory `text` has, what was taken out of it before too, so that nothing of a secret stays where
+/// it is used no more.
 pub fn wipe(text: &mut String) {
-    // SAFETY: zeros are UTF-8, and no byte outside the text is written.
+    text.clear();
+    // SAFETY: the text is empty, and only the memory it has is written.
     unsafe {
-        for byte in text.as_bytes_mut() {
-            std::ptr::write_volatile(byte, 0);
+        let bytes = text.as_mut_vec();
+        for place in 0..bytes.capacity() {
+            std::ptr::write_volatile(bytes.as_mut_ptr().add(place), 0);
         }
     }
-    text.clear();
+}
+
+/// Makes room for `more` bytes by hand, since a text that grows by itself leaves what it held behind.
+pub fn make_room(text: &mut String, more: usize) {
+    let needed = text.len() + more;
+    if needed > text.capacity() {
+        let mut grown = String::with_capacity((needed * 2).max(FIRST_ROOM));
+        grown.push_str(text);
+        wipe(text);
+        *text = grown;
+    }
 }
 
 /// A text being typed, with its caret. Its Debug output never shows the text, since it may be a secret, and it is
@@ -58,19 +71,8 @@ impl Editing {
         self.buffer.split_at(self.caret())
     }
 
-    /// Makes room by hand, since a text that grows by itself leaves what it held behind.
-    fn make_room(&mut self, more: usize) {
-        let needed = self.buffer.len() + more;
-        if needed > self.buffer.capacity() {
-            let mut grown = String::with_capacity((needed * 2).max(FIRST_ROOM));
-            grown.push_str(&self.buffer);
-            wipe(&mut self.buffer);
-            self.buffer = grown;
-        }
-    }
-
     pub fn insert(&mut self, text: &str) {
-        self.make_room(text.len());
+        make_room(&mut self.buffer, text.len());
         self.buffer.insert_str(self.caret(), text);
         self.problem = None;
     }
@@ -168,8 +170,12 @@ mod tests {
         let mut text = "a secret".to_owned();
         let place = text.as_ptr();
         wipe(&mut text);
-        // SAFETY: the text is empty and keeps its memory.
-        let left = unsafe { std::slice::from_raw_parts(place, 8) };
-        assert_eq!(left, [0; 8]);
+        // SAFETY: a text wiped is empty and keeps its memory.
+        let left = |place| unsafe { std::slice::from_raw_parts(place, 8) };
+        assert_eq!(left(place), [0; 8]);
+        let mut shortened = "a secret".to_owned();
+        while shortened.pop().is_some() {}
+        wipe(&mut shortened);
+        assert_eq!(left(shortened.as_ptr()), [0; 8], "what was taken out too");
     }
 }

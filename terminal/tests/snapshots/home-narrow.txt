@@ -3,9 +3,9 @@
 │  The well                                      │
 │    open until 14 February                      │
 │  Today                                         │
-│    █████████░░░░░░░░░░░  41%   new at 16:20    │
+│    ████████░░░░░░░░░░░░  41%   new at 16:20    │
 │  This week                                     │
-│    ███████████████░░░░░  71%                   │
+│    ██████████████░░░░░░  71%                   │
 │    new on Monday 09:00, 2 min ago              │
 │  This month                                    │
 │    ░░░░░░░░░░░░░░░░░░░░    -   asking          │

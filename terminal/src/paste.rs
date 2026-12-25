@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::{Duration, Instant};
 
+use crate::typing::{make_room, wipe};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 /// How soon after a key the next one follows in a paste, which is sooner than a hand types it.
@@ -73,8 +74,61 @@ fn typed(key: &KeyEvent) -> Option<char> {
     }
 }
 
-fn text_of(gathered: &[Pasted]) -> String {
-    gathered.iter().map(|pasted| pasted.character).collect()
+/// What came at once so far. The first keys are kept as they came, since a few are no paste. It is wiped when it goes,
+/// for a secret may be in it.
+struct Gathered {
+    first: Vec<Pasted>,
+    count: usize,
+    text: String,
+}
+
+impl Gathered {
+    fn new(pasted: Pasted) -> Gathered {
+        let mut gathered = Gathered {
+            first: Vec::with_capacity(SURELY_PASTED),
+            count: 0,
+            text: String::new(),
+        };
+        gathered.push(pasted);
+        gathered
+    }
+
+    fn push(&mut self, pasted: Pasted) {
+        make_room(&mut self.text, pasted.character.len_utf8());
+        self.text.push(pasted.character);
+        self.count += 1;
+        if self.first.len() < SURELY_PASTED {
+            self.first.push(pasted);
+        }
+    }
+
+    fn arrived(&self) -> Arrived {
+        if self.count >= SURELY_PASTED {
+            return Arrived::Paste(without_marks(&self.text).to_owned());
+        }
+        let pressed = || self.first.iter().filter(|pasted| !pasted.is_let_go());
+        match pressed().count() {
+            0 => Arrived::Other,
+            1 => pressed()
+                .next()
+                .map_or(Arrived::Other, |only| Arrived::Key(only.key)),
+            _ => Arrived::Paste(pressed().map(|pasted| pasted.character).collect()),
+        }
+    }
+}
+
+impl Drop for Gathered {
+    fn drop(&mut self) {
+        wipe(&mut self.text);
+        for pasted in &mut self.first {
+            let nothing = Pasted {
+                character: '\0',
+                key: KeyEvent::new(KeyCode::Null, KeyModifiers::NONE),
+            };
+            // SAFETY: a key of the vector's own, which needs no drop.
+            unsafe { std::ptr::write_volatile(pasted, nothing) };
+        }
+    }
 }
 
 /// How long to wait for more of `text`, none once its end was marked.
@@ -153,18 +207,11 @@ impl Arrivals {
                 Arrived::Other
             });
         };
-        let mut gathered = vec![pasted];
-        while let Some(pasted) = self.more(&text_of(&gathered), source)? {
+        let mut gathered = Gathered::new(pasted);
+        while let Some(pasted) = self.more(&gathered.text, source)? {
             gathered.push(pasted);
         }
-        if gathered.len() < SURELY_PASTED {
-            gathered.retain(|pasted| !pasted.is_let_go());
-        }
-        Ok(match gathered.as_slice() {
-            [] => Arrived::Other,
-            [only] => Arrived::Key(only.key),
-            _ => Arrived::Paste(without_marks(&text_of(&gathered)).to_owned()),
-        })
+        Ok(gathered.arrived())
     }
 
     /// The next character of the paste that holds `text` so far, none once it is over.

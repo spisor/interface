@@ -61,7 +61,8 @@ that it runs, and is told anew after `changed`.
 - **A name** is any text of the program's own, the empty one too. The library reads nothing in it, so a page for one thing of
   many has the thing in its name, as `tree/pear`. A program that joins pages of several makers gives each a prefix.
 - `go` and `back` are called inside `tell`, `chosen` or `filled`. They are followed in their order once that returned: a
-  form is left and another page opened by `back`, then `go`. A page whose thing is gone calls `back` in `tell`. Two pages
+  form is left and another page opened by `back`, then `go`. What `filled` asks for waits for the `chosen` that comes with
+  it. A page whose thing is gone calls `back` in `tell`. Two pages
   that send the user back and forth end `run` with a refusal that names both.
 - The cursor and what is scrolled stay as they were on the pages below.
 - `left` comes once for each page, also for every open one when `run` ends, by a signal too, the one seen first. It does not
@@ -77,18 +78,18 @@ at each answer. The ids of rows, fields and tabs of a page are one set, and none
 | `title` | the page's own title, and `beside` at the right edge where there is room. The library writes the way to the page: the program's name with the first page's title behind it, or with those of the pages above it |
 | `text` | a paragraph in a role for text, broken between words |
 | `heading` | a gap and the name of the group that follows, or the gap alone for an empty text. It ends the columns before it |
-| `column` | one column of the rows that follow, the first for their labels. Called once for each, side by side |
+| `column` | one column of the rows that follow, the first for their labels. Called once for each, side by side. A row with more cells than there are columns is refused |
 | `row` | a `label` and `cells`. With an `id` it can be chosen; without one it only tells. `about` is told beneath the page while the cursor is on the row, so it is handed in for every row |
-| `bar` | how much of something is full, in `thousandths`, 1000 being all. `is_known` 0 shows a bar whose value is not known yet |
+| `bar` | how much of something is full, in `thousandths`, 1000 being all. `is_known` 0 shows a bar whose value is not known yet. It looks full only at 1000, and empty only at 0 |
 | `field` | something the user fills in |
 | `tab` | one of two or more views of the page. The Tab key tells `chosen` with the id of the next and the key `tab`, and the program shows that one |
-| `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label and cells, and the program hears nothing of it |
+| `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label and cells, and the program hears nothing of it. While something is typed, every key belongs to the search |
 | `status` | what runs, was done or failed, kept in sight beneath the page |
 | `key` | a key the page takes, and what it does, shown in the last line in the order given |
-| `stand` | where the cursor stands. It counts when the page is opened and after `chosen` and `filled`; otherwise the cursor is the user's. An id that is not there does nothing |
+| `stand` | where the cursor stands. It counts when the page is opened, when `go` or `back` returns to it, and after `chosen` and `filled`, until the user presses the next key. So it also reaches a page that is told anew when slow work is done. Otherwise the cursor is the user's, also after Esc. An id that is not there does nothing |
 
 **Columns.** `align` 1 puts a column at its right edge, for numbers. `cut` 1 cuts a text at its beginning, for a path. Where the
-window is too narrow, wide columns are cut first, then the one with the highest `rank` goes; one with 0 never goes.
+window is too narrow, wide columns are cut first, then the one with the highest `rank` goes; one with 0 never goes, nor does the first column.
 
 **A question** is a page with a text and two rows, the harmless one first, since the cursor stands on the first row.
 
@@ -100,19 +101,24 @@ window is too narrow, wide columns are cut first, then the one with the highest 
 |---|---|
 | `TEXT` | the text |
 | `SECRET` | handed over only. `is_held` shows that the program keeps one, and a `value` handed in is refused |
-| `NUMBER` | the number as it was typed, with a point. What is none stays in its field, and the page is not left by a choice meanwhile |
+| `NUMBER` | the number as it was typed, with a point, or an empty text. What is none stays in its field, and nothing is chosen meanwhile |
 | `SWITCH` | `on` or `off`; anything else handed in is off |
 | `CHOICE` | the `value` of one of the `choices`, whose `label` is shown. One of very many is better a page with rows and a search |
+
+The user changes a switch or a choice with Space, Left and Right, which the last line shows, and types into the others.
 
 - **`filled` comes when a field is left, if its value changed, and always before `chosen`.** The user sends a form by choosing a
   row, so `chosen` is the sign that nothing more comes. The program keeps the values and hands them in again as `value`.
 - After a refusal of its own the program hands in `problem` with the field. After a `chosen` the cursor goes to the first
-  field with one, unless `stand` says where.
-- What is being typed stays when the page is told anew. Esc drops it, and leaves only then.
+  field with one, unless `stand` says where, for as long as `stand` counts.
+- What is being typed stays when the page is told anew. Esc drops it, and leaves only then. Ctrl+C, `leave` and a signal
+  drop it too. What was handed over already is the program's: Esc then leaves without a word.
 - While the cursor is on a field, `chosen` gets the field's id. Characters go into a field that is typed in, so the page's
-  keys of one character are not heard there.
+  keys of one character are not heard there, nor `space`, `delete` and `backspace`, and are not shown meanwhile. `enter` and
+  `tab` go to the next field.
 - **A secret left empty is unchanged, and nothing is told.** To take a stored secret out, a page offers a `key` or a row for it.
-  The library shows a mask of one length, and wipes its copy once `filled` returned or the page was left.
+  The library shows a mask of one length, and wipes its copies once `filled` returned or the page was left. What the
+  terminal and the system keep of the keys is out of its reach. A secret of spaces is one.
 - A page has tabs or fields, not both, since the Tab key is for both.
 
 ## Keys
@@ -150,5 +156,7 @@ Elsewhere a second signal puts the terminal back and ends the program at once.
 - One `run` at a time in a process, since there is one terminal.
 - The library stays loaded once it was opened: the system answers a change of the window's size inside it.
 - The keys in the last line are the page's and cannot depend on the row the cursor is on.
-- The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "on", "off",
+- The search takes letters as they are stored: one with its accent beside it, as in file names from a Mac, is not found by the
+  one written as a single character.
+- The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "space change", "on", "off",
   "This is not a number.", "What you pasted has several lines, and this takes one.", "Nothing here has that in it.".

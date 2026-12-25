@@ -47,6 +47,7 @@ impl Cursor {
 /// A field's value while the cursor is on it, and what it was before the user changed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draft {
+    kind: Kind,
     pub editing: Editing,
     before: String,
 }
@@ -60,6 +61,7 @@ impl Draft {
             _ => field.value.clone(),
         };
         Draft {
+            kind: field.kind,
             before: value.clone(),
             editing: Editing::new(field.id.clone(), value),
         }
@@ -111,10 +113,12 @@ pub struct Open {
     pub cursor: Cursor,
     pub draft: Option<Draft>,
     pub search: Option<Search>,
-    /// Whether the page is new or something was handed to its program since: only then does the program say where the
-    /// cursor stands.
+    /// Whether the program says where the cursor stands: once the page was opened or come back to by the program, and
+    /// after something was handed over, until the user presses a key.
     may_stand: bool,
+    /// Whether the cursor goes to a field with a problem, which it does after a choice, until then too.
     was_chosen: bool,
+    pub was_drawn: bool,
 }
 
 impl Open {
@@ -133,9 +137,8 @@ impl Open {
     pub fn tell(&mut self, told: Sheet) {
         self.told = told;
         self.narrow();
-        let may_stand = std::mem::take(&mut self.may_stand);
-        let was_chosen = std::mem::take(&mut self.was_chosen);
-        let wanted = self.told.stand.clone().filter(|_| may_stand);
+        let was_chosen = self.was_chosen;
+        let wanted = self.told.stand.clone().filter(|_| self.may_stand);
         let with_a_problem = || {
             let mut fields = self.told.fields();
             let wrong = fields.find(|field| was_chosen && !field.problem.is_empty());
@@ -164,10 +167,16 @@ impl Open {
         }
     }
 
-    /// Something was handed to the program, which may move the cursor when it is asked next.
+    /// Something was handed to the program, which may move the cursor now.
     pub fn was_told(&mut self, is_chosen: bool) {
         self.may_stand = true;
         self.was_chosen |= is_chosen;
+    }
+
+    /// The cursor is the user's again.
+    pub fn is_the_users(&mut self) {
+        self.may_stand = false;
+        self.was_chosen = false;
     }
 
     /// The field the cursor is on.
@@ -186,10 +195,9 @@ impl Open {
             self.draft = None;
             return;
         };
-        let is_kept = self
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.editing.key == field.id && draft.is_changed());
+        let is_kept = self.draft.as_ref().is_some_and(|draft| {
+            draft.editing.key == field.id && draft.kind == field.kind && draft.is_changed()
+        });
         if !is_kept {
             self.draft = Some(Draft::of(&field));
         }
@@ -270,7 +278,8 @@ impl Open {
     pub fn paste(&mut self, text: &str) {
         let line = text.trim_matches(['\r', '\n']);
         let has_several = line.contains(['\r', '\n']);
-        let mut typed: String = line.chars().filter(|one| !one.is_control()).collect();
+        let mut typed = String::with_capacity(line.len());
+        typed.extend(line.chars().filter(|one| !one.is_control()));
         if self.search.as_ref().is_some_and(|search| search.is_typed) {
             if !has_several {
                 self.search_for(|search| search.text.push_str(&typed));
@@ -279,6 +288,7 @@ impl Open {
         }
         let is_typed = self.field().is_some_and(|field| field.kind.is_typed());
         if let Some(draft) = self.draft.as_mut().filter(|_| is_typed) {
+            self.cursor.view.is_scrolled = false;
             if has_several {
                 draft.editing.problem = Some(SEVERAL_LINES.to_owned());
             } else if draft.editing.buffer.is_empty() {

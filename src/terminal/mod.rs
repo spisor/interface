@@ -13,7 +13,7 @@ use terminal_pages::paste::{Arrivals, Arrived, drop_the_rest};
 use terminal_pages::signals;
 use terminal_pages::stage::{self, Drawing, NO_TERMINAL, Stage};
 use terminal_pages::theme::{ColourDepth, terminal_scheme};
-use terminal_pages::typing::Editing;
+use terminal_pages::typing::{Editing, wipe};
 use weivel_rust::host::Tree;
 
 pub use draw::draw;
@@ -201,8 +201,9 @@ fn event_loop(
         let outcome = match arrived {
             None => continue,
             Some(Arrived::Key(key)) => keys::handle(key, model, &mut cursor),
-            Some(Arrived::Paste(text)) => {
+            Some(Arrived::Paste(mut text)) => {
                 keys::paste(&text, model, &mut cursor);
+                wipe(&mut text);
                 Outcome::Nothing
             }
             Some(Arrived::Other) => Outcome::Nothing,
