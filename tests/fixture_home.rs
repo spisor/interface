@@ -351,7 +351,7 @@ impl FixtureHome {
         }
     }
 
-    /// A worker in this home's environment, on [`LOADER`]'s layer, as a renderer hands one its long work.
+    /// A worker in this home's environment, on [`LOADER`]'s layer, as the terminal hands one its long work.
     pub fn worker(&self) -> Worker {
         Worker {
             runtime_library: support::runtime_library(),
@@ -371,7 +371,7 @@ impl FixtureHome {
         model
     }
 
-    /// `request` run on a worker thread under a stop `actions` hands out, as a renderer runs it, its answer sent on the
+    /// `request` run on a worker thread under a stop `actions` hands out, as the terminal runs it, its answer sent on the
     /// receiver.
     pub fn run_on_a_worker(
         &self,

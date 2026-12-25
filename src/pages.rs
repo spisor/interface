@@ -66,7 +66,7 @@ impl Row {
     }
 }
 
-/// A page as a renderer draws it.
+/// A page as it is drawn.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shown {
     pub path: Vec<String>,
