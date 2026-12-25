@@ -42,11 +42,15 @@ impl Pseudo {
         Pseudo::start_as(program, mode, columns, variables, false)
     }
 
-    /// Starts it as a user does, typed into a shell with jobs.
+    /// Starts it as a user does, typed into a shell with jobs, which another one may have started.
     #[cfg(unix)]
-    pub fn start_in_a_shell(program: &str, mode: &str) -> Pseudo {
+    pub fn start_in_a_shell(program: &str, mode: &str, is_inside_another: bool) -> Pseudo {
         let pseudo = Pseudo::start_as(program, mode, 80, &[], true);
         std::thread::sleep(Duration::from_millis(500));
+        if is_inside_another {
+            pseudo.press(&["bash --norc --noprofile -i\r"]);
+            std::thread::sleep(Duration::from_millis(500));
+        }
         let itself = std::env::current_exe().expect("the test's path");
         let words = ARGUMENTS.map(|word| if word == PROGRAM { program } else { word });
         pseudo.press(&[&format!("'{}' {}\r", itself.display(), words.join(" "))]);
