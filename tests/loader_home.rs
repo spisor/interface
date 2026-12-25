@@ -140,7 +140,6 @@ impl Home {
 
     fn over(fixture: FixtureHome, client: RuntimeClient, session: Session) -> Home {
         let mut model = Model::open(&client, session).expect("the model opens");
-        model.can_start = true;
         model.clock = Clock::Fixed {
             now: NOON,
             offset_minutes: 60,
@@ -165,7 +164,6 @@ impl Home {
     fn open_again(&mut self) {
         let session = self.model.session().clone();
         self.model = Model::open(&self.client, session).expect("the model opens");
-        self.model.can_start = true;
         self.cursor = Cursor::default();
         self.listed(PROVIDER, ActionResult::Answered(tree(&endpoints())));
         self.listed(SIGN_IN, ActionResult::Answered(tree(&json!({"items": []}))));
@@ -516,13 +514,6 @@ fn a_home_without_providers_says_whose_login_the_application_uses() {
     home.assert_snapshot("home-empty");
     home.choose("Leave");
     assert_eq!(home.model.left, Some(Left::Quit));
-}
-
-#[test]
-fn a_renderer_that_cannot_hand_its_terminal_over_offers_no_start() {
-    let mut home = Home::lay_out("loader-home-no-start", &[]);
-    home.model.can_start = false;
-    assert!(!home.drawn().contains("Start"));
 }
 
 #[test]
@@ -1423,6 +1414,22 @@ fn a_forms_key_field_left_empty_is_asked_for_again() {
     home.enter();
     assert_eq!(home.enter(), Command::None);
     assert_eq!(home.model.failure.as_deref(), Some("Key is still empty"));
+}
+
+#[test]
+fn what_is_typed_into_a_setting_and_not_handed_over_is_forgotten_with_its_page() {
+    let mut home = Home::with_providers("loader-left-typing");
+    home.choose("Settings");
+    home.choose("fixture-plugin");
+    home.choose("Greeting");
+    home.type_text("left unsaved");
+    assert!(home.drawn().contains("left unsaved"));
+    home.send(Message::Back);
+    assert_eq!(home.cursor.editing, None);
+    home.choose("fixture-plugin");
+    let drawn = home.drawn();
+    assert!(!drawn.contains("left unsaved"), "{drawn}");
+    assert!(!drawn.contains("NOT SAVED YET"), "{drawn}");
 }
 
 #[test]

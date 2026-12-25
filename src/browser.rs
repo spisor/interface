@@ -18,7 +18,7 @@ fn opener(address: &str) -> Command {
 }
 
 /// Whether `address` is one a browser opens and never a file or program a plugin's answer names.
-pub fn is_web_address(address: &str) -> bool {
+fn is_web_address(address: &str) -> bool {
     ["https://", "http://"]
         .iter()
         .any(|scheme| address.starts_with(scheme))

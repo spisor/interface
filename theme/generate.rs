@@ -1,4 +1,4 @@
-//! Turns `theme/tokens.json` into Rust data for both renderers. Every shape the file may take is read strictly, so a
+//! Turns `theme/tokens.json` into Rust data. Every shape the file may take is read strictly, so a
 //! token this reader does not know fails the build naming its path instead of being skipped.
 
 use std::fmt::Write as _;
@@ -422,49 +422,6 @@ fn read_roles(tokens: &Map<String, Value>, colours: &Colours) -> Vec<Role> {
         .collect()
 }
 
-fn dimensions(tokens: &Map<String, Value>, name: &str, keys: &[&str]) -> Vec<u16> {
-    let group = object(member(tokens, name, name), name);
-    expect_type(group, "dimension", name);
-    if group.len() != keys.len() + 1 {
-        refuse(name, &format!("holds other tokens than {keys:?}"));
-    }
-    keys.iter()
-        .map(|key| {
-            let path = format!("{name}.{key}");
-            let token = object(member(group, key, name), &path);
-            only_members(token, &["$value"], &path);
-            let value_path = child(&path, "$value");
-            let value = object(member(token, "$value", &path), &value_path);
-            only_members(value, &["value", "unit"], &value_path);
-            if text(member(value, "unit", &path), &path) != "px" {
-                refuse(&path, "is not in px");
-            }
-            member(value, "value", &path)
-                .as_u64()
-                .and_then(|value| u16::try_from(value).ok())
-                .unwrap_or_else(|| refuse(&path, "is no whole number of px"))
-        })
-        .collect()
-}
-
-fn families(tokens: &Map<String, Value>, name: &str) -> Vec<String> {
-    let group = object(member(tokens, "font-family", "font-family"), "font-family");
-    expect_type(group, "fontFamily", "font-family");
-    if group.len() != 3 {
-        refuse("font-family", "holds other families than ui and monospace");
-    }
-    let path = format!("font-family.{name}");
-    let token = object(member(group, name, "font-family"), &path);
-    only_members(token, &["$value"], &path);
-    member(token, "$value", &path)
-        .as_array()
-        .filter(|names| !names.is_empty())
-        .unwrap_or_else(|| refuse(&path, "is no list of family names"))
-        .iter()
-        .map(|family| text(family, &path).to_owned())
-        .collect()
-}
-
 fn variant_name(kebab_name: &str) -> String {
     kebab_name
         .split('-')
@@ -540,7 +497,7 @@ fn write_scales(source: &mut String, colours: &Colours) {
 
 fn write_roles(source: &mut String, roles: &[Role], colours: &Colours) {
     source.push_str(
-        "/// Every role the token file names, the only colours a renderer draws with.\n\
+        "/// Every role the token file names, the only colours the interface draws with.\n\
          #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum Role {\n",
     );
     for role in roles {
@@ -595,22 +552,6 @@ fn write_roles(source: &mut String, roles: &[Role], colours: &Colours) {
     source.push_str("        }\n    }\n}\n\n");
 }
 
-fn write_list<T: std::fmt::Debug>(
-    source: &mut String,
-    doc: &str,
-    name: &str,
-    kind: &str,
-    values: &[T],
-) {
-    let listed: Vec<String> = values.iter().map(|value| format!("{value:?}")).collect();
-    let _ = writeln!(
-        source,
-        "/// {doc}\npub const {name}: [{kind}; {}] = [{}];",
-        values.len(),
-        listed.join(", ")
-    );
-}
-
 /// The Rust the token file at `path` turns into, for `$OUT_DIR/theme.rs`.
 #[cfg_attr(test, allow(dead_code))]
 pub fn generated(path: &Path) -> String {
@@ -624,59 +565,12 @@ pub fn generated_from(json: &str) -> String {
     let tokens: Value = serde_json::from_str(json)
         .unwrap_or_else(|error| panic!("theme/tokens.json is no JSON: {error}"));
     let tokens = object(&tokens, "the file");
-    only_members(
-        tokens,
-        &[
-            "$description",
-            "color",
-            "role",
-            "spacing",
-            "font-size",
-            "font-family",
-            "radius",
-        ],
-        "",
-    );
+    only_members(tokens, &["$description", "color", "role"], "");
     let colours = read_colours(tokens);
     let roles = read_roles(tokens, &colours);
     let mut source = String::new();
     write_scales(&mut source, &colours);
     write_roles(&mut source, &roles, &colours);
-    write_list(
-        &mut source,
-        "The spacing scale, in px.",
-        "SPACING",
-        "u16",
-        &dimensions(tokens, "spacing", &["1", "2", "3", "4", "5", "6", "7", "8"]),
-    );
-    write_list(
-        &mut source,
-        "The type sizes, in px.",
-        "FONT_SIZES",
-        "u16",
-        &dimensions(tokens, "font-size", &["1", "2", "3", "4", "5", "6", "7"]),
-    );
-    write_list(
-        &mut source,
-        "The two corner radii, small then large, in px.",
-        "RADII",
-        "u16",
-        &dimensions(tokens, "radius", &["small", "large"]),
-    );
-    write_list(
-        &mut source,
-        "The interface's family, most wanted first.",
-        "UI_FONT_FAMILY",
-        "&str",
-        &families(tokens, "ui"),
-    );
-    write_list(
-        &mut source,
-        "The monospace family, most wanted first.",
-        "MONOSPACE_FONT_FAMILY",
-        "&str",
-        &families(tokens, "monospace"),
-    );
     source
 }
 
@@ -752,12 +646,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_member_of_a_colour_value_or_a_dimension_is_refused_naming_it() {
+    fn an_unknown_member_of_a_colour_value_is_refused_naming_it() {
         let mut colour = tokens();
         colour["color"]["dark"]["red"]["9"]["$value"]["gamut"] = json!("p3");
         assert_refused(&colour, "color.dark.red.9.$value.gamut");
-        let mut dimension = tokens();
-        dimension["spacing"]["1"]["$value"]["scale"] = json!(2);
-        assert_refused(&dimension, "spacing.1.$value.scale");
     }
 }

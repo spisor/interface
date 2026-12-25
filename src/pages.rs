@@ -1,4 +1,4 @@
-//! What each page of a loader's home says, decided once for both renderers: where the user is, the lines above the
+//! What each page of a loader's home says, decided apart from the drawing: where the user is, the lines above the
 //! rows, and the rows with what choosing one asks of the model. No row claims more than its provider told.
 
 use crate::model::declared::{
@@ -66,7 +66,7 @@ impl Row {
     }
 }
 
-/// A page as a renderer draws it.
+/// A page as it is drawn.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shown {
     pub path: Vec<String>,
@@ -434,19 +434,10 @@ fn problem_rows(model: &Model) -> Vec<Row> {
 }
 
 fn home(model: &Model) -> Vec<Row> {
-    let mut rows = Vec::new();
-    if model.can_start {
-        rows.push(Row::choice(
-            format!("Start {}", application(model)),
-            "",
-            Message::Start,
-        ));
-    }
-    rows.push(summary_row(
-        "Providers",
-        providers_summary(model),
-        Page::Providers,
-    ));
+    let mut rows = vec![
+        Row::choice(format!("Start {}", application(model)), "", Message::Start),
+        summary_row("Providers", providers_summary(model), Page::Providers),
+    ];
     rows.push(summary_row(
         "Accounts",
         accounts_summary(model),

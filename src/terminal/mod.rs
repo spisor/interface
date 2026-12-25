@@ -1,4 +1,4 @@
-//! The terminal renderer: the model drawn with ratatui on crossterm, driven by key events, long work on a thread of
+//! The terminal: the model drawn with ratatui on crossterm, driven by key events, long work on a thread of
 //! its own.
 
 mod draw;
@@ -273,7 +273,6 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
     })?;
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
     if model.session().loader.is_some() {
-        model.can_start = true;
         if let Some(page) = request.screen.clone() {
             model.open_on(page, &client);
         }

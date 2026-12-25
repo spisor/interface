@@ -1,9 +1,9 @@
 [package]
 name = "spisor-interface"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
-description = "spisor's terminal and window interface: it draws runtime's ui service and decides nothing itself."
+description = "spisor's terminal interface: it draws runtime's ui service and decides nothing itself."
 publish = false
 
 [lib]
@@ -24,7 +24,6 @@ harness = false
 [dependencies]
 weivel-rust.workspace = true
 ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
-iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "x11", "wayland", "thread-pool"] }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "=0.3.18"
@@ -48,7 +47,7 @@ panic = "abort"
 strip = true
 
 [workspace]
-members = ["scripts/native", "window-tests"]
+members = ["scripts/native"]
 exclude = ["siblings"]
 
 [workspace.dependencies]
