@@ -8,7 +8,7 @@ pub struct Taken {
 }
 
 /// Calls `then` with a signal that comes, whose job is to end the program in order, on a thread that is not the
-/// program's. A second signal ends the program at once. On Windows the console ends the program as soon as `then`
+/// program's. A second signal puts the terminal back and ends the program at once. On Windows the console ends the program as soon as `then`
 /// returns.
 pub fn take(then: impl Fn(i32) + Send + Sync + 'static) -> Result<Taken, String> {
     system::take(Box::new(then)).map(|taken| Taken { _system: taken })
@@ -40,6 +40,7 @@ mod system {
     use libc::{SIG_IGN, SIGHUP, SIGINT, SIGQUIT, SIGTERM, c_int, sigaction};
 
     use super::Then;
+    use crate::stage;
 
     const SIGNALS: [c_int; 4] = [SIGHUP, SIGINT, SIGQUIT, SIGTERM];
     /// What the listening thread reads when the signals are given back; no signal has this number.
@@ -143,6 +144,7 @@ mod system {
         let mut was_signalled = false;
         while let Some(signal) = heard().filter(|byte| *byte != GIVEN_BACK) {
             if was_signalled {
+                stage::put_back_or_give_up();
                 super::end_after(signal.into());
             }
             was_signalled = true;

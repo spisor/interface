@@ -117,9 +117,9 @@ impl Opened {
 
     /// Nothing is done with the pages any more, and whoever waits for the walk is told why.
     pub fn break_with(&self, refused: &Refused) {
-        stage::put_back();
         held(&self.broken).get_or_insert_with(|| refused.clone());
         self.shared.asked.end(Ending::Left);
+        stage::put_back();
     }
 
     pub fn refusal_of_a_broken_one(&self) -> Option<Refused> {
@@ -181,9 +181,20 @@ impl Opened {
 
     pub fn run(&self) -> Result<Ending, Refused> {
         let _running = self.start()?;
+        // What was asked for outside a walk ends none.
+        let _ = self.shared.asked.ending();
         let shared = Arc::clone(&self.shared);
-        let _signals =
+        let signals =
             signals::take(move |signal| shared.end_on(signal)).map_err(Refused::of_the_terminal)?;
+        let ended = self.walk_through()?;
+        drop(signals);
+        Ok(match self.shared.asked.ending() {
+            Some(signal @ Ending::Signal(_)) => signal,
+            _ => ended,
+        })
+    }
+
+    fn walk_through(&self) -> Result<Ending, Refused> {
         let mut stage = stage::Stage::take().map_err(Refused::of_the_terminal)?;
         let ended = walk(
             &mut stage.drawing,

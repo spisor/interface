@@ -75,6 +75,19 @@ pub fn put_back() {
     modes.put_back();
 }
 
+/// Puts the terminal back for a program that hangs, perhaps while it writes to the terminal, and gives up when that
+/// does not come to an end.
+#[cfg(unix)]
+pub fn put_back_or_give_up() {
+    const PATIENCE: std::time::Duration = std::time::Duration::from_millis(500);
+    let (done, is_done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        put_back();
+        let _ = done.send(());
+    });
+    let _ = is_done.recv_timeout(PATIENCE);
+}
+
 /// Makes a panic put the terminal back before its message is printed, for a program that is all Rust.
 pub fn put_back_on_panic() {
     let hook = std::panic::take_hook();

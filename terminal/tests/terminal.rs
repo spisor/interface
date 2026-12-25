@@ -154,6 +154,15 @@ unsafe extern "C" fn tell(orchard: *const Orchard) -> u32 {
             std::thread::sleep(Duration::from_secs(3));
             note("told");
         }
+        "stuck" => std::thread::sleep(Duration::from_secs(25)),
+        "id-of-other-bytes" => {
+            let mut row = orchard.described.new_struct("terminal_row");
+            row.set_text("label", "Pump");
+            row.set("id", c"\xff".as_ptr() as usize);
+            let arguments = [("terminal", orchard.terminal.get()), ("row", row.address())];
+            note(format!("row {}", orchard.described.call("row", &arguments)));
+            return OK;
+        }
         "wrong-row" => {
             let status = orchard.row(Some("start"), "Start", "", 99);
             note(format!("row {status}"));
@@ -265,17 +274,22 @@ fn walk_through(orchard: &Orchard) {
             note(format!("changed {}", orchard.only("changed")));
             note(format!("run {:?}", orchard.run()));
         }
+        "leaves-outside" => {
+            note(format!("leave {}", orchard.leave(5)));
+            note(format!("run {:?}", orchard.run()));
+        }
         "leaves-twice" => {
             note(format!("run {:?}", orchard.run()));
             note(format!("run {:?}", orchard.run()));
         }
         _ => note(format!("run {:?}", orchard.run())),
     }
+    if orchard.mode == "closes-inside" {
+        return;
+    }
     let outside = orchard.text("too late", 0);
     note(format!("text outside {outside}"));
-    if orchard.mode != "closes-inside" {
-        orchard.only("close");
-    }
+    orchard.only("close");
     note("closed");
     if orchard.mode == "signal" {
         std::thread::sleep(Duration::from_secs(20));
@@ -292,6 +306,14 @@ fn line<'a>(report: &'a [String], beginning: &str) -> &'a str {
 
 fn assert_put_back(pseudo: &Pseudo) {
     assert!(!pseudo.is_drawn_on(), "the terminal was not put back");
+    let is_there = |part: &str| pseudo.screen().contains(part);
+    assert!(
+        !["\u{250c}", "Orchard", "The pump", "Trees"]
+            .into_iter()
+            .any(is_there),
+        "a page stands in the shell:\n{}",
+        pseudo.screen()
+    );
     assert!(
         pseudo.screen().contains("the shell again"),
         "{}",
@@ -415,6 +437,7 @@ fn a_page_that_says_something_wrong_ends_the_walk_with_why() {
     for (mode, why) in [
         ("wrong-row", "the role 99 is none a text is drawn in"),
         ("answers-7", "the page answered 7 to `tell`"),
+        ("id-of-other-bytes", "is no UTF-8"),
     ] {
         let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
         let (status, report) = pseudo.ended();
@@ -438,6 +461,38 @@ fn a_page_may_neither_run_the_pages_again_nor_lose_them_by_closing_them() {
         line(&report, "run (0"),
         format!("run {:?}", (OK, [LEFT, 0, 0], ""))
     );
+}
+
+#[test]
+fn leave_outside_a_run_ends_none() {
+    let mut pseudo = Pseudo::start(PROGRAM, "leaves-outside", 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["\u{1b}"]);
+    let (_, report) = pseudo.ended();
+    assert_eq!(line(&report, "leave"), "leave 0");
+    assert_eq!(
+        line(&report, "run"),
+        format!("run {:?}", (OK, [LEFT, 0, 0], ""))
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_second_signal_ends_a_program_that_hangs_and_leaves_no_raw_terminal() {
+    let mut pseudo = Pseudo::start(PROGRAM, "stuck", 80, &[]);
+    pseudo.wait_for("Orchard");
+    assert!(pseudo.is_raw());
+    for _ in 0..2 {
+        let sent = std::process::Command::new("kill")
+            .args(["-TERM", &pseudo.process_id().to_string()])
+            .status();
+        assert!(sent.expect("kill runs").success());
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let (status, _) = pseudo.ended();
+    assert!(status.signal().is_some(), "{status:?}");
+    assert!(!pseudo.is_raw(), "the terminal was left raw");
+    assert!(!pseudo.is_drawn_on(), "the terminal was not put back");
 }
 
 #[test]
