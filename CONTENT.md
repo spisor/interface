@@ -1,24 +1,23 @@
 ## What this is
 
-spisor's interface: one Rust program, `spisor-interface`, that draws `runtime`'s `ui` service, in a terminal and in a
-window, from one model. It is an interface item in the catalog like any other, started by `spisor-host ui` with the
-command line every interface item accepts, `ui <runtime library> [<loader>] [--window] [--screen <screen>]`, and it reads every fact
+spisor's interface: one Rust program, `spisor-interface`, that draws `runtime`'s `ui` service in a
+terminal. It is an interface item in the catalog like any other, started by `spisor-host ui` with the
+command line every interface item accepts, `ui <runtime library> [<loader>] [--screen <screen>]`, and it reads every fact
 through `runtime`, which it loads through `weivel-rust` from the path it is given. Running it needs only the binary
 and the `weivel_core` and `weivel_standard` shared libraries beside it.
 
 The `ui` word reads the session C answers for the loader it is given (or spisor-host's own) and draws it in the
-terminal, refusing when its output is no terminal, or with `--window` in a window. For spisor-host itself it shows the
+terminal, refusing when its output is no terminal. For spisor-host itself it shows the
 navigation, a plugin's settings, an action and the Plugins screen.
 
 **A loader's home** is a list of pages, each opened over the one before and left by Esc: Start, Providers, Accounts,
 Models, Settings and Leave, and beneath them each plugin that cannot start, with why and what to do. `--screen` opens on
-`providers`, `accounts`, `models` or `settings`. `src/pages.rs` decides what each page says for both renderers, and names
+`providers`, `accounts`, `models` or `settings`. `src/pages.rs` decides what each page says, and names
 no plugin and no application: the application's name, what its providers provide and where its models are mapped come
 with the session, and what can be done with an account comes from what the plugin's manifest declares of its actions
 (the library's CONTENT.md has the members).
 
-- **Start** ends the interface with exit code 90, on which spisor-host starts the application in the same terminal. A
-  window has none to hand over, so it offers no start.
+- **Start** ends the interface with exit code 90, on which spisor-host starts the application in the same terminal.
 - Each provider that lists its items is asked on a thread of its own when the home opens, after each action and on `r`,
   and one that answers nothing for 20 seconds is stopped and said to be silent, while everything else stays usable. A page
   says only what the provider told: a key it saved is "key saved" and never "works". What a run's answer has as
@@ -64,14 +63,14 @@ Running an action asks `runtime`'s child start for it on a worker thread, with a
 and shows the result or the failure C answers. The user's cancel, a quit and a terminal's signal (SIGHUP, SIGINT,
 SIGQUIT or SIGTERM; a console's Ctrl+C, Ctrl+Break or close) each request it, and the interface ends only once every
 running action was stopped: a POSIX action leads a process group of its own, so the signal never reaches it. The
-component enum is generated at build time from `runtime`'s `ui.h` at the commit `repo.json` pins, and every renderer
+component enum is generated at build time from `runtime`'s `ui.h` at the commit `repo.json` pins, and the drawing
 matches it without a wildcard, so a component C adds fails the build until it is drawn. Every colour comes from one token file, `theme/tokens.json`, through a role, in
 truecolour, the 256 or the 16 colour palette, or none at all when the session C answers says `NO_COLOR` asks for none.
 
 ## What it is not
 
 It decides nothing C can answer and starts no child process but the user's browser, for the address a sign-in names: every decision, every child start and every file it
-shows is `runtime`'s. It reads no manifest and no settings file. It is not the only interface: another renderer
+shows is `runtime`'s. It reads no manifest and no settings file. It is not the only interface: another one
 replaces it by being chosen in spisor-host's settings.
 
 ## Building and testing

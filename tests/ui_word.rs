@@ -10,8 +10,7 @@ use support::{Scratch, core_library, runtime_library, standard_library};
 use weivel_rust::host::{DescribedAnswer, Inputs, Members, Tree, Value};
 use weivel_rust::testing::{DescribedLibraryOptions, described_library};
 
-const USAGE: &str =
-    "usage: spisor-interface ui <runtime library> [<loader>] [--window] [--screen <screen>]";
+const USAGE: &str = "usage: spisor-interface ui <runtime library> [<loader>] [--screen <screen>]";
 const NO_TERMINAL: &str =
     "spisor-interface ui: the terminal interface needs a terminal, and standard output is not one";
 
@@ -156,33 +155,6 @@ fn a_loader_c_does_not_know_exits_1_with_the_session_s_refusal() {
 }
 
 #[test]
-fn the_window_reads_the_session_before_it_opens_and_exits_1_with_its_refusal() {
-    let scratch = Scratch::new("ui-word-window");
-    let home = scratch.0.join("home");
-    std::fs::create_dir_all(&home).expect("the home's base is made");
-    let variables = home_variables(&home);
-    let program = program_in(&scratch.0);
-    let runtime = runtime_library();
-    let output = run(
-        &program,
-        &[
-            "ui",
-            runtime.to_str().unwrap(),
-            "example-app-loader",
-            "--window",
-        ],
-        &variables,
-    );
-    assert_eq!(output.status.code(), Some(1), "{}", standard_error(&output));
-    assert!(
-        standard_error(&output)
-            .starts_with("spisor-interface ui: the host example-app-loader is not registered"),
-        "{}",
-        standard_error(&output)
-    );
-}
-
-#[test]
 fn any_word_but_ui_exits_2_with_the_usage_line() {
     let scratch = Scratch::new("other-words");
     let program = program_in(&scratch.0);
@@ -193,6 +165,7 @@ fn any_word_but_ui_exits_2_with_the_usage_line() {
         vec!["draw", runtime.to_str().unwrap()],
         vec![],
         vec!["ui"],
+        vec!["ui", runtime.to_str().unwrap(), "--window"],
     ] {
         let output = run(&program, &arguments, &[]);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
