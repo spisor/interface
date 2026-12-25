@@ -1,7 +1,9 @@
 //! Builds the native siblings the tests load from the library's own CMake project in Release, so the core and the
 //! standard are the very checkouts runtime links, and gathers them into `build/native`: the core's and the standard's
 //! shared libraries at its root, runtime and runtime-testing each with its declaration beside it in a folder of its
-//! own, and the library's action fixture, the native language host entry a test runs an action through.
+//! own, and the library's action fixture, the native language host entry a test runs an action through. Beside them
+//! stands weivel's own tool for the authors of libraries. It is no part of an install, whose pins are one tested set, so
+//! it is fetched here at a commit of its own.
 
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
 use std::fs;
@@ -68,8 +70,46 @@ const LIBRARIES: [BuiltLibrary; 5] = [
     },
 ];
 
-/// The library's build directory under `build/`, kept short since MSBuild's paths below it are long.
+struct Fetched {
+    address: &'static str,
+    commit: &'static str,
+    /// Below the tool's folder.
+    folder: &'static str,
+}
+
+/// The tool's repository at the first commit that has it, and what it is built with there.
+const TOOL_SOURCES: [Fetched; 3] = [
+    Fetched {
+        address: "https://github.com/weivel/standard.git",
+        commit: "2451490a1be1d004e75ad4f2861d4cb2346758e2",
+        folder: "",
+    },
+    Fetched {
+        address: "https://github.com/weivel/core.git",
+        commit: "d2f6ec1317478ad351ba0f7a87db28819f1e75dd",
+        folder: "siblings/core",
+    },
+    Fetched {
+        address: "https://github.com/libffi/libffi.git",
+        commit: "0051b11c99779f8aa9ea912919c8421dea3e7a24",
+        folder: "siblings/libffi",
+    },
+];
+
+/// The tool that reads what a library says of itself.
+const DESCRIBING: BuiltLibrary = BuiltLibrary {
+    target: "weivel-library",
+    built: Built::Program,
+    file_stem: "weivel-library",
+    built_under: "bin",
+    gathered_under: "",
+    declaration: None,
+};
+
+/// The build directories under `build/`, kept short since MSBuild's paths below them are long.
 const BUILD_NAME: &str = "lib";
+const DESCRIBING_BUILD_NAME: &str = "tool";
+const DESCRIBING_SOURCE_NAME: &str = "tool-source";
 
 /// The library's own siblings, which its project reads from `siblings/library/siblings`.
 const LIBRARY_SIBLINGS: [&str; 4] = ["core", "standard", "c", "naula"];
@@ -172,31 +212,76 @@ fn gather(root: &Path, build_directory: &Path, library: &BuiltLibrary) -> Result
     Ok(())
 }
 
+fn run_git(folder: &Path, arguments: &[&str]) -> Result<String, String> {
+    let ran = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .output()
+        .map_err(|error| format!("git could not be started: {error}"))?;
+    if !ran.status.success() {
+        let said = String::from_utf8_lossy(&ran.stderr);
+        return Err(format!("git {} failed: {said}", arguments.join(" ")));
+    }
+    Ok(String::from_utf8_lossy(&ran.stdout).trim().to_owned())
+}
+
+/// Checks `fetched` out below `into`, where it does not stand at its commit yet.
+fn fetch(into: &Path, fetched: &Fetched) -> Result<(), String> {
+    let folder = into.join(fetched.folder);
+    fs::create_dir_all(&folder)
+        .map_err(|error| format!("{} could not be made: {error}", folder.display()))?;
+    if !folder.join(".git").exists() {
+        run_git(&folder, &["init", "--quiet"])?;
+    }
+    if run_git(&folder, &["rev-parse", "HEAD"]).as_deref() == Ok(fetched.commit) {
+        return Ok(());
+    }
+    let from = ["fetch", "--quiet", "--depth", "1", fetched.address];
+    run_git(&folder, &[&from[..], &[fetched.commit]].concat())?;
+    run_git(&folder, &["checkout", "--quiet", "FETCH_HEAD"]).map(|_| ())
+}
+
+fn build(source: &Path, build_directory: &Path, targets: &[&BuiltLibrary]) -> Result<(), String> {
+    run_cmake(&[
+        "-S".to_owned(),
+        path_text(source),
+        "-B".to_owned(),
+        path_text(build_directory),
+        "-DCMAKE_BUILD_TYPE=Release".to_owned(),
+    ])?;
+    let mut build = vec![
+        "--build".to_owned(),
+        path_text(build_directory),
+        "--config".to_owned(),
+        "Release".to_owned(),
+        "--target".to_owned(),
+    ];
+    build.extend(targets.iter().map(|built| built.target.to_owned()));
+    build.push("--parallel".to_owned());
+    run_cmake(&build)
+}
+
 fn build_everything() -> Result<(), String> {
     let root = repository_root();
     let library = root.join("siblings").join("library");
     require_siblings(&library)?;
     let build_directory = root.join("build").join(BUILD_NAME);
-    run_cmake(&[
-        "-S".to_owned(),
-        path_text(&library),
-        "-B".to_owned(),
-        path_text(&build_directory),
-        "-DCMAKE_BUILD_TYPE=Release".to_owned(),
-    ])?;
-    let mut build = vec![
-        "--build".to_owned(),
-        path_text(&build_directory),
-        "--config".to_owned(),
-        "Release".to_owned(),
-        "--target".to_owned(),
-    ];
-    build.extend(LIBRARIES.iter().map(|built| built.target.to_owned()));
-    build.push("--parallel".to_owned());
-    run_cmake(&build)?;
+    build(
+        &library,
+        &build_directory,
+        &LIBRARIES.iter().collect::<Vec<_>>(),
+    )?;
     LIBRARIES
         .iter()
-        .try_for_each(|built| gather(&root, &build_directory, built))
+        .try_for_each(|built| gather(&root, &build_directory, built))?;
+    let describing = root.join("build").join(DESCRIBING_SOURCE_NAME);
+    TOOL_SOURCES
+        .iter()
+        .try_for_each(|fetched| fetch(&describing, fetched))?;
+    let build_directory = root.join("build").join(DESCRIBING_BUILD_NAME);
+    build(&describing, &build_directory, &[&DESCRIBING])?;
+    gather(&root, &build_directory, &DESCRIBING)
 }
 
 fn main() -> ExitCode {
