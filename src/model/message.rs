@@ -1,4 +1,4 @@
-//! What the user asks of the model, and the long work the model hands its renderer.
+//! What the user asks of the model, and the long work the model hands the terminal.
 
 use super::loader::{Chosen, Page};
 use super::mapping::Target;
@@ -9,7 +9,7 @@ use crate::runtime_client::{InstallRequest, Installed, NavigationEntry, RunActio
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Open(NavigationEntry),
-    /// An edit of one field, its value redacted in Debug output whichever field it is, since a renderer that logs
+    /// An edit of one field, its value redacted in Debug output whichever field it is, since a caller that logs
     /// messages cannot tell a secret field from another.
     Edit {
         field: String,
@@ -78,8 +78,8 @@ pub enum Message {
     Leave,
 }
 
-/// Work too long for a renderer's drawing thread: it runs it elsewhere and answers [`Message::Finished`] for an
-/// action and [`Message::Installed`] for an install; or the running action's cancel, which the renderer requests.
+/// Work too long for the drawing thread: it runs it elsewhere and answers [`Message::Finished`] for an
+/// action and [`Message::Installed`] for an install; or the running action's cancel, which the terminal requests.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     None,

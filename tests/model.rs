@@ -319,7 +319,7 @@ fn a_save_that_c_refuses_part_way_keeps_what_it_saved_before_the_refusal() {
 }
 
 #[test]
-fn run_hands_the_renderer_the_declared_action_and_finished_shows_its_result() {
+fn run_hands_over_the_declared_action_and_finished_shows_its_result() {
     let home = FixtureHome::lay_out("model-action");
     let client = client();
     let mut model = model_in(&home, &client);

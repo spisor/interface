@@ -134,7 +134,7 @@ include!(concat!(env!("OUT_DIR"), "/theme.rs"));
 
 const ROLE_COUNT: usize = Role::ALL.len();
 
-/// The theme a renderer draws with: the scheme it shows, the scale the accent takes, and each role's index of the
+/// The theme the terminal is drawn with: the scheme it shows, the scale the accent takes, and each role's index of the
 /// 256 palette, chosen once since a background's choice measures every text role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {

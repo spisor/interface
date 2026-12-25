@@ -1417,6 +1417,22 @@ fn a_forms_key_field_left_empty_is_asked_for_again() {
 }
 
 #[test]
+fn what_is_typed_into_a_setting_and_not_handed_over_is_forgotten_with_its_page() {
+    let mut home = Home::with_providers("loader-left-typing");
+    home.choose("Settings");
+    home.choose("fixture-plugin");
+    home.choose("Greeting");
+    home.type_text("left unsaved");
+    assert!(home.drawn().contains("left unsaved"));
+    home.send(Message::Back);
+    assert_eq!(home.cursor.editing, None);
+    home.choose("fixture-plugin");
+    let drawn = home.drawn();
+    assert!(!drawn.contains("left unsaved"), "{drawn}");
+    assert!(!drawn.contains("NOT SAVED YET"), "{drawn}");
+}
+
+#[test]
 fn ctrl_c_leaves_from_every_page() {
     let mut home = Home::with_providers("loader-ctrl-c");
     let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);

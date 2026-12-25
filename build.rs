@@ -1,5 +1,5 @@
 //! Generates `Component` from `runtime_ui_component` in the pinned library's `ui.h`, read line by line in the strict
-//! form the library's `ui_component_enum_test` holds that header to, so a component C appends reaches every renderer's
+//! form the library's `ui_component_enum_test` holds that header to, so a component C appends reaches the drawing's
 //! match at the next build and a line of another form fails this build instead of being skipped; and the theme from
 //! `theme/tokens.json`.
 

@@ -1,4 +1,4 @@
-//! The terminal renderer: the model drawn with ratatui on crossterm, driven by key events, long work on a thread of
+//! The terminal: the model drawn with ratatui on crossterm, driven by key events, long work on a thread of
 //! its own.
 
 mod draw;

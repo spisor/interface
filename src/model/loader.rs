@@ -365,7 +365,7 @@ impl Model {
         Some(self.request(&plugin.config.plugin, &action.id, Vec::new()))
     }
 
-    /// Asks every plugin that lists its items to list them, on the renderer's worker: the providers, and a front door
+    /// Asks every plugin that lists its items to list them, on the terminal's worker: the providers, and a front door
     /// that knows how the application's own login stands.
     pub fn list_all(&mut self) -> Command {
         let runs: Vec<RunActionRequest> = self
