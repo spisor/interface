@@ -19,14 +19,14 @@ use crate::paint::Painter;
 use crate::refused::Refused;
 use crate::stage;
 use crate::theme::{ColourDepth, terminal_scheme};
-use crate::walk::Ending;
+use crate::walk::{Ending, Move};
 
 const CONTRACTS: &str = concat!(include_str!("../../library.contracts"), "\0");
 
 unsafe extern "C" fn open(
     _: *mut c_void,
     options: *const table::Options,
-    page: *const table::Page,
+    program: *const table::Program,
     terminal: *mut *mut table::Opened,
     refusal: *mut Refusal,
 ) -> Status {
@@ -39,9 +39,12 @@ unsafe extern "C" fn open(
             terminal.write(null_mut());
             let variable = |name: &str| std::env::var_os(name);
             let options = given::options(options, terminal_scheme(variable))?;
-            let page = sized::read(page)
-                .filter(|page| page.tell.is_some() && page.chosen.is_some())
-                .ok_or(Why::Malformed)?;
+            let program = sized::read(program).ok_or(Why::Malformed)?;
+            if [program.tell, program.left].contains(&None)
+                || [program.chosen, program.filled].contains(&None)
+            {
+                return Err(Why::Malformed);
+            }
             if !stage::is_there() {
                 return Err(Refused::new(stage::NO_TERMINAL, "start it in a terminal").into());
             }
@@ -51,7 +54,7 @@ unsafe extern "C" fn open(
                 depth: ColourDepth::of_terminal(no_color, variable),
             };
             opened::stay_loaded();
-            let opened = Arc::new(Opened::new(options.name, painter, page));
+            let opened = Arc::new(Opened::new(options, painter, program));
             terminal.write(Arc::into_raw(opened).cast_mut().cast());
             Ok(())
         })
@@ -133,6 +136,26 @@ unsafe extern "C" fn leave(_: *mut c_void, terminal: *mut table::Opened, code: u
     }
 }
 
+unsafe extern "C" fn go(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    page: *const c_char,
+) -> Status {
+    unsafe {
+        on_opened("go", terminal, null_mut(), |opened| {
+            opened.send(Move::Go(given::page(page)?))
+        })
+    }
+}
+
+unsafe extern "C" fn back(_: *mut c_void, terminal: *mut table::Opened) -> Status {
+    unsafe {
+        on_opened("back", terminal, null_mut(), |opened| {
+            opened.send(Move::Back)
+        })
+    }
+}
+
 unsafe extern "C" fn title(
     _: *mut c_void,
     terminal: *mut table::Opened,
@@ -162,6 +185,33 @@ unsafe extern "C" fn text(
     }
 }
 
+unsafe extern "C" fn heading(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    heading: *const c_char,
+) -> Status {
+    unsafe {
+        on_opened("heading", terminal, null_mut(), |opened| {
+            opened.say(|sheet| {
+                given::heading(sheet, heading);
+                Ok(())
+            })
+        })
+    }
+}
+
+unsafe extern "C" fn column(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    column: *const table::Column,
+) -> Status {
+    unsafe {
+        on_opened("column", terminal, null_mut(), |opened| {
+            opened.say(|sheet| given::column(sheet, column))
+        })
+    }
+}
+
 unsafe extern "C" fn row(
     _: *mut c_void,
     terminal: *mut table::Opened,
@@ -170,6 +220,69 @@ unsafe extern "C" fn row(
     unsafe {
         on_opened("row", terminal, null_mut(), |opened| {
             opened.say(|sheet| given::row(sheet, row))
+        })
+    }
+}
+
+unsafe extern "C" fn bar(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    bar: *const table::Bar,
+) -> Status {
+    unsafe {
+        on_opened("bar", terminal, null_mut(), |opened| {
+            opened.say(|sheet| given::bar(sheet, bar))
+        })
+    }
+}
+
+unsafe extern "C" fn field(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    field: *const table::Field,
+) -> Status {
+    unsafe {
+        on_opened("field", terminal, null_mut(), |opened| {
+            opened.say(|sheet| given::field(sheet, field))
+        })
+    }
+}
+
+unsafe extern "C" fn tab(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    id: *const c_char,
+    label: *const c_char,
+    is_shown: u32,
+) -> Status {
+    unsafe {
+        on_opened("tab", terminal, null_mut(), |opened| {
+            opened.say(|sheet| given::tab(sheet, id, label, is_shown))
+        })
+    }
+}
+
+unsafe extern "C" fn search(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    label: *const c_char,
+) -> Status {
+    unsafe {
+        on_opened("search", terminal, null_mut(), |opened| {
+            opened.say(|sheet| given::search(sheet, label))
+        })
+    }
+}
+
+unsafe extern "C" fn status(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    status: *const c_char,
+    role: u32,
+) -> Status {
+    unsafe {
+        on_opened("status", terminal, null_mut(), |opened| {
+            opened.say(|sheet| given::status(sheet, status, role))
         })
     }
 }
@@ -183,6 +296,18 @@ unsafe extern "C" fn key(
     unsafe {
         on_opened("key", terminal, null_mut(), |opened| {
             opened.say(|sheet| given::key(sheet, key, label))
+        })
+    }
+}
+
+unsafe extern "C" fn stand(
+    _: *mut c_void,
+    terminal: *mut table::Opened,
+    id: *const c_char,
+) -> Status {
+    unsafe {
+        on_opened("stand", terminal, null_mut(), |opened| {
+            opened.say(|sheet| given::stand(sheet, id))
         })
     }
 }
@@ -205,10 +330,20 @@ static PAGES: Pages = Pages {
     run,
     changed,
     leave,
+    go,
+    back,
     title,
     text,
+    heading,
+    column,
     row,
+    bar,
+    field,
+    tab,
+    search,
+    status,
     key,
+    stand,
     close,
     release_refusal,
 };

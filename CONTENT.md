@@ -69,7 +69,7 @@ truecolour, the 256 or the 16 colour palette, or none at all when the session C 
 
 **The terminal library** is a crate of its own in `terminal/`, and knows nothing of spisor. It draws pages for a program in
 any language, as a shared library whose contract `terminal.pages.0` stands in `terminal/library.contracts`; what each
-operation does is in `terminal/CONTRACT.md`. This program is built from the same crate in Rust: rows, frame, wrapping,
+operation does is in `terminal/CONTRACT.md`. This program is built from the same crate in Rust: rows, frame, wrapping, typing,
 paste, colours by role, signals and putting the terminal back are the library's, while the pages, the model and the
 token file are this program's. The library is built with `--profile smallest-library`, since a panic must end in a refusal
 there and not end the program.

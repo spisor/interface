@@ -1,68 +1,363 @@
 //! A page drawn from what stands on it.
 
 use ratatui::Frame;
-use ratatui::text::Span;
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
 
 use crate::keys::hints;
-use crate::paint::{Around, Content, Lines, Painter, framed, value_width};
-use crate::sheet::{Cursor, Part, Row, Sheet};
+use crate::open::{Draft, Open};
+use crate::paint::{Around, Content, Lines, Painter, UNSELECTED_MARKER, framed, value_width};
+use crate::sheet::{Bar, Choice, Column, Field, Kind, ON, Part, Row, Sheet, Tab};
+use crate::table::Table;
 use crate::theme::Role;
-use crate::wrap::wrapped;
+use crate::typing::{EDITING_CARET, SECRET_MASK};
+use crate::wrap::{cut, width_of, wrapped};
 
-fn row_lines(painter: &Painter, lines: &mut Lines, row: &Row, cursor: &Cursor, width: usize) {
-    let is_selected = row.id.is_some() && row.id == cursor.id;
-    let detail = if row.detail.is_empty() {
-        Vec::new()
-    } else {
-        wrapped(&row.detail, value_width(width))
-    };
-    let values = detail
-        .into_iter()
-        .map(|line| vec![painter.span(line, row.role)])
-        .collect();
-    let label: Span<'static> = painter.span(row.label.clone(), Role::Text);
-    lines.row_with(painter, is_selected, label, values, width);
+/// What stands between a row's texts where the page has no columns.
+const BETWEEN: &str = "   ";
+const BAR_COLUMNS: usize = 20;
+const FULL: &str = "\u{2588}";
+const EMPTY: &str = "\u{2591}";
+const NOTHING_FOUND: &str = "Nothing here has that in it.";
+
+/// The lines of a page while they are put together.
+struct Drawing<'a> {
+    painter: &'a Painter,
+    open: &'a Open,
+    width: usize,
+    lines: Lines,
 }
 
-fn lines_of(painter: &Painter, sheet: &Sheet, cursor: &Cursor, width: usize) -> Lines {
-    let mut lines = Lines {
-        view: cursor.view,
-        ..Lines::default()
+impl Drawing<'_> {
+    fn is_on(&self, id: Option<&str>) -> bool {
+        id.is_some() && self.open.cursor.id.as_deref() == id
+    }
+
+    fn told(&mut self, text: &str, role: Role) {
+        let style = self.painter.style(role, Role::Background);
+        self.lines.told(text, style, self.width);
+    }
+
+    fn row(&mut self, id: Option<&str>, label: &str, values: Vec<Vec<Span<'static>>>) {
+        let is_selected = self.is_on(id);
+        let label = self.painter.span(label, Role::Text);
+        self.lines
+            .row_with(self.painter, is_selected, label, values, self.width);
+    }
+
+    fn tabs(&mut self, tabs: &[Tab]) {
+        let mut spans = vec![Span::raw(UNSELECTED_MARKER)];
+        for tab in tabs {
+            spans.push(if tab.is_shown {
+                let shown = self
+                    .painter
+                    .span(format!("[ {} ]", tab.label), Role::AccentText);
+                shown.style(
+                    self.painter
+                        .style(Role::AccentText, Role::Background)
+                        .add_modifier(Modifier::BOLD),
+                )
+            } else {
+                self.painter
+                    .muted(format!("  {}  ", tab.label), Role::Background)
+            });
+        }
+        self.lines.lines.push(Line::from(spans));
+    }
+
+    fn heading(&mut self, heading: &str) {
+        self.lines.empty();
+        if !heading.is_empty() {
+            let style = self.painter.style(Role::AccentText, Role::Background);
+            self.lines
+                .told(heading, style.add_modifier(Modifier::BOLD), self.width);
+        }
+    }
+
+    fn free_row(&mut self, row: &Row) {
+        let room = value_width(self.width);
+        let is_one_line = row
+            .cells
+            .iter()
+            .map(|cell| width_of(&cell.text) + BETWEEN.len())
+            .sum::<usize>()
+            <= room + BETWEEN.len();
+        let values = if is_one_line {
+            let mut line = Vec::new();
+            for cell in &row.cells {
+                if !line.is_empty() {
+                    line.push(Span::raw(BETWEEN));
+                }
+                line.push(self.painter.span(cell.text.clone(), cell.role));
+            }
+            if line.is_empty() {
+                Vec::new()
+            } else {
+                vec![line]
+            }
+        } else {
+            row.cells
+                .iter()
+                .flat_map(|cell| {
+                    wrapped(&cell.text, room)
+                        .into_iter()
+                        .map(|line| (line, cell.role))
+                })
+                .map(|(line, role)| vec![self.painter.span(line, role)])
+                .collect()
+        };
+        self.row(row.id.as_deref(), &row.label, values);
+    }
+
+    fn table_row(&mut self, table: &Table, row: &Row) {
+        let is_selected = self.is_on(row.id.as_deref());
+        let spans = table
+            .row(row)
+            .into_iter()
+            .map(|(text, role)| self.painter.span(text, role))
+            .collect();
+        self.lines.row(self.painter, is_selected, spans);
+    }
+
+    fn bar(&mut self, bar: &Bar) {
+        let full = bar.thousandths.unwrap_or(0) as usize * BAR_COLUMNS;
+        let full = full.div_ceil(1000).min(BAR_COLUMNS);
+        let share = bar.thousandths.map_or_else(
+            || "    -".to_owned(),
+            |thousandths| format!("{:>4}%", (thousandths + 5) / 10),
+        );
+        let drawn = vec![
+            self.painter.span(FULL.repeat(full), bar.role),
+            self.painter
+                .span(EMPTY.repeat(BAR_COLUMNS - full), Role::TextMuted),
+            self.painter.span(share, Role::Text),
+        ];
+        let room = value_width(self.width);
+        let beside = BAR_COLUMNS + width_of(BETWEEN) + 5;
+        let mut values = vec![drawn];
+        if beside + width_of(&bar.detail) <= room {
+            values[0].push(Span::raw(BETWEEN));
+            values[0].push(self.painter.muted(bar.detail.clone(), Role::Background));
+        } else {
+            values.extend(self.muted_lines(&bar.detail, room));
+        }
+        self.row(None, &bar.label, values);
+    }
+
+    fn muted_lines(&self, text: &str, room: usize) -> Vec<Vec<Span<'static>>> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        wrapped(text, room)
+            .into_iter()
+            .map(|line| vec![self.painter.muted(line, Role::Background)])
+            .collect()
+    }
+
+    fn field(&mut self, field: &Field) {
+        let room = value_width(self.width);
+        let draft = self.open.draft.as_ref();
+        let draft = draft.filter(|draft| draft.editing.key == field.id);
+        let mut values = vec![self.value(field, draft, room)];
+        let typed = draft.and_then(|draft| draft.editing.problem.as_deref());
+        let problem = typed.unwrap_or(&field.problem);
+        if !problem.is_empty() {
+            let lines = wrapped(problem, room).into_iter();
+            values.extend(lines.map(|line| vec![self.painter.span(line, Role::DangerText)]));
+        }
+        values.extend(self.muted_lines(&field.help, room));
+        self.row(Some(&field.id), &field.label, values);
+    }
+
+    fn value(&self, field: &Field, draft: Option<&Draft>, room: usize) -> Vec<Span<'static>> {
+        let value = draft.map_or(&field.value, |draft| &draft.editing.buffer);
+        let plain = |text: String| vec![self.painter.span(text, Role::Text)];
+        match (field.kind, draft) {
+            (Kind::Switch, _) => {
+                let is_on = value == ON;
+                choice_spans(self.painter, [("on", is_on), ("off", !is_on)].into_iter())
+            }
+            (Kind::Choice, _) => choice_values(self.painter, &field.choices, value, room),
+            (Kind::Secret, Some(draft)) if draft.is_changed() => {
+                plain(SECRET_MASK.to_owned() + EDITING_CARET)
+            }
+            (Kind::Secret, draft) => {
+                let held = if field.is_held { SECRET_MASK } else { "" };
+                let caret = draft.map_or("", |_| EDITING_CARET);
+                if held.is_empty() && caret.is_empty() {
+                    return vec![self.painter.muted("-", Role::Background)];
+                }
+                vec![
+                    self.painter.muted(held, Role::Background),
+                    self.painter.span(caret, Role::Text),
+                ]
+            }
+            (_, Some(draft)) => plain(draft.editing.shown(room)),
+            (_, None) if value.is_empty() => vec![self.painter.muted("-", Role::Background)],
+            _ => plain(cut(value, room)),
+        }
+    }
+}
+
+/// Each of a few values with the one taken marked.
+fn choice_spans<'a>(
+    painter: &Painter,
+    choices: impl Iterator<Item = (&'a str, bool)>,
+) -> Vec<Span<'static>> {
+    choices
+        .map(|(label, is_taken)| {
+            if is_taken {
+                painter.span(format!("[{label}] "), Role::Text)
+            } else {
+                painter.muted(format!(" {label}  "), Role::Background)
+            }
+        })
+        .collect()
+}
+
+/// Every choice where there is room for all, else the one taken and which of how many it is.
+fn choice_values(
+    painter: &Painter,
+    choices: &[Choice],
+    value: &str,
+    room: usize,
+) -> Vec<Span<'static>> {
+    let needed: usize = choices.iter().map(|one| width_of(&one.label) + 3).sum();
+    if needed <= room {
+        let all = choices.iter();
+        return choice_spans(
+            painter,
+            all.map(|one| (one.label.as_str(), one.value == value)),
+        );
+    }
+    let place = choices.iter().position(|one| one.value == value);
+    let label = place.map_or("-", |place| &choices[place].label);
+    let count = format!(" {}/{}", place.map_or(0, |place| place + 1), choices.len());
+    let label = cut(label, room.saturating_sub(count.len() + 2));
+    vec![
+        painter.span(format!("[{label}]"), Role::Text),
+        painter.muted(count, Role::Background),
+    ]
+}
+
+/// The rows that stand in the columns beginning at `at`: those up to the next heading or columns.
+fn rows_of(parts: &[Part], at: usize) -> impl Iterator<Item = &Row> {
+    parts[at + 1..]
+        .iter()
+        .take_while(|part| !matches!(part, Part::Heading(_) | Part::Columns(_)))
+        .filter_map(|part| match part {
+            Part::Row(row) => Some(row),
+            _ => None,
+        })
+}
+
+fn lines_of(painter: &Painter, open: &Open, width: usize) -> Lines {
+    let sheet = &open.sheet;
+    let mut drawing = Drawing {
+        painter,
+        open,
+        width,
+        lines: Lines {
+            view: open.cursor.view,
+            ..Lines::default()
+        },
     };
+    if !sheet.tabs.is_empty() {
+        drawing.tabs(&sheet.tabs);
+    }
+    if let Some(search) = &open.search {
+        let caret = if search.is_typed { EDITING_CARET } else { "" };
+        drawing.told(&format!("/ {}{caret}", search.text), Role::AccentText);
+        if sheet.choices().next().is_none() {
+            drawing.told(NOTHING_FOUND, Role::TextMuted);
+        }
+    }
+    parts(&mut drawing, sheet);
+    drawing.lines
+}
+
+fn parts(drawing: &mut Drawing, sheet: &Sheet) {
+    let mut table: Option<Table> = None;
     let mut was_text = None;
-    for part in &sheet.parts {
+    for (at, part) in sheet.parts.iter().enumerate() {
         let is_text = matches!(part, Part::Text { .. });
-        if was_text != Some(is_text) {
-            lines.empty();
+        let brings_its_gap = matches!(part, Part::Heading(_));
+        let is_below_a_heading = at > 0 && matches!(sheet.parts[at - 1], Part::Heading(_));
+        if was_text != Some(is_text) && !brings_its_gap && !is_below_a_heading {
+            drawing.lines.empty();
         }
         was_text = Some(is_text);
         match part {
-            Part::Text { text, role } => {
-                lines.told(text, painter.style(*role, Role::Background), width);
+            Part::Text { text, role } => drawing.told(text, *role),
+            Part::Heading(heading) => {
+                table = None;
+                drawing.heading(heading);
             }
-            Part::Row(row) => row_lines(painter, &mut lines, row, cursor, width),
+            Part::Columns(columns) => {
+                let columns: &[Column] = columns;
+                let new = Table::new(columns, rows_of(&sheet.parts, at), drawing.width);
+                let head = drawing.painter.muted(
+                    format!("{UNSELECTED_MARKER}{}", new.head()),
+                    Role::Background,
+                );
+                drawing.lines.lines.push(Line::from(head));
+                table = Some(new);
+            }
+            Part::Row(row) => match &table {
+                Some(table) => drawing.table_row(table, row),
+                None => drawing.free_row(row),
+            },
+            Part::Bar(bar) => drawing.bar(bar),
+            Part::Field(field) => drawing.field(field),
         }
     }
+}
+
+fn told_lines(painter: &Painter, text: &str, role: Role, width: usize) -> Vec<Line<'static>> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let line = |text| Line::from(vec![Span::raw(UNSELECTED_MARKER), painter.span(text, role)]);
+    wrapped(text, width.saturating_sub(4))
+        .into_iter()
+        .map(line)
+        .collect()
+}
+
+/// What is told of the row the cursor is on and, last and never left out for it, the page's status.
+fn beneath(painter: &Painter, open: &Open, width: usize, limit: usize) -> Vec<Line<'static>> {
+    let about = open.row().map_or("", |row| &row.about);
+    let mut about = told_lines(painter, about, Role::TextMuted, width);
+    let mut status = open.sheet.status.as_ref().map_or_else(Vec::new, |status| {
+        told_lines(painter, &status.text, status.role, width)
+    });
+    if about.is_empty() && status.is_empty() {
+        return Vec::new();
+    }
+    status.truncate(limit);
+    about.truncate((limit - status.len()).saturating_sub(1));
+    let rule = painter.style(Role::Border, Role::Background);
+    let mut lines = vec![Line::styled("\u{2500}".repeat(width), rule)];
+    lines.append(&mut about);
+    lines.append(&mut status);
     lines
 }
 
-/// Draws `sheet` into the whole frame, titled `name` with the page's own title behind it, and tells `cursor` what is
-/// seen of it.
-pub fn draw(frame: &mut Frame, painter: &Painter, name: &str, sheet: &Sheet, cursor: &mut Cursor) {
-    let title = [name, &sheet.title]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+/// Draws the page that is open into the whole frame, titled `path`, and tells its cursor what is seen of it.
+pub fn draw(frame: &mut Frame, painter: &Painter, path: &str, is_first: bool, open: &mut Open) {
     let around = Around {
-        title: &title,
-        beside: &sheet.beside,
-        keys: &hints(sheet),
+        title: path,
+        beside: &open.sheet.beside,
+        keys: &hints(
+            open,
+            is_first,
+            usize::from(frame.area().width).saturating_sub(1),
+        ),
     };
-    let seen = framed(frame, painter, &around, |width, _| Content {
-        lines: lines_of(painter, sheet, cursor, width),
-        beneath: Vec::new(),
+    let seen = framed(frame, painter, &around, |width, limit| Content {
+        lines: lines_of(painter, open, width),
+        beneath: beneath(painter, open, width, limit),
     });
-    cursor.view.top = seen.top;
-    cursor.is_in_sight = seen.is_selected_in_sight;
+    open.cursor.view.top = seen.top;
+    open.cursor.is_in_sight = seen.is_selected_in_sight;
 }

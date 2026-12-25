@@ -9,12 +9,15 @@ compile_error!("a panic must become a refusal, so this library is built with pan
 pub mod contract;
 pub mod draw;
 pub mod keys;
+pub mod open;
 pub mod paint;
 pub mod paste;
 pub mod refused;
 pub mod sheet;
 pub mod signals;
 pub mod stage;
+pub mod table;
 pub mod theme;
+pub mod typing;
 pub mod walk;
 pub mod wrap;

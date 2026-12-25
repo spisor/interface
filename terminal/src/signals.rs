@@ -10,8 +10,13 @@ pub struct Taken {
 /// Calls `then` with a signal that comes, whose job is to end the program in order, on a thread that is not the
 /// program's. A second signal puts the terminal back and ends the program at once. On Windows the console ends the program as soon as `then`
 /// returns.
-pub fn take(then: impl Fn(i32) + Send + Sync + 'static) -> Result<Taken, String> {
-    system::take(Box::new(then)).map(|taken| Taken { _system: taken })
+///
+/// `heard` is called first and before anything else can happen, so that no signal is lost while `then` starts.
+pub fn take(
+    heard: impl Fn(i32) + Send + Sync + 'static,
+    then: impl Fn(i32) + Send + Sync + 'static,
+) -> Result<Taken, String> {
+    system::take(Box::new(heard), Box::new(then)).map(|taken| Taken { _system: taken })
 }
 
 /// Ends the process as the signal's own handling would have, so a parent sees it killed by that signal: on POSIX by the
@@ -139,7 +144,7 @@ mod system {
         }
     }
 
-    fn listen(then: Then) {
+    fn listen(first: Then, then: Then) {
         let then = Arc::new(then);
         let mut was_signalled = false;
         while let Some(signal) = heard().filter(|byte| *byte != GIVEN_BACK) {
@@ -148,12 +153,13 @@ mod system {
                 super::end_after(signal.into());
             }
             was_signalled = true;
+            first(signal.into());
             let then = Arc::clone(&then);
             std::thread::spawn(move || then(signal.into()));
         }
     }
 
-    pub fn take(then: Then) -> Result<Taken, String> {
+    pub fn take(first: Then, then: Then) -> Result<Taken, String> {
         let refused =
             |error: io::Error| format!("the terminal's signals could not be taken: {error}");
         if IS_TAKEN.swap(true, Ordering::AcqRel) {
@@ -164,7 +170,7 @@ mod system {
             listening: None,
         };
         open_the_pipe().map_err(refused)?;
-        taken.listening = Some(std::thread::spawn(move || listen(then)));
+        taken.listening = Some(std::thread::spawn(move || listen(first, then)));
         for signal in SIGNALS {
             if let Some(before) = take_one(signal).map_err(refused)? {
                 taken.before.push((signal, before));
@@ -231,13 +237,16 @@ mod system {
         Ok(())
     }
 
-    pub fn take(new: Then) -> Result<Taken, String> {
+    pub fn take(first: Then, new: Then) -> Result<Taken, String> {
         stand_ready()?;
         let mut then = then();
         if then.is_some() {
             return Err("the console's events are taken already".to_owned());
         }
-        *then = Some(Arc::new(new));
+        *then = Some(Arc::new(Box::new(move |event| {
+            first(event);
+            new(event);
+        })));
         Ok(Taken)
     }
 

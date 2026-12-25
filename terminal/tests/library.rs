@@ -7,9 +7,11 @@ use std::mem::{offset_of, size_of};
 use std::path::Path;
 
 use support::described::{
-    Described, MALFORMED, REFUSED, built_library, crate_folder, layout, weivel_library,
+    Described, MALFORMED, REFUSED, Struct, built_library, crate_folder, layout, weivel_library,
 };
-use terminal_pages::contract::table::{Colour, Ending, Options, Page, Pages, Refusal, Row};
+use terminal_pages::contract::table::{
+    Bar, Cell, Choice, Colour, Column, Ending, Field, Options, Pages, Program, Refusal, Row,
+};
 
 #[test]
 fn the_library_and_what_it_says_of_itself_agree() {
@@ -28,14 +30,21 @@ fn every_member_lies_where_the_text_says() {
             $(ours += &format!("operation {} {} {}\n", $name, stringify!($operation), offset_of!($type, $operation));)*
         };
     }
-    print_struct!(Options, "terminal_options", [size name scheme colours colour_count], []);
+    print_struct!(Options, "terminal_options", [size name page scheme colours colour_count], []);
     print_struct!(Colour, "terminal_colour", [role scheme colour sixteen], []);
     print_struct!(Refusal, "terminal_refusal", [size detail fix storage], []);
     print_struct!(Ending, "terminal_ending", [size reason code signal], []);
-    print_struct!(Row, "terminal_row", [size id label detail role], []);
+    print_struct!(Column, "terminal_column", [size label align cut rank], []);
+    print_struct!(Row, "terminal_row", [size id label cells cell_count about], []);
+    print_struct!(Cell, "terminal_cell", [text role], []);
+    print_struct!(Bar, "terminal_bar", [size label is_known thousandths role detail], []);
+    print_struct!(Field, "terminal_field",
+        [size id label kind value is_held choices choice_count help problem], []);
+    print_struct!(Choice, "terminal_choice", [value label], []);
     print_struct!(Pages, "terminal_pages", [size context],
-        [open run changed leave title text row key close release_refusal]);
-    print_struct!(Page, "terminal_page", [size context], [tell chosen]);
+        [open run changed leave go back title text heading column row bar field tab search status key stand
+         close release_refusal]);
+    print_struct!(Program, "terminal_program", [size context], [tell chosen filled left]);
     let texts: String = layout()
         .lines()
         .filter_map(|line| {
@@ -53,22 +62,31 @@ fn every_member_lies_where_the_text_says() {
     assert_eq!(ours, texts);
 }
 
-unsafe extern "C" fn says_nothing(_: usize) -> u32 {
+unsafe extern "C" fn says_nothing(_: usize, _: usize) -> u32 {
     0
 }
 
-unsafe extern "C" fn hears_nothing(_: usize, _: usize, _: usize) -> u32 {
+unsafe extern "C" fn hears_nothing(_: usize, _: usize, _: usize, _: usize) -> u32 {
     0
+}
+
+fn silent_program(described: &Described) -> Struct<'_> {
+    let mut program = described.new_struct("terminal_program");
+    described.set_function(&mut program, "tell", says_nothing as *const _);
+    described.set_function(&mut program, "chosen", hears_nothing as *const _);
+    described.set_function(&mut program, "filled", hears_nothing as *const _);
+    described.set_function(&mut program, "left", says_nothing as *const _);
+    program
 }
 
 /// `open` under the test's own harness, where standard output is no terminal, or with something wrong.
-fn open(described: &Described, options: usize, page: usize, refusal: usize) -> (u32, usize) {
+fn open(described: &Described, options: usize, program: usize, refusal: usize) -> (u32, usize) {
     let mut terminal = usize::MAX;
     let status = described.call(
         "open",
         &[
             ("options", options),
-            ("page", page),
+            ("program", program),
             ("terminal", &raw mut terminal as usize),
             ("refusal", refusal),
         ],
@@ -82,16 +100,14 @@ fn a_caller_s_struct_is_filled_and_released_only_as_far_as_its_size_says() {
     let mut options = described.new_struct("terminal_options");
     options.set_text("name", "Orchard");
     options.set("scheme", 9);
-    let mut page = described.new_struct("terminal_page");
-    described.set_function(&mut page, "tell", says_nothing as *const _);
-    described.set_function(&mut page, "chosen", hears_nothing as *const _);
+    let mut program = silent_program(&described);
     let first = described.first_shape("terminal_refusal", "storage");
     for size in [first, first + 16] {
         let mut refusal = described.struct_of("terminal_refusal", size);
         let (status, terminal) = open(
             &described,
             options.address(),
-            page.address(),
+            program.address(),
             refusal.address(),
         );
         assert_eq!((status, terminal), (REFUSED, 0));
@@ -102,7 +118,7 @@ fn a_caller_s_struct_is_filled_and_released_only_as_far_as_its_size_says() {
         let again = open(
             &described,
             options.address(),
-            page.address(),
+            program.address(),
             refusal.address(),
         );
         assert_eq!(again.0, MALFORMED, "a refusal still held is left alone");
@@ -119,7 +135,7 @@ fn a_caller_s_struct_is_filled_and_released_only_as_far_as_its_size_says() {
     let (status, _) = open(
         &described,
         options.address(),
-        page.address(),
+        program.address(),
         small.address(),
     );
     assert_eq!(status, MALFORMED);
@@ -131,54 +147,50 @@ fn a_caller_s_struct_is_filled_and_released_only_as_far_as_its_size_says() {
 fn what_is_handed_in_below_its_first_shape_or_without_what_it_needs_is_malformed() {
     let described = Described::load();
     let first = described.first_shape("terminal_options", "colour_count");
-    let mut page = described.new_struct("terminal_page");
-    described.set_function(&mut page, "tell", says_nothing as *const _);
+    let mut program = described.new_struct("terminal_program");
+    described.set_function(&mut program, "tell", says_nothing as *const _);
     let mut small = described.struct_of("terminal_options", first - 8);
     small.set_text("name", "Orchard");
     let mut whole = described.struct_of("terminal_options", first);
     whole.set_text("name", "Orchard");
-    let status = |options: usize, page: usize| open(&described, options, page, 0).0;
-    assert_eq!(status(small.address(), page.address()), MALFORMED);
+    let status = |options: usize, program: usize| open(&described, options, program, 0).0;
+    assert_eq!(status(small.address(), program.address()), MALFORMED);
     assert_eq!(status(whole.address(), 0), MALFORMED);
-    assert_eq!(status(0, page.address()), MALFORMED);
+    assert_eq!(status(0, program.address()), MALFORMED);
     assert_eq!(
-        status(whole.address(), page.address()),
+        status(whole.address(), program.address()),
         MALFORMED,
-        "a page that cannot be told what was chosen"
+        "a program that cannot be told what was chosen"
     );
-    described.set_function(&mut page, "chosen", hears_nothing as *const _);
+    let mut program = silent_program(&described);
     assert_eq!(
-        status(whole.address(), page.address()),
+        status(whole.address(), program.address()),
         REFUSED,
         "no terminal is there under a test"
     );
-    for operation in ["changed", "run", "leave", "title", "text", "row", "key"] {
-        let arguments: &[(&str, usize)] = match operation {
-            "changed" => &[("terminal", 0)],
-            "run" => &[("terminal", 0), ("ending", 0), ("refusal", 0)],
-            "leave" => &[("terminal", 0), ("code", 0)],
-            "title" => &[("terminal", 0), ("title", 0), ("beside", 0)],
-            "text" => &[("terminal", 0), ("text", 0), ("role", 0)],
-            "row" => &[("terminal", 0), ("row", 0)],
-            _ => &[("terminal", 0), ("key", 0), ("label", 0)],
-        };
-        assert_eq!(
-            described.call(operation, arguments),
-            MALFORMED,
-            "{operation}"
-        );
+    for operation in described.not_called() {
+        let nothing: Vec<(String, usize)> = described
+            .parameters(&operation)
+            .iter()
+            .map(|name| (name.clone(), 0))
+            .collect();
+        let nothing: Vec<(&str, usize)> = nothing
+            .iter()
+            .map(|(name, value)| (name.as_str(), *value))
+            .collect();
+        let status = described.call(&operation, &nothing);
+        if !["close", "release_refusal"].contains(&operation.as_str()) {
+            assert_eq!(status, MALFORMED, "{operation}");
+        }
     }
-    described.call("close", &[("terminal", 0)]);
 }
 
 #[test]
 fn a_theme_is_whole_or_refused_saying_what_is_missing() {
     let described = Described::load();
-    let mut page = described.new_struct("terminal_page");
-    described.set_function(&mut page, "tell", says_nothing as *const _);
-    described.set_function(&mut page, "chosen", hears_nothing as *const _);
+    let mut program = silent_program(&described);
     let dark = 2;
-    let mut colours: Vec<[u32; 4]> = (0..11).map(|role| [role, dark, 0x0010_2030, 7]).collect();
+    let mut colours: Vec<[u32; 4]> = (0..9).map(|role| [role, dark, 0x0010_2030, 7]).collect();
     let mut refused_with = |colours: &[[u32; 4]], scheme: usize| {
         let mut options = described.new_struct("terminal_options");
         options.set_text("name", "Orchard");
@@ -189,7 +201,7 @@ fn a_theme_is_whole_or_refused_saying_what_is_missing() {
         let (status, _) = open(
             &described,
             options.address(),
-            page.address(),
+            program.address(),
             refusal.address(),
         );
         assert_eq!(status, REFUSED);

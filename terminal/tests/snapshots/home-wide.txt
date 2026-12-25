@@ -1,0 +1,24 @@
+┌ Orchard 2.1 ────────────────────────────────────── ~/projects/orchard   main ┐
+│                                                                              │
+│  The well                    open until 14 February                          │
+│  Today                       █████████░░░░░░░░░░░  41%   new at 16:20        │
+│  This week                   ███████████████░░░░░  71%                       │
+│                              new on Monday 09:00, 2 min ago                  │
+│  This month                  ░░░░░░░░░░░░░░░░░░░░    -   asking              │
+│                                                                              │
+│› Start                       the pump, at once                               │
+│  Continue                    the last round in this field                    │
+│                                                                              │
+│  Trees                       3 open   1 waits for you                        │
+│  Harvest                     14 baskets   6 crates                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ enter open   s start   ? help   esc leave

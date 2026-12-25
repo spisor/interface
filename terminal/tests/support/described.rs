@@ -1,7 +1,8 @@
 //! The contract bound as a program in any language binds it: every operation, parameter and member found by name, its
 //! place computed by weivel's own tool from the text the library carries. Nothing here knows the library's Rust types.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
@@ -83,6 +84,7 @@ pub struct Described {
     operations: HashMap<(String, String), (usize, Vec<String>)>,
     members: HashMap<(String, String), (usize, String)>,
     sizes: HashMap<String, usize>,
+    called: RefCell<BTreeSet<String>>,
 }
 
 /// A struct of the contract in memory, laid out by its description alone, with guard bytes behind it.
@@ -119,6 +121,7 @@ impl Described {
                 operations: HashMap::new(),
                 members: HashMap::new(),
                 sizes: HashMap::new(),
+                called: RefCell::default(),
             };
             described.read(text);
             described
@@ -169,21 +172,28 @@ impl Described {
         }
     }
 
-    pub fn operation_names(&self) -> Vec<&str> {
-        let mut names: Vec<&str> = self
+    /// The operations of the text that were not called so far.
+    pub fn not_called(&self) -> Vec<String> {
+        let called = self.called.borrow();
+        let mut names: Vec<String> = self
             .operations
             .keys()
-            .filter(|(definition, _)| definition == "terminal_pages")
-            .map(|(_, name)| name.as_str())
+            .filter(|(definition, name)| definition == "terminal_pages" && !called.contains(name))
+            .map(|(_, name)| name.clone())
             .collect();
         names.sort_unstable();
         names
+    }
+
+    pub fn parameters(&self, operation: &str) -> &[String] {
+        &self.operations[&("terminal_pages".to_owned(), operation.to_owned())].1
     }
 
     /// Calls an operation with its arguments by name, handed over in the order the text gives them.
     pub fn call(&self, operation: &str, arguments: &[(&str, usize)]) -> u32 {
         let key = ("terminal_pages".to_owned(), operation.to_owned());
         let (offset, names) = &self.operations[&key];
+        self.called.borrow_mut().insert(operation.to_owned());
         assert_eq!(names.len(), arguments.len(), "arguments of {operation}");
         let given: Vec<usize> = names
             .iter()

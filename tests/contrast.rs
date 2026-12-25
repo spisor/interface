@@ -253,3 +253,34 @@ fn the_preferences_choose_the_scheme_and_the_accent_and_system_follows_the_termi
         themed(Scheme::Dark, None)
     );
 }
+
+/// The one background only the interface draws on, which the library knows nothing of.
+#[test]
+fn every_text_role_reads_on_the_interface_s_own_surface_at_every_depth() {
+    for accent in accents() {
+        for scheme in Scheme::ALL {
+            let theme = themed(scheme, Some(accent));
+            let colour = |found: Option<Color>| match found {
+                Some(Color::Rgb(red, green, blue)) => Rgb::new(red, green, blue),
+                Some(Color::Indexed(index)) => ansi256_colour(index),
+                other => xterm_default(other.expect("a colour")),
+            };
+            for (depth, least) in [
+                (ColourDepth::TrueColour, WCAG_TEXT_CONTRAST),
+                (ColourDepth::Ansi256, WCAG_TEXT_CONTRAST),
+                (ColourDepth::Ansi16, SIXTEEN_COLOUR_CONTRAST),
+            ] {
+                let surface = colour(theme.surface(depth));
+                for text in roles_of(RoleUse::Text) {
+                    let ratio = contrast(colour(theme.terminal_colour(text, depth)), surface);
+                    assert!(
+                        ratio >= least,
+                        "{} {scheme:?} {depth:?}: {ratio:.2}",
+                        text.name()
+                    );
+                }
+            }
+            assert_eq!(theme.surface(ColourDepth::None), None);
+        }
+    }
+}

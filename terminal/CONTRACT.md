@@ -9,68 +9,131 @@ frozen as revision 1 of `terminal.pages`.
 
 ## How it goes
 
-1. `open` takes the program's name, its colours and its first page, and answers what every later call is given.
+1. `open` takes the program's name, the name of its first page, its colours and its table `terminal_program`, and answers
+   what every later call is given.
 2. `run` takes the terminal and draws until the pages end. It blocks, and says why they ended.
-3. The page is a table the program hands in. `tell` is asked what stands on the page and answers by calling `title`,
-   `text`, `row` and `key`. `chosen` is told what the user chose.
-4. `close` gives everything back. The page and what its `context` points at must live until then.
+3. The program's table serves all its pages, each known by a name:
+
+   | The program is | when |
+   |---|---|
+   | asked `tell` | the page is opened, after each of the others, and after `changed`. It answers by calling `title`, `text`, `row` and the other parts |
+   | told `chosen` | the user pressed Enter on a row, or a key the page takes |
+   | told `filled` | the user left a field with another value |
+   | told `left` | the page is open no more |
+
+4. `close` gives everything back. The table and what its `context` points at must live until then.
 
 ## Rules for every call
 
 - **Threads.** `run` is called on the thread that called `open`, and refuses another. Every call into the program comes
   on that thread, inside `run`. `changed` and `leave` may be called from any thread.
-- **`close` comes last.** No other call but `run` may be running when it begins or be made after it, so a program ends its workers
-  first. What `open` answered is gone afterwards.
-- **Who frees.** Everything handed in is copied before the call returns. The only thing answered that is to be released
-  is a refusal, by `release_refusal`.
+- **`close` comes last.** No other call but `run` may be running when it begins or be made after it, so a program ends its
+  workers first. What `open` answered is gone afterwards. Only `release_refusal` may still be called.
+- **Who frees.** Everything handed in is copied before the call returns, and so must the program do with what it is told.
+  The only thing answered that is to be released is a refusal, by `release_refusal`.
 - **Structs that begin with `size`.** The caller sets it to the size it was built with. Only the bytes it covers are read
   or written. One below the first shape is malformed.
-- **Texts** are UTF-8 and end with a NUL. Other bytes are shown as unknown characters, but refused in an `id`, which comes back unchanged. Control characters become spaces,
-  so no text can command the terminal; only `text` keeps its line breaks.
+- **Texts** are UTF-8 and end with a NUL. Other bytes are shown as unknown characters. Control characters become spaces,
+  so no text can command the terminal; `text`, `status` and `about` keep their line breaks. An id, the name of a page and a
+  value come back unchanged, so other bytes are refused there.
 - **Statuses** are weivel's: 0 done, 2 called wrongly, 3 refused, with a refusal where the operation takes one.
-- **A panic** inside becomes status 3. The terminal is put back at once, `run` refuses with what happened, and nothing but
-  `close` does anything afterwards.
+- **A panic** inside becomes status 3. The terminal is put back, `run` refuses with what happened, and nothing but
+  `close` does anything afterwards. The program is not told `left` then.
 - **The way out is `run`'s own.** A program that calls `exit` inside a page, or lets an exception of its own pass through
   the library, leaves the terminal as it is then.
 
-## The operations
+`tell` and the others answer 0. Any other answer ends `run` with a refusal: what went wrong for the user is said on the page.
+**They return at once.** Nothing is drawn while they run. Slow work belongs on a thread of the program's own: the page says
+that it runs, and is told anew after `changed`.
+
+## The pages
 
 | Operation | What it does |
 |---|---|
 | `open` | refuses when standard output is no terminal, or when the theme is not whole |
-| `run` | draws the frame with the program's name first, then asks the page. Afterwards the terminal is as it was, so `run` may be called again |
-| `changed` | has the page asked again. A program calls it when slow work of its own is done |
+| `run` | draws the frame with the program's name first, then asks the first page. Afterwards the terminal is as it was, so `run` may be called again, and begins anew |
+| `changed` | has the page seen asked again |
 | `leave` | ends `run`, which answers the `code` given here. Outside a `run` it does nothing, and a signal goes before it |
-| `title` | what stands behind the program's name, and `beside` at the right edge where there is room |
+| `go` | opens a page over the one seen. One that is open already is returned to, and those over it are left |
+| `back` | leaves the page seen, as Esc does. On the first page that ends `run` |
+| `close` | ends a `run` that is still going on another thread, and returns once the program is called no more. Inside `run` nothing more is told, `left` neither |
+
+- **A name** is any text of the program's own, the empty one too. The library reads nothing in it, so a page for one thing of
+  many has the thing in its name, as `tree/pear`. A program that joins pages of several makers gives each a prefix.
+- `go` and `back` are called inside `tell`, `chosen` or `filled`. They are followed in their order once that returned: a
+  form is left and another page opened by `back`, then `go`. A page whose thing is gone calls `back` in `tell`. Two pages
+  that send the user back and forth end `run` with a refusal that names both.
+- The cursor and what is scrolled stay as they were on the pages below.
+- `left` comes once for each page, also for every open one when `run` ends, by a signal too, the one seen first. It does not
+  come after a panic of the library. A program clears there what it kept of a form, a secret above all.
+
+## The parts of a page
+
+All of them do something only inside `tell`. What is wrong with one is also what `run` refuses with, so a page need not look
+at each answer. The ids of rows, fields and tabs of a page are one set, and none stands twice.
+
+| Operation | What it is |
+|---|---|
+| `title` | the page's own title, and `beside` at the right edge where there is room. The library writes the way to the page: the program's name with the first page's title behind it, or with those of the pages above it |
 | `text` | a paragraph in a role for text, broken between words |
-| `row` | a line with a `label` and a `detail` in a role. With an `id` it can be chosen, and the id is given back; without one it only tells. No two rows share an id |
+| `heading` | a gap and the name of the group that follows, or the gap alone for an empty text. It ends the columns before it |
+| `column` | one column of the rows that follow, the first for their labels. Called once for each, side by side |
+| `row` | a `label` and `cells`. With an `id` it can be chosen; without one it only tells. `about` is told beneath the page while the cursor is on the row, so it is handed in for every row |
+| `bar` | how much of something is full, in `thousandths`, 1000 being all. `is_known` 0 shows a bar whose value is not known yet |
+| `field` | something the user fills in |
+| `tab` | one of two or more views of the page. The Tab key tells `chosen` with the id of the next and the key `tab`, and the program shows that one |
+| `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label and cells, and the program hears nothing of it |
+| `status` | what runs, was done or failed, kept in sight beneath the page |
 | `key` | a key the page takes, and what it does, shown in the last line in the order given |
-| `close` | ends a `run` that is still going on another thread, and returns once the program is called no more. Inside a page it ends the `run` it is in |
+| `stand` | where the cursor stands. It counts when the page is opened and after `chosen` and `filled`; otherwise the cursor is the user's. An id that is not there does nothing |
 
-`title`, `text`, `row` and `key` do something only inside `tell`. What is wrong with them is also what `run` refuses with,
-so a page need not look at each answer. `tell` and `chosen` answer 0. Any other answer ends `run` with a refusal: what
-went wrong for the user is said on the page.
+**Columns.** `align` 1 puts a column at its right edge, for numbers. `cut` 1 cuts a text at its beginning, for a path. Where the
+window is too narrow, wide columns are cut first, then the one with the highest `rank` goes; one with 0 never goes.
 
-**`tell` and `chosen` return at once.** Nothing is drawn while they run. Slow work belongs on a thread of the program's own:
-the page says that it runs, and is told anew after `changed`.
+**A question** is a page with a text and two rows, the harmless one first, since the cursor stands on the first row.
+
+**What a row or field needs that is slow to learn** belongs on a page of its own: the program does not hear the cursor move.
+
+## Fields
+
+| `kind` | `value`, and what `filled` hands over |
+|---|---|
+| `TEXT` | the text |
+| `SECRET` | handed over only. `is_held` shows that the program keeps one, and a `value` handed in is refused |
+| `NUMBER` | the number as it was typed, with a point. What is none stays in its field, and the page is not left by a choice meanwhile |
+| `SWITCH` | `on` or `off`; anything else handed in is off |
+| `CHOICE` | the `value` of one of the `choices`, whose `label` is shown. One of very many is better a page with rows and a search |
+
+- **`filled` comes when a field is left, if its value changed, and always before `chosen`.** The user sends a form by choosing a
+  row, so `chosen` is the sign that nothing more comes. The program keeps the values and hands them in again as `value`.
+- After a refusal of its own the program hands in `problem` with the field. After a `chosen` the cursor goes to the first
+  field with one, unless `stand` says where.
+- What is being typed stays when the page is told anew. Esc drops it, and leaves only then.
+- While the cursor is on a field, `chosen` gets the field's id. Characters go into a field that is typed in, so the page's
+  keys of one character are not heard there.
+- **A secret left empty is unchanged, and nothing is told.** To take a stored secret out, a page offers a `key` or a row for it.
+  The library shows a mask of one length, and wipes its copy once `filled` returned or the page was left.
+- A page has tabs or fields, not both, since the Tab key is for both.
 
 ## Keys
 
 A key is one character that can be seen, or `enter`, `esc`, `tab`, `space`, `delete` or `backspace`. `chosen` gets the row the
-cursor is on, empty where none can be chosen, and the key's name.
+cursor is on, empty where none is in sight, and the key's name.
 
-Enter on a row is always told to the page. Esc leaves, unless the page takes it. Ctrl+C always leaves. Up, Down, Page Up,
-Page Down, Home, End, `j` and `k` move the cursor, unless the page takes the letter. The cursor stays on its row by the id when
-the page changes. A paste does nothing.
+Enter on a row is always told to the program. Esc leaves the page, unless the page takes it. Ctrl+C always ends `run`. Up,
+Down, Page Up, Page Down, Home, End, `j` and `k` move the cursor, unless the page takes the letter; Enter, Tab and Shift+Tab go
+from field to field. The cursor stays on its row by the id when the page changes. A paste goes into a field that is typed
+in, as one line, and nowhere else.
 
-Where no row is left that way, the same keys scroll the page, so a page of text alone is read to its end. While the
-cursor's row is out of sight, a key of the page is told with an empty row, and Enter only brings the row back.
+A page opens at its beginning. Where no row is left in a direction, or the cursor's own is out of sight, the same keys scroll
+the page. Enter then only brings the row back, so nothing unseen is chosen.
 
 ## Colours
 
 A role says what a colour is for. A theme gives each role one colour for each scheme, `colour` as `0xRRGGBB` and `sixteen` as the
 number, 0 to 15, of the terminal's own colour that stands for it where there are no more. A theme is whole or not given:
-with a scheme forced only that one is needed. Without a theme the terminal's own colours are used.
+with a scheme forced only that one is needed. Without a theme the terminal's own colours are used. **A role added later falls
+back to a named older one**, so a theme that was whole stays whole.
 
 `terminal_scheme` 0 follows the terminal. How many colours it shows, and whether the user wants none (`NO_COLOR`), is
 found out here.
@@ -86,3 +149,6 @@ Elsewhere a second signal puts the terminal back and ends the program at once.
 
 - One `run` at a time in a process, since there is one terminal.
 - The library stays loaded once it was opened: the system answers a change of the window's size inside it.
+- The keys in the last line are the page's and cannot depend on the row the cursor is on.
+- The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "on", "off",
+  "This is not a number.", "What you pasted has several lines, and this takes one.", "Nothing here has that in it.".

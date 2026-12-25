@@ -1,18 +1,96 @@
 //! What stands on a page, as its program said it.
 
-use crate::paint::View;
 use crate::theme::Role;
 
-/// One line to choose or, without an `id`, one that only tells.
+/// A text in a role, one of those beside a row's label.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cell {
+    pub text: String,
+    pub role: Role,
+}
+
+/// One line to choose or, without an `id`, one that only tells.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Row {
     /// The program's own word for it, given back when it is chosen; the cursor stays on it when the page changes.
     pub id: Option<String>,
     pub label: String,
-    /// What stands beside the label.
-    pub detail: String,
-    /// The role `detail` is drawn in.
+    pub cells: Vec<Cell>,
+    /// What is told beneath the page while the cursor is on the row.
+    pub about: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    #[default]
+    Start,
+    End,
+}
+
+/// Which end of a text goes where it does not fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cut {
+    #[default]
+    End,
+    Start,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Column {
+    pub label: String,
+    pub align: Align,
+    pub cut: Cut,
+    /// The column with the highest goes first where the window is narrow; one with 0 never goes.
+    pub rank: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bar {
+    pub label: String,
+    /// How much of it is full, of a thousand; none while that is not known.
+    pub thousandths: Option<u32>,
     pub role: Role,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Secret,
+    Number,
+    Switch,
+    Choice,
+}
+
+impl Kind {
+    /// Whether the user types its value.
+    pub fn is_typed(self) -> bool {
+        matches!(self, Kind::Text | Kind::Secret | Kind::Number)
+    }
+}
+
+/// What a switch hands over.
+pub const ON: &str = "on";
+pub const OFF: &str = "off";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub id: String,
+    pub label: String,
+    pub kind: Kind,
+    /// What the program keeps, empty for a secret.
+    pub value: String,
+    /// Whether the program keeps a secret here.
+    pub is_held: bool,
+    pub choices: Vec<Choice>,
+    pub help: String,
+    pub problem: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +100,20 @@ pub enum Part {
         text: String,
         role: Role,
     },
+    /// The name of the group that follows, or only a gap when it is empty. It ends the columns before it.
+    Heading(String),
+    /// The columns the rows behind them stand in, the first of them the rows' label.
+    Columns(Vec<Column>),
     Row(Row),
+    Bar(Bar),
+    Field(Field),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    pub id: String,
+    pub label: String,
+    pub is_shown: bool,
 }
 
 /// A key the page takes, by its name, and what it does.
@@ -37,56 +128,54 @@ pub struct Sheet {
     pub title: String,
     pub beside: String,
     pub parts: Vec<Part>,
+    pub tabs: Vec<Tab>,
+    /// What the user can search for among the rows, none where they cannot.
+    pub search: Option<String>,
+    pub status: Option<Cell>,
     pub keys: Vec<Key>,
-}
-
-/// Where the cursor stands: the row's place among those that can be chosen, its id, and what is seen of the page.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Cursor {
-    pub place: usize,
-    pub id: Option<String>,
-    pub view: View,
-    pub is_in_sight: bool,
+    /// Where the program wants the cursor.
+    pub stand: Option<String>,
 }
 
 impl Sheet {
-    /// The ids of the rows that can be chosen, first to last.
+    /// The ids of what the cursor can stand on, first to last.
     pub fn choices(&self) -> impl Iterator<Item = &str> {
         self.parts.iter().filter_map(|part| match part {
             Part::Row(row) => row.id.as_deref(),
-            Part::Text { .. } => None,
+            Part::Field(field) => Some(field.id.as_str()),
+            _ => None,
         })
     }
-}
 
-impl Cursor {
-    /// Stands on `place` of the sheet, or on the last choice before it.
-    pub fn stand(&mut self, sheet: &Sheet, place: usize) {
-        self.place = place.min(sheet.choices().count().saturating_sub(1));
-        self.id = sheet.choices().nth(self.place).map(str::to_owned);
+    pub fn fields(&self) -> impl Iterator<Item = &Field> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::Field(field) => Some(field),
+            _ => None,
+        })
     }
 
-    /// Stands on `place` with its row in sight.
-    pub fn move_to(&mut self, sheet: &Sheet, place: usize) {
-        self.stand(sheet, place);
-        self.view.is_scrolled = false;
+    pub fn row(&self, id: &str) -> Option<&Row> {
+        self.parts.iter().find_map(|part| match part {
+            Part::Row(row) if row.id.as_deref() == Some(id) => Some(row),
+            _ => None,
+        })
     }
 
-    /// Shows the page from the line `top` on, wherever the cursor stands; drawing keeps it within the page.
-    pub fn scroll_to(&mut self, top: usize) {
-        self.view = View {
-            top,
-            is_scrolled: true,
-        };
+    /// Whether something of the page has the id already.
+    pub fn has(&self, id: &str) -> bool {
+        self.choices().any(|choice| choice == id) || self.tabs.iter().any(|tab| tab.id == id)
     }
 
-    /// Follows its row to where the sheet has it now, and stays at its place when the row is gone.
-    pub fn follow(&mut self, sheet: &Sheet) {
-        let now = self
-            .id
-            .as_deref()
-            .and_then(|id| sheet.choices().position(|choice| choice == id));
-        self.stand(sheet, now.unwrap_or(self.place));
+    /// The page with only those rows that hold `searched` somewhere.
+    pub fn narrowed(&self, searched: &str) -> Sheet {
+        let searched = searched.to_lowercase();
+        let holds = |text: &str| text.to_lowercase().contains(&searched);
+        let mut narrowed = self.clone();
+        narrowed.parts.retain(|part| match part {
+            Part::Row(row) => holds(&row.label) || row.cells.iter().any(|cell| holds(&cell.text)),
+            _ => true,
+        });
+        narrowed
     }
 }
 

@@ -1,29 +1,28 @@
 //! Pages as they are drawn, and what the keys do on them, without a terminal.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::path::Path;
-use std::time::Duration;
+mod support;
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier};
-use terminal_pages::paint::Painter;
-use terminal_pages::refused::Refused;
-use terminal_pages::sheet::{Key, Part, Row, Sheet};
-use terminal_pages::theme::{ColourDepth, Role, Scheme, Theme};
-use terminal_pages::walk::{Asked, Ending, Page, walk};
+use support::told::{Told, assert_snapshot, painter, press};
+use terminal_pages::sheet::{Cell, Key, Part, Row, Sheet};
+use terminal_pages::theme::{ColourDepth, Role};
+use terminal_pages::walk::{Ending, Program};
 
-const WIDE: u16 = 80;
-const NARROW: u16 = 50;
+const WIDE: (u16, u16) = (80, 16);
+const NARROW: (u16, u16) = (50, 16);
 
 fn row(id: Option<&str>, label: &str, detail: &str, role: Role) -> Part {
     Part::Row(Row {
         id: id.map(str::to_owned),
         label: label.to_owned(),
-        detail: detail.to_owned(),
-        role,
+        cells: vec![Cell {
+            text: detail.to_owned(),
+            role,
+        }],
+        about: String::new(),
     })
 }
 
@@ -56,111 +55,15 @@ fn orchard() -> Sheet {
             ),
         ],
         keys: vec![key("enter", "open"), key("s", "start"), key("?", "help")],
+        ..Sheet::default()
     }
-}
-
-/// Pages that say what they are given and write down what was chosen.
-struct Told {
-    sheets: RefCell<VecDeque<Sheet>>,
-    heard: RefCell<Vec<String>>,
-}
-
-impl Told {
-    fn new(sheets: impl IntoIterator<Item = Sheet>) -> Told {
-        Told {
-            sheets: RefCell::new(sheets.into_iter().collect()),
-            heard: RefCell::default(),
-        }
-    }
-}
-
-impl Page for Told {
-    fn tell(&self) -> Result<Sheet, Refused> {
-        let mut sheets = self.sheets.borrow_mut();
-        if sheets.len() > 1 {
-            return Ok(sheets.pop_front().expect("one is there"));
-        }
-        Ok(sheets.front().expect("one is there").clone())
-    }
-
-    fn chosen(&self, row: &str, key: &str) -> Result<(), Refused> {
-        self.heard.borrow_mut().push(format!("{row}:{key}"));
-        Ok(())
-    }
-}
-
-fn painter(depth: ColourDepth) -> Painter {
-    Painter {
-        theme: Theme::of_the_terminal(Scheme::Dark),
-        depth,
-    }
-}
-
-fn press(code: KeyCode) -> Event {
-    Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
-}
-
-/// Walks through `page` while `keys` are pressed, then leaves, and answers the last thing drawn.
-fn walked(page: &Told, width: u16, keys: Vec<Event>, painter: &Painter) -> Terminal<TestBackend> {
-    let mut terminal = Terminal::new(TestBackend::new(width, 16)).expect("a terminal");
-    let asked = Asked::default();
-    let mut keys: VecDeque<Event> = keys.into();
-    // Each key is followed by a pause, as one typed by hand is.
-    let mut is_pause = true;
-    let ending = walk(
-        &mut terminal,
-        &mut |_: Duration| {
-            is_pause = !is_pause;
-            if is_pause {
-                return Ok(None);
-            }
-            let next = keys.pop_front();
-            if next.is_none() {
-                asked.end(Ending::Asked(5));
-            }
-            Ok(next)
-        },
-        painter,
-        "Orchard",
-        page,
-        &asked,
-    );
-    assert_eq!(ending, Ok(Ending::Asked(5)));
-    terminal
-}
-
-fn drawn(terminal: &Terminal<TestBackend>) -> String {
-    let buffer = terminal.backend().buffer();
-    let width = usize::from(buffer.area.width);
-    buffer
-        .content
-        .chunks(width)
-        .map(|line| {
-            let line: String = line.iter().map(|cell| cell.symbol()).collect();
-            line.trim_end().to_owned() + "\n"
-        })
-        .collect()
-}
-
-fn assert_snapshot(name: &str, drawn: &str) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("snapshots")
-        .join(name);
-    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
-        std::fs::write(&path, drawn).expect("the snapshot is written");
-    }
-    let expected = std::fs::read_to_string(&path).unwrap_or_default();
-    assert_eq!(drawn, expected.replace('\r', ""), "{}", path.display());
 }
 
 #[test]
 fn a_page_in_a_wide_and_in_a_narrow_window() {
     let page = Told::new([orchard()]);
-    let painter = painter(ColourDepth::None);
-    for (name, width) in [("page.txt", WIDE), ("page-narrow.txt", NARROW)] {
-        let terminal = walked(&page, width, vec![press(KeyCode::Down)], &painter);
-        assert_snapshot(name, &drawn(&terminal));
+    for (name, size) in [("page.txt", WIDE), ("page-narrow.txt", NARROW)] {
+        assert_snapshot(name, &page.after(size, &[KeyCode::Down]));
     }
 }
 
@@ -181,12 +84,7 @@ fn a_row_is_chosen_with_enter_or_a_key_of_the_page_s_and_what_only_tells_is_pass
         KeyCode::Down,
         KeyCode::Enter,
     ];
-    walked(
-        &page,
-        WIDE,
-        keys.map(press).into(),
-        &painter(ColourDepth::None),
-    );
+    page.after(WIDE, &keys);
     assert_eq!(
         *page.heard.borrow(),
         [
@@ -212,12 +110,7 @@ fn the_cursor_stays_on_its_row_when_the_page_changes() {
         KeyCode::Enter,
         KeyCode::Enter,
     ];
-    walked(
-        &page,
-        WIDE,
-        keys.map(press).into(),
-        &painter(ColourDepth::None),
-    );
+    page.after(WIDE, &keys);
     assert_eq!(
         *page.heard.borrow(),
         ["trees:enter", "trees:enter", "harvest:enter"]
@@ -231,12 +124,7 @@ fn a_page_without_a_row_to_choose_hears_its_own_keys_and_no_enter() {
     told_only.keys.remove(0);
     let page = Told::new([told_only]);
     let keys = [KeyCode::Enter, KeyCode::Down, KeyCode::Char('s')];
-    walked(
-        &page,
-        WIDE,
-        keys.map(press).into(),
-        &painter(ColourDepth::None),
-    );
+    page.after(WIDE, &keys);
     assert_eq!(*page.heard.borrow(), [":s"]);
 }
 
@@ -244,23 +132,7 @@ fn a_page_without_a_row_to_choose_hears_its_own_keys_and_no_enter() {
 fn esc_and_control_c_leave_and_a_page_may_take_esc_for_itself() {
     let ended = |sheet: Sheet, event: Event| {
         let page = Told::new([sheet]);
-        let mut events = VecDeque::from([Some(event), None]);
-        let asked = Asked::default();
-        let mut terminal = Terminal::new(TestBackend::new(WIDE, 16)).expect("a terminal");
-        let ending = walk(
-            &mut terminal,
-            &mut |_: Duration| {
-                let next = events.pop_front();
-                if next.is_none() {
-                    asked.end(Ending::Asked(5));
-                }
-                Ok(next.flatten())
-            },
-            &painter(ColourDepth::None),
-            "Orchard",
-            &page,
-            &asked,
-        );
+        let (_, ending) = page.walk(WIDE, vec![event], &painter(ColourDepth::None));
         (ending, page.heard.into_inner())
     };
     let control_c = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
@@ -282,7 +154,7 @@ fn esc_and_control_c_leave_and_a_page_may_take_esc_for_itself() {
 #[test]
 fn a_page_drawn_without_a_theme_takes_the_terminal_s_own_colours_and_none_without_colour() {
     let page = Told::new([orchard()]);
-    let terminal = walked(&page, WIDE, Vec::new(), &painter(ColourDepth::TrueColour));
+    let (terminal, _) = page.walk(WIDE, Vec::new(), &painter(ColourDepth::TrueColour));
     let cells = &terminal.backend().buffer().content;
     let start = cells
         .iter()
@@ -291,7 +163,7 @@ fn a_page_drawn_without_a_theme_takes_the_terminal_s_own_colours_and_none_withou
     assert!(start.modifier.contains(Modifier::BOLD | Modifier::REVERSED));
     assert!(cells.iter().any(|cell| cell.fg == Color::Yellow));
     assert!(cells.iter().all(|cell| cell.bg == Color::Reset));
-    let terminal = walked(&page, WIDE, Vec::new(), &painter(ColourDepth::None));
+    let (terminal, _) = page.walk(WIDE, Vec::new(), &painter(ColourDepth::None));
     let cells = &terminal.backend().buffer().content;
     assert!(cells.iter().all(|cell| cell.fg == Color::Reset));
 }
@@ -305,8 +177,7 @@ fn long_text(what: &str) -> Part {
 }
 
 fn seen_after(page: &Told, keys: &[KeyCode]) -> String {
-    let keys = keys.iter().copied().map(press).collect();
-    drawn(&walked(page, WIDE, keys, &painter(ColourDepth::None)))
+    page.after(WIDE, keys)
 }
 
 #[test]
@@ -348,21 +219,12 @@ fn text_around_the_rows_is_reached_and_no_row_out_of_sight_is_chosen() {
         keys,
         ..Sheet::default()
     }]);
-    assert!(seen_after(&page, &[]).contains("\u{203a} No"));
-    let top = seen_after(&page, &[KeyCode::Home]);
+    let top = seen_after(&page, &[]);
     assert!(top.contains("before 1.") && !top.contains("No"), "{top}");
-    let end = seen_after(&page, &[KeyCode::End, KeyCode::End]);
+    let end = seen_after(&page, &[KeyCode::Enter, KeyCode::End, KeyCode::End]);
     assert!(end.contains("after 40."), "{end}");
     assert_eq!(*page.heard.borrow(), Vec::<String>::new());
-    let returned = seen_after(
-        &page,
-        &[
-            KeyCode::Home,
-            KeyCode::Char('d'),
-            KeyCode::Enter,
-            KeyCode::Enter,
-        ],
-    );
+    let returned = seen_after(&page, &[KeyCode::Char('d'), KeyCode::Enter, KeyCode::Enter]);
     assert!(returned.contains("\u{203a} No"), "{returned}");
     assert_eq!(*page.heard.borrow(), [":d", "no:enter"]);
 }
@@ -374,12 +236,11 @@ fn every_window_size_draws() {
     for height in 1..=8 {
         for width in [1, 3, 10, 60] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a terminal");
-            let sheet = page.tell().expect("it says what stands on it");
-            let mut cursor = terminal_pages::sheet::Cursor::default();
-            cursor.follow(&sheet);
+            let mut open = terminal_pages::open::Open::new(String::new());
+            open.tell(page.tell("").expect("it says what stands on it"));
             terminal
                 .draw(|frame| {
-                    terminal_pages::draw::draw(frame, &painter, "Orchard", &sheet, &mut cursor);
+                    terminal_pages::draw::draw(frame, &painter, "Orchard", true, &mut open);
                 })
                 .expect("it draws");
         }
