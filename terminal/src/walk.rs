@@ -88,7 +88,7 @@ impl Asked {
         }
     }
 
-    fn is_ending(&self) -> bool {
+    pub fn is_ending(&self) -> bool {
         held(&self.ending).is_some()
     }
 

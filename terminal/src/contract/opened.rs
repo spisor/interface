@@ -6,8 +6,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::Duration;
 
-use ratatui::crossterm::event;
-
 use super::given::Options;
 use super::guard::{OK, Why};
 use super::table;
@@ -42,6 +40,17 @@ impl Shared {
         self.asked.end(Ending::Left);
         *held(&self.is_closed) = true;
         self.closed.notify_all();
+    }
+
+    /// A terminal that is gone is noticed by reading it too, which may be sooner than the signal that says so.
+    fn wait_for_the_hangup(&self) {
+        const SOON: Duration = Duration::from_millis(20);
+        for _ in 0..25 {
+            if self.asked.is_ending() {
+                return;
+            }
+            std::thread::sleep(SOON);
+        }
     }
 
     /// Gives the program its time to end in order, since a console ends it as soon as its event was answered.
@@ -98,10 +107,6 @@ impl Drop for Running<'_> {
         *held(&self.0.is_running) = false;
         self.0.ran.notify_all();
     }
-}
-
-fn next_event(wait: Duration) -> std::io::Result<Option<event::Event>> {
-    event::poll(wait)?.then(event::read).transpose()
 }
 
 impl Opened {
@@ -245,7 +250,7 @@ impl Opened {
         signals::leave_the_keyboard_to_another(false);
         if was_handed_over? {
             // What was typed for the other program is not for the page.
-            drop_the_rest(&mut next_event);
+            drop_the_rest(&mut stage::next_event);
             self.shared.asked.was_drawn_over();
         }
         Ok(())
@@ -292,6 +297,9 @@ impl Opened {
         )
         .map_err(Refused::of_the_terminal)?;
         let ended = self.walk_through();
+        if ended.is_err() && stage::is_gone() {
+            self.shared.wait_for_the_hangup();
+        }
         if let Some(refused) = self.refusal_of_a_broken_one() {
             return Err(refused);
         }
@@ -311,7 +319,7 @@ impl Opened {
         let mut stage = stage::Stage::take().map_err(Refused::of_the_terminal)?;
         let ended = walk(
             &mut stage.drawing,
-            &mut next_event,
+            &mut stage::next_event,
             &self.painter,
             &self.options.name,
             &self.options.page,
@@ -321,7 +329,7 @@ impl Opened {
         if let Some(refused) = self.refusal_of_a_broken_one() {
             return Err(refused);
         }
-        drop_the_rest(&mut next_event);
+        drop_the_rest(&mut stage::next_event);
         ended
     }
 

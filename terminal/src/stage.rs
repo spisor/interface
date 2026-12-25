@@ -1,13 +1,14 @@
 //! The terminal taken for drawing, and put back as it was: once by whoever took it, or at once from any thread when a
 //! signal or a panic comes first.
 
-use std::io::{IsTerminal, Stdout, stdout};
+use std::io::{self, IsTerminal, Stdout, stdout};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::Show;
-use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{
@@ -93,6 +94,76 @@ fn refused(error: std::io::Error) -> String {
 fn enter() -> Result<(), String> {
     enable_raw_mode().map_err(refused)?;
     execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste).map_err(refused)
+}
+
+/// The next thing the user did, none when nothing came within `wait`.
+#[cfg(windows)]
+pub fn next_event(wait: Duration) -> io::Result<Option<Event>> {
+    event::poll(wait)?.then(event::read).transpose()
+}
+
+/// The next thing the user did, none when nothing came within `wait`.
+///
+/// crossterm 0.29 reads a terminal that is gone for ever, so the wait is done here, and it is only let read one that is
+/// there.
+#[cfg(unix)]
+pub fn next_event(wait: Duration) -> io::Result<Option<Event>> {
+    let gone = || io::Error::new(io::ErrorKind::NotConnected, "the terminal is gone");
+    let mut left = wait;
+    if is_gone() {
+        return Err(gone());
+    }
+    if !event::poll(Duration::ZERO)? {
+        match looked_at(wait) {
+            Looked::Gone => return Err(gone()),
+            Looked::Quiet => return Ok(None),
+            Looked::Something => left = Duration::ZERO,
+            Looked::CannotSay => {}
+        }
+    }
+    event::poll(left)?.then(event::read).transpose()
+}
+
+#[cfg(unix)]
+enum Looked {
+    Something,
+    Quiet,
+    Gone,
+    /// macOS answers nothing of a terminal that was opened by its general name.
+    CannotSay,
+}
+
+#[cfg(unix)]
+fn looked_at(wait: Duration) -> Looked {
+    let looked = on_the_terminal(|terminal| {
+        let mut asked = libc::pollfd {
+            fd: terminal,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let wait = libc::c_int::try_from(wait.as_millis()).unwrap_or(libc::c_int::MAX);
+        // SAFETY: one descriptor is asked about, which is open.
+        let count = unsafe { libc::poll(&raw mut asked, 1, wait) };
+        match asked.revents {
+            _ if count <= 0 => Looked::Quiet,
+            what if what & libc::POLLNVAL != 0 => Looked::CannotSay,
+            what if what & (libc::POLLHUP | libc::POLLERR) != 0 => Looked::Gone,
+            _ => Looked::Something,
+        }
+    });
+    looked.unwrap_or(Looked::Gone)
+}
+
+/// Whether the window was closed.
+#[cfg(unix)]
+pub fn is_gone() -> bool {
+    matches!(looked_at(Duration::ZERO), Looked::Gone)
+}
+
+/// Whether the window was closed, which a console tells by its event alone.
+#[cfg(windows)]
+pub fn is_gone() -> bool {
+    false
 }
 
 /// Puts the terminal back for another program, until [`take_back`].
