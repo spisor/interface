@@ -3,11 +3,19 @@ name = "terminal-pages"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Pages in a terminal: drawing, colours, paste, signals and putting the terminal back."
+description = "Pages in a terminal for a program in any language: it says what stands on a page, and this draws it and hears the keys."
 publish = false
 
 [lib]
 name = "terminal_pages"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["contract"]
+# What a program in another language calls. A program in Rust that draws with the crate has no use for it.
+contract = []
+# Lets a test force a panic inside a named operation; no shipped build has it.
+faults = []
 
 [dependencies]
 ratatui.workspace = true
@@ -17,4 +25,10 @@ signal-hook.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+terminal-pages = { path = ".", features = ["faults"] }
+libloading = "=0.8.9"
+portable-pty = "=0.9.0"
+vt100 = "=0.18.1"

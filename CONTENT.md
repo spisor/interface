@@ -67,6 +67,13 @@ component enum is generated at build time from `runtime`'s `ui.h` at the commit 
 matches it without a wildcard, so a component C adds fails the build until it is drawn. Every colour comes from one token file, `theme/tokens.json`, through a role, in
 truecolour, the 256 or the 16 colour palette, or none at all when the session C answers says `NO_COLOR` asks for none.
 
+**The terminal library** is a crate of its own in `terminal/`, and knows nothing of spisor. It draws pages for a program in
+any language, as a shared library whose contract `terminal.pages.0` stands in `terminal/library.contracts`; what each
+operation does is in `terminal/CONTRACT.md`. This program is built from the same crate in Rust: rows, frame, wrapping,
+paste, colours by role, signals and putting the terminal back are the library's, while the pages, the model and the
+token file are this program's. The library is built with `--profile smallest-library`, since a panic must end in a refusal
+there and not end the program.
+
 ## What it is not
 
 It decides nothing C can answer and starts no child process but the user's browser, for the address a sign-in names: every decision, every child start and every file it
@@ -83,5 +90,7 @@ them out there, and locally each is a clone of, or a link to, a checkout at the 
 the library's `cmake/check_install_pins.cmake` over these pins, the one check every install answers to.
 
 With `CARGO_TARGET_DIR=build/cargo`, `cargo run -p native` builds the library's `runtime`, `runtime-testing` and action
-fixture and the core and standard they link, in Release, into `build/native`, and `cargo test --workspace --locked` then runs every
-test. `cargo test --profile smallest --test size` prints the size of the binary an interface item ships.
+fixture and the core and standard they link, in Release, into `build/native`, beside weivel's tool for the authors of
+libraries, which it fetches at the commit it names, and `cargo test --workspace --locked` then runs every
+test. `cargo test --profile smallest --test size` prints the size of the binary an interface item ships and of the terminal
+library. Its tests run the finished library in a pseudo terminal, called through what it says of itself.

@@ -1,0 +1,16 @@
+┌ Orchard 2.1 ────────────────────────────────────── ~/projects/orchard   main ┐
+│                                                                              │
+│  Water for the trees until 14 February. The pump was looked at two minutes   │
+│  ago and runs.                                                               │
+│                                                                              │
+│  Start                       the pump, at once                               │
+│› Trees                       3 open, 1 waits for you                         │
+│  Water                       low                                             │
+│  Harvest                     14 baskets, one of them with an error that      │
+│                              takes more than one line to be told whole       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ enter open   s start   ? help   esc leave

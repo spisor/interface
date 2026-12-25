@@ -1,8 +1,20 @@
-//! Pages in a terminal: drawing, colours, paste, signals and putting the terminal back. It knows no program that uses it.
+//! Pages in a terminal for a program in any language. The program says what stands on a page and is told what was
+//! chosen; drawing, keys, colours, signals and putting the terminal back are done here. It knows no program that uses
+//! it. `library.contracts` is what a program in another language calls; `CONTRACT.md` says what each part does.
 
+#[cfg(all(feature = "contract", panic = "abort"))]
+compile_error!("a panic must become a refusal, so this library is built with panic = \"unwind\"");
+
+#[cfg(feature = "contract")]
+pub mod contract;
+pub mod draw;
+pub mod keys;
 pub mod paint;
 pub mod paste;
+pub mod refused;
+pub mod sheet;
 pub mod signals;
 pub mod stage;
 pub mod theme;
+pub mod walk;
 pub mod wrap;
