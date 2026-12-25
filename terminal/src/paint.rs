@@ -84,12 +84,13 @@ pub struct View {
 }
 
 impl View {
-    /// The first line shown of `count` in `height`, with the selected one in sight unless the user scrolled.
-    fn first(self, selected: Option<usize>, count: usize, height: usize) -> usize {
+    /// The first line shown of `count` in `height`, with the selected ones from `line` to `last` in sight unless the user
+    /// scrolled, the first of them where not all have room.
+    fn first(self, selected: Option<(usize, usize)>, count: usize, height: usize) -> usize {
         let top = match selected {
-            Some(line) if !self.is_scrolled => self
+            Some((line, last)) if !self.is_scrolled => self
                 .top
-                .clamp((line + 1).saturating_sub(height.max(1)), line),
+                .clamp((last + 1).saturating_sub(height.max(1)).min(line), line),
             _ => self.top,
         };
         top.min(count.saturating_sub(height))
@@ -108,6 +109,8 @@ pub struct Seen {
 pub struct Lines {
     pub lines: Vec<Line<'static>>,
     pub selected: Option<usize>,
+    /// The last line of that row, where all of it is kept in sight; else its first alone is.
+    pub selected_to: Option<usize>,
     pub view: View,
 }
 
@@ -267,9 +270,10 @@ pub fn framed(
 
 fn draw_lines(frame: &mut Frame, painter: &Painter, content: Lines, area: Rect) -> Seen {
     let height = usize::from(area.height);
-    let first = content
-        .view
-        .first(content.selected, content.lines.len(), height);
+    let selected = content
+        .selected
+        .map(|line| (line, content.selected_to.unwrap_or(line)));
+    let first = content.view.first(selected, content.lines.len(), height);
     let shown: Vec<Line<'static>> = content.lines.into_iter().skip(first).collect();
     frame.render_widget(Paragraph::new(shown), area);
     let selected = content

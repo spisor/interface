@@ -16,11 +16,12 @@ const ESCAPE: &str = "esc";
 const BETWEEN: &str = "   ";
 pub const TAB: &str = "tab";
 pub const SEARCH: char = '/';
+const SPACE: &str = "space";
 const NAMED: [(&str, KeyCode); 6] = [
     (ENTER, KeyCode::Enter),
     (ESCAPE, KeyCode::Esc),
     (TAB, KeyCode::Tab),
-    ("space", KeyCode::Char(' ')),
+    (SPACE, KeyCode::Char(' ')),
     ("delete", KeyCode::Delete),
     ("backspace", KeyCode::Backspace),
 ];
@@ -106,7 +107,9 @@ fn is_searched(key: &KeyEvent, open: &mut Open) -> bool {
         }),
         KeyCode::Enter if is_typed => open.search_for(|search| search.is_typed = false),
         KeyCode::Esc if open.search.is_some() => open.stop_searching(),
-        _ => return false,
+        // The rows found are gone through while the search is typed, and nothing else happens to them.
+        KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => return false,
+        _ => return is_typed,
     }
     true
 }
@@ -122,12 +125,17 @@ fn is_edited(key: &KeyEvent, open: &mut Open) -> bool {
             KeyCode::Left => open.turn(false),
             _ => return false,
         }
+        open.cursor.view.is_scrolled = false;
         return true;
     }
     let Some(editing) = open.draft.as_mut().map(|draft| &mut draft.editing) else {
         return false;
     };
-    change_text(key, editing, kind == Kind::Secret)
+    let is_changed = change_text(key, editing, kind == Kind::Secret);
+    if is_changed {
+        open.cursor.view.is_scrolled = false;
+    }
+    is_changed
 }
 
 /// Changes a text being typed, or where its caret stands. Nobody sees the caret in a hidden one, so it stays behind the
@@ -235,13 +243,31 @@ fn moved(code: KeyCode, open: &mut Open) -> Option<Filled> {
     filled
 }
 
+/// Whether the page hears the key while the cursor is on a field of `kind`, which keeps some for itself.
+fn is_heard(name: &str, kind: Option<Kind>) -> bool {
+    let is_a_character = name.chars().count() == 1;
+    match kind {
+        None => true,
+        Some(_) if [ENTER, TAB, SPACE].contains(&name) => false,
+        Some(kind) if kind.is_typed() => {
+            !is_a_character && !["delete", "backspace"].contains(&name)
+        }
+        Some(_) => true,
+    }
+}
+
 /// The keys the page takes and those it has not named itself, as its last line shows them in `width` columns. The way out
 /// stays in sight however many there are.
 pub fn hints(open: &Open, is_first: bool, width: usize) -> String {
     let sheet = &open.sheet;
+    let kind = open.field().map(|field| field.kind);
+    let change = kind
+        .filter(|kind| !kind.is_typed())
+        .map(|_| format!("{SPACE} change"));
     let own = sheet
         .keys
         .iter()
+        .filter(|key| is_heard(&key.name, kind))
         .map(|key| format!("{} {}", key.name, key.label));
     let tab = next_tab(sheet, true).and_then(|_| {
         let shown = sheet.tabs.iter().position(|tab| tab.is_shown)?;
@@ -261,7 +287,9 @@ pub fn hints(open: &Open, is_first: bool, width: usize) -> String {
     } else {
         Some("esc back")
     };
-    let keys = own
+    let keys = change
+        .into_iter()
+        .chain(own)
         .chain(tab)
         .chain(search)
         .collect::<Vec<_>>()

@@ -15,6 +15,7 @@ use crate::paint::Painter;
 use crate::paste::{Arrivals, Arrived, Source};
 use crate::refused::Refused;
 use crate::sheet::Sheet;
+use crate::typing::wipe;
 
 /// How long nothing may happen before what another thread asked for is looked at.
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
@@ -143,6 +144,7 @@ impl Walk<'_> {
     }
 
     fn go(&mut self, name: String) -> Result<(), Refused> {
+        self.seen().is_the_users();
         if let Some(place) = self.open.iter().position(|open| open.name == name) {
             while self.open.len() > place + 1 {
                 self.leave()?;
@@ -168,6 +170,7 @@ impl Walk<'_> {
             if !is_open {
                 return Ok(false);
             }
+            self.seen().was_told(false);
             self.moves += 1;
             if self.moves > MOST_MOVES {
                 let to = &self.seen().name;
@@ -230,19 +233,28 @@ impl Walk<'_> {
             if let Some(ending) = self.asked.ending() {
                 return Ok(ending);
             }
+            // A page is seen to be there before it is asked for the first time. Later it is asked first, or what the
+            // user changed would be seen as it was once more. A key is looked for between two tellings, or a page that
+            // always changes would never hear one.
+            if !was_told
+                && self.seen().was_drawn
+                && self.asked.changed.swap(false, Ordering::AcqRel)
+            {
+                if !self.tell()? {
+                    return Ok(Ending::Left);
+                }
+                was_told = true;
+                continue;
+            }
             let (path, is_first) = (self.path(), self.open.len() == 1);
             let seen = self.seen();
+            let is_new = !std::mem::replace(&mut seen.was_drawn, true);
             terminal
                 .draw(|frame| draw(frame, painter, &path, is_first, seen))
                 .map_err(|error| {
                     Refused::of_the_terminal(format!("the terminal could not be drawn: {error}"))
                 })?;
-            // A key is looked for between two tellings, or a page that always changes would never hear one.
-            if !was_told && self.asked.changed.swap(false, Ordering::AcqRel) {
-                if !self.tell()? {
-                    return Ok(Ending::Left);
-                }
-                was_told = true;
+            if is_new && !was_told {
                 continue;
             }
             was_told = false;
@@ -258,12 +270,17 @@ impl Walk<'_> {
             })?;
             match arrived {
                 Some(Arrived::Key(key)) => {
+                    self.seen().is_the_users();
                     let (filled, outcome) = handle(&key, self.seen());
                     if !self.hand_over(filled, outcome)? {
                         return Ok(Ending::Left);
                     }
                 }
-                Some(Arrived::Paste(text)) => self.seen().paste(&text),
+                Some(Arrived::Paste(mut text)) => {
+                    self.seen().is_the_users();
+                    self.seen().paste(&text);
+                    wipe(&mut text);
+                }
                 Some(Arrived::Other) | None => {}
             }
         }
