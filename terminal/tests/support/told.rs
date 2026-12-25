@@ -9,6 +9,7 @@ use std::time::Duration;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use terminal_pages::canvas::{Canvas, Put};
 use terminal_pages::paint::Painter;
 use terminal_pages::refused::Refused;
 use terminal_pages::sheet::Sheet;
@@ -24,6 +25,10 @@ pub struct Told {
     pub heard: RefCell<Vec<String>>,
     pub left: RefCell<Vec<String>>,
     then: Then,
+    /// What the program draws into its areas.
+    drawing: RefCell<Vec<Put>>,
+    /// Each area it was asked to draw, with its size.
+    pub drew: RefCell<Vec<String>>,
     asked: Asked,
 }
 
@@ -35,6 +40,8 @@ impl Told {
             heard: RefCell::default(),
             left: RefCell::default(),
             then: Box::new(|_, _| {}),
+            drawing: RefCell::default(),
+            drew: RefCell::default(),
             asked: Asked::default(),
         }
         .with("", sheets)
@@ -51,6 +58,11 @@ impl Told {
             then: Box::new(then),
             ..self
         }
+    }
+
+    pub fn drawing(self, drawing: Vec<Put>) -> Told {
+        self.drawing.replace(drawing);
+        self
     }
 
     pub fn say(&self, page: &str, sheet: Sheet) {
@@ -129,6 +141,15 @@ impl Program for Told {
 
     fn filled(&self, page: &str, field: &str, value: &str) -> Result<(), Refused> {
         self.hear(page, format!("{field}={value}"));
+        Ok(())
+    }
+
+    fn draw(&self, _: &str, area: &str, canvas: &mut Canvas) -> Result<(), Refused> {
+        let size = format!("{area} {}x{}", canvas.columns(), canvas.lines());
+        self.drew.borrow_mut().push(size);
+        for put in self.drawing.borrow().iter() {
+            canvas.put(put.clone());
+        }
         Ok(())
     }
 

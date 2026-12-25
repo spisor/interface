@@ -93,6 +93,13 @@ pub struct Field {
     pub problem: String,
 }
 
+/// Lines of the page the program draws itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Area {
+    pub id: String,
+    pub lines: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
     /// A text broken between words, its own line breaks kept.
@@ -107,6 +114,7 @@ pub enum Part {
     Row(Row),
     Bar(Bar),
     Field(Field),
+    Area(Area),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,9 +169,18 @@ impl Sheet {
         })
     }
 
+    pub fn areas(&self) -> impl Iterator<Item = &Area> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::Area(area) => Some(area),
+            _ => None,
+        })
+    }
+
     /// Whether something of the page has the id already.
     pub fn has(&self, id: &str) -> bool {
-        self.choices().any(|choice| choice == id) || self.tabs.iter().any(|tab| tab.id == id)
+        self.choices().any(|choice| choice == id)
+            || self.areas().any(|area| area.id == id)
+            || self.tabs.iter().any(|tab| tab.id == id)
     }
 
     /// The page with only those rows that hold `searched` somewhere.

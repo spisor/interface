@@ -11,6 +11,7 @@ use support::described::{Described, OK, REFUSED, Struct};
 use support::pseudo::{MODE, Pseudo, note};
 
 const PROGRAM: &str = "the_program_in_the_terminal";
+const OTHER: &str = "another_program";
 const DOWN: &str = "\u{1b}[B";
 const LEFT: usize = 1;
 const ASKED: usize = 2;
@@ -152,6 +153,32 @@ impl Orchard {
             self.status("The ladder is on its way."),
             self.key("n", "new"),
         ]
+    }
+
+    /// Hands the terminal to this very test binary in another mode, and waits for its end.
+    fn run_another(&self) -> u32 {
+        let status = self.only("hand_over");
+        let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([OTHER, "--exact", "--nocapture", "--test-threads=1"])
+            .env(MODE, format!("other-{}", self.mode))
+            .spawn()
+            .expect("the other program starts");
+        if self.mode == "hands-over-to-one-that-is-killed" {
+            while !support::pseudo::noted().contains("other is raw") {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            other.kill().expect("it is killed");
+        }
+        let ended = other.wait().expect("it ends");
+        note(format!("the other ended well: {}", ended.success()));
+        status
+    }
+
+    fn say_the_map(&self) -> Vec<u32> {
+        let mut area = self.described.new_struct("terminal_area");
+        area.set_text("id", "map");
+        area.set("lines", 3);
+        vec![self.given("area", &mut area)]
     }
 
     fn say_the_form(&self) -> Vec<u32> {
@@ -305,6 +332,7 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
         "home" => orchard.say_the_home(),
         "trees" => orchard.say_the_table(),
         "form" => orchard.say_the_form(),
+        "map" => orchard.say_the_map(),
         other => panic!("no page is called {other}"),
     };
     if said.iter().any(|status| *status != OK) {
@@ -322,6 +350,7 @@ unsafe extern "C" fn chosen(
     let (orchard, [page, row, key]) = unsafe { (&*orchard, texts([page, row, key])) };
     note(format!("chosen {page} {row} {key}"));
     let status = match (page, row, key) {
+        (_, _, "s") if orchard.mode.starts_with("hands-over") => orchard.run_another(),
         (_, _, "s") => orchard.leave(7),
         ("home", "trees", "enter") => orchard.one_text("go", "page", "trees"),
         ("trees", _, "n") => orchard.one_text("go", "page", "form"),
@@ -345,11 +374,88 @@ unsafe extern "C" fn filled(
     OK
 }
 
+unsafe extern "C" fn draw(
+    orchard: *const Orchard,
+    page: *const c_char,
+    area: *const c_char,
+    columns: u32,
+    lines: u32,
+) -> u32 {
+    let (orchard, [page, area]) = unsafe { (&*orchard, texts([page, area])) };
+    let mut put = orchard.described.new_struct("terminal_put");
+    put.set("column", 2);
+    put.set("line", 1);
+    put.set_text("text", "a tree");
+    put.set("background", 6);
+    note(format!(
+        "draws {page} {area} {columns}x{lines}: {}",
+        orchard.given("put", &mut put)
+    ));
+    OK
+}
+
 unsafe extern "C" fn left(orchard: *const Orchard, page: *const c_char) -> u32 {
     let (orchard, [page]) = unsafe { (&*orchard, texts([page])) };
     let status = orchard.only("back");
     note(format!("left {page}, and back answers {status}"));
     OK
+}
+
+/// Keys told as text and an output that takes no commands, as a console keeps them after a program that set them.
+#[cfg(windows)]
+fn take_more_than_is_given_back() {
+    use windows_sys::Win32::System::Console::{
+        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, GetStdHandle, STD_INPUT_HANDLE,
+        STD_OUTPUT_HANDLE, SetConsoleMode,
+    };
+    // SAFETY: both take a handle of this process and a number.
+    unsafe {
+        SetConsoleMode(
+            GetStdHandle(STD_INPUT_HANDLE),
+            ENABLE_VIRTUAL_TERMINAL_INPUT,
+        );
+        SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), ENABLE_PROCESSED_OUTPUT);
+    }
+}
+
+/// The foreground, as a program with jobs of its own takes it.
+#[cfg(unix)]
+fn take_more_than_is_given_back() {
+    // SAFETY: they take numbers, and the signal is only ignored.
+    unsafe {
+        libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+        assert_eq!(libc::setpgid(0, 0), 0);
+        assert_eq!(libc::tcsetpgrp(libc::STDIN_FILENO, libc::getpid()), 0);
+    }
+}
+
+/// Not a test of its own: a program that takes the terminal for itself and leaves it as no program should.
+#[test]
+fn another_program() {
+    let Some(mode) = std::env::var(MODE).ok().and_then(|mode| {
+        mode.strip_prefix("other-hands-over-to-one-that-")
+            .map(str::to_owned)
+    }) else {
+        return;
+    };
+    println!("the other program");
+    if mode == "is-interrupted" {
+        note("other waits");
+        std::thread::sleep(Duration::from_secs(20));
+        note("nobody interrupted it");
+        return;
+    }
+    ratatui::crossterm::terminal::enable_raw_mode().expect("it is raw");
+    print!(
+        "\u{1b}[?1049h\u{1b}[?25l\u{1b}[?1000h\u{1b}[?1006h\u{1b}[5;10r\u{1b}[31mthe other program is drawn"
+    );
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    take_more_than_is_given_back();
+    note("other is raw");
+    if mode == "is-killed" {
+        std::thread::sleep(Duration::from_secs(20));
+    }
+    std::process::exit(0);
 }
 
 /// Not a test of its own: the program the tests below start in a pseudo terminal.
@@ -378,16 +484,47 @@ fn the_program_in_the_terminal() {
     orchard
         .described
         .set_function(&mut program, "left", left as *const _);
+    orchard
+        .described
+        .set_function(&mut program, "draw", draw as *const _);
+    #[cfg(windows)]
+    {
+        hear_control_c();
+        note(format!("modes before {:?}", console_modes()));
+    }
     let (status, detail) = orchard.open(&mut program);
     note(format!("open {status} {detail}"));
     if status == OK {
         walk_through(&orchard);
     }
+    #[cfg(windows)]
+    note(format!("modes after {:?}", console_modes()));
     drop(program);
     note(format!("never called {:?}", orchard.described.not_called()));
     orchard.described.unload();
     println!("the shell again");
     std::thread::sleep(Duration::from_millis(300));
+}
+
+/// A program started by one that ignores Ctrl+C ignores it too, as whoever runs the tests may do.
+#[cfg(windows)]
+fn hear_control_c() {
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+    // SAFETY: without a routine it only changes whether the key is heard.
+    unsafe { SetConsoleCtrlHandler(None, 0) };
+}
+
+#[cfg(windows)]
+fn console_modes() -> [u32; 2] {
+    use windows_sys::Win32::System::Console::{
+        GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE].map(|which| {
+        let mut mode = 0;
+        // SAFETY: the mode is written into the local.
+        unsafe { GetConsoleMode(GetStdHandle(which), &raw mut mode) };
+        mode
+    })
 }
 
 /// Ctrl+Break, as the console tells every program in it.
@@ -507,7 +644,9 @@ fn every_operation_does_what_the_text_says() {
     pseudo.press(&["s"]);
     pseudo.wait_for("\u{203a} Start");
     pseudo.press(&["\u{1b}"]);
-    let (status, report) = pseudo.ended();
+    let (status, all) = pseudo.ended();
+    let mut report = all.clone();
+    report.retain(|line| !line.starts_with("modes") && !line.starts_with("never"));
     assert!(status.success(), "{status:?} {report:?}");
     assert_eq!(
         report,
@@ -528,10 +667,78 @@ fn every_operation_does_what_the_text_says() {
             format!("run {:?}", (OK, [LEFT, 0, 0], "")),
             format!("text outside {REFUSED}"),
             "closed".to_owned(),
-            "never called [\"changed\"]".to_owned(),
         ]
     );
+    let not_called = "never called [\"area\", \"changed\", \"hand_over\", \"put\"]";
+    assert_eq!(line(&all, "never"), not_called);
     assert_put_back(&pseudo);
+}
+
+#[test]
+fn the_terminal_is_handed_over_and_taken_back_however_the_other_program_ends() {
+    for (ends, is_well) in [
+        ("leaves-it-raw", true),
+        ("is-killed", false),
+        ("is-interrupted", false),
+    ] {
+        let mode = format!("hands-over-to-one-that-{ends}");
+        let mut pseudo = Pseudo::start(PROGRAM, &mode, 80, &[]);
+        pseudo.wait_for("Trees");
+        #[cfg(unix)]
+        let was_raw = pseudo.is_raw();
+        pseudo.press(&["s"]);
+        if ends == "is-interrupted" {
+            pseudo.wait_for("the other program");
+            pseudo.wait_until("other waits", |pseudo| {
+                pseudo.report().iter().any(|line| line == "other waits")
+            });
+            #[cfg(unix)]
+            assert!(
+                was_raw && !pseudo.is_raw(),
+                "the other program found it raw"
+            );
+            pseudo.press(&["\u{3}"]);
+        }
+        pseudo.wait_for("told 2 times");
+        assert!(
+            !pseudo.screen().contains("the other program"),
+            "{}",
+            pseudo.screen()
+        );
+        pseudo.press(&[DOWN, "\r"]);
+        pseudo.wait_for("Orchard / Trees");
+        pseudo.press(&["\u{1b}", "\u{1b}"]);
+        let (status, report) = pseudo.ended();
+        assert!(status.success(), "{ends}: {status:?} {report:?}");
+        let ended = format!("the other ended well: {is_well}");
+        assert!(report.contains(&ended), "{ends}: {report:?}");
+        assert!(
+            report.contains(&"answered 0".to_owned()),
+            "{ends}: {report:?}"
+        );
+        assert_eq!(
+            line(&report, "run"),
+            format!("run {:?}", (OK, [LEFT, 0, 0], ""))
+        );
+        assert_put_back(&pseudo);
+        #[cfg(unix)]
+        assert!(!pseudo.is_raw(), "{ends}: the shell is left raw");
+        #[cfg(windows)]
+        assert_eq!(
+            line(&report, "modes before"),
+            line(&report, "modes after").replace("after", "before")
+        );
+    }
+}
+
+#[test]
+fn an_area_is_drawn_through_the_text() {
+    let mut pseudo = Pseudo::start(PROGRAM, "first-map", 80, &[]);
+    pseudo.wait_for("a tree");
+    pseudo.press(&["\u{1b}"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_eq!(line(&report, "draws"), "draws map map 74x3: 0");
 }
 
 #[test]
@@ -611,6 +818,8 @@ fn a_panic_in_what_only_some_pages_use_ends_the_same_way() {
         ("field", "first-form", &[][..]),
         ("back", "first-form", &["\r", "\r"][..]),
         ("go", "first-home", &[DOWN, "\r"][..]),
+        ("area", "first-map", &[][..]),
+        ("put", "first-map", &[][..]),
     ];
     for (operation, mode, keys) in on_first.into_iter().chain(others) {
         let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[("TERMINAL_PAGES_FAULT", operation)]);

@@ -7,11 +7,12 @@ use ratatui::style::Color;
 use super::guard::Why;
 use super::sized;
 use super::table;
+use crate::canvas::{Canvas, Put};
 use crate::keys::{SEARCH, is_a_key};
 use crate::refused::Refused;
 use crate::sheet::{
-    Align, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab, many_lines,
-    one_line,
+    Align, Area, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
+    many_lines, one_line,
 };
 use crate::theme::{Palette, Rgb, Role, RoleColour, RoleUse, Scheme, Theme};
 
@@ -370,6 +371,58 @@ pub unsafe fn field(sheet: &mut Sheet, callers: *const table::Field) -> Result<(
         problem: unsafe { line(given.problem) },
     };
     sheet.parts.push(Part::Field(field));
+    Ok(())
+}
+
+/// More lines than any window has are a fault, and would be memory for nothing.
+const MOST_LINES: u32 = 1000;
+
+pub unsafe fn area(sheet: &mut Sheet, callers: *const table::Area) -> Result<(), Why> {
+    let given = unsafe { sized::read(callers) }.ok_or(Why::Malformed)?;
+    if !(1..=MOST_LINES).contains(&given.lines) {
+        return Err(Refused::new(
+            format!("an area of {} lines was asked for", given.lines),
+            format!("ask for 1 to {MOST_LINES}"),
+        )
+        .into());
+    }
+    let area = Area {
+        id: unsafe { own_id(sheet, given.id) }?.ok_or(Why::Malformed)?,
+        lines: given.lines as usize,
+    };
+    sheet.parts.push(Part::Area(area));
+    Ok(())
+}
+
+pub unsafe fn put(canvas: &mut Canvas, callers: *const table::Put) -> Result<(), Why> {
+    let given = unsafe { sized::read(callers) }.ok_or(Why::Malformed)?;
+    if given.text.is_null() {
+        return Err(Why::Malformed);
+    }
+    let background = role(given.background)
+        .filter(|role| role.role_use() == RoleUse::Background)
+        .ok_or_else(|| {
+            Refused::new(
+                format!("the role {} is none for a background", given.background),
+                "name one of the roles that are for a background",
+            )
+        })?;
+    let drawn = role(given.role)
+        .filter(|role| role.role_use() != RoleUse::Background)
+        .ok_or_else(|| {
+            Refused::new(
+                format!("the role {} is none anything is drawn in", given.role),
+                "name one of the roles that are for text or for a border",
+            )
+        })?;
+    canvas.put(Put {
+        column: given.column as usize,
+        line: given.line as usize,
+        text: unsafe { line(given.text) },
+        role: drawn,
+        background,
+        is_bold: given.is_bold != 0,
+    });
     Ok(())
 }
 

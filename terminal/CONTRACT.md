@@ -19,6 +19,7 @@ frozen as revision 1 of `terminal.pages`.
    | asked `tell` | the page is opened, after each of the others, and after `changed`. It answers by calling `title`, `text`, `row` and the other parts |
    | told `chosen` | the user pressed Enter on a row, or a key the page takes |
    | told `filled` | the user left a field with another value |
+   | asked `draw` | an area of the page is to be filled: after each `tell`, and when the window has another width |
    | told `left` | the page is open no more |
 
 4. `close` gives everything back. The table and what its `context` points at must live until then.
@@ -43,7 +44,7 @@ frozen as revision 1 of `terminal.pages`.
   the library, leaves the terminal as it is then.
 
 `tell` and the others answer 0. Any other answer ends `run` with a refusal: what went wrong for the user is said on the page.
-**They return at once.** Nothing is drawn while they run. Slow work belongs on a thread of the program's own: the page says
+**They return at once**, but for a `chosen` that handed the terminal over. Nothing is drawn while they run. Slow work belongs on a thread of the program's own: the page says
 that it runs, and is told anew after `changed`.
 
 ## The pages
@@ -56,6 +57,7 @@ that it runs, and is told anew after `changed`.
 | `leave` | ends `run`, which answers the `code` given here. Outside a `run` it does nothing, and a signal goes before it |
 | `go` | opens a page over the one seen. One that is open already is returned to, and those over it are left |
 | `back` | leaves the page seen, as Esc does. On the first page that ends `run` |
+| `hand_over` | puts the terminal back for another program, below |
 | `close` | ends a `run` that is still going on another thread, and returns once the program is called no more. Inside `run` nothing more is told, `left` neither |
 
 - **A name** is any text of the program's own, the empty one too. The library reads nothing in it, so a page for one thing of
@@ -82,6 +84,7 @@ at each answer. The ids of rows, fields and tabs of a page are one set, and none
 | `row` | a `label` and `cells`. With an `id` it can be chosen; without one it only tells. `about` is told beneath the page while the cursor is on the row, so it is handed in for every row |
 | `bar` | how much of something is full, in `thousandths`, 1000 being all. `is_known` 0 shows a bar whose value is not known yet. It looks full only at 1000, and empty only at 0 |
 | `field` | something the user fills in |
+| `area` | `lines` of the page, 1 to 1000, that the program draws itself, below. It only tells and is never chosen |
 | `tab` | one of two or more views of the page. The Tab key tells `chosen` with the id of the next and the key `tab`, and the program shows that one |
 | `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label and cells, and the program hears nothing of it. While something is typed, every key belongs to the search |
 | `status` | what runs, was done or failed, kept in sight beneath the page |
@@ -94,6 +97,26 @@ window is too narrow, wide columns are cut first, then the one with the highest 
 **A question** is a page with a text and two rows, the harmless one first, since the cursor stands on the first row.
 
 **What a row or field needs that is slow to learn** belongs on a page of its own: the program does not hear the cursor move.
+
+## Drawing by hand
+
+An `area` is for what no part fits, such as a picture or a curve. The program is asked `draw` with its id and its size in
+cells, and calls `put` for each text: where it begins, counted from 0, its role, the background it stands on, and whether
+it is bold. A text may be one cell or many, and a later one is drawn over an earlier one. What lies outside the area is not
+drawn. `put` does something only inside `draw`, and what is wrong with it ends `run` as in `tell`. The area moves with the page
+when it is scrolled. For a picture that moves, the program calls `changed`.
+
+## Another program in the terminal
+
+Inside `chosen` the program calls `hand_over`, starts the other program, waits for its end, and returns. Until then the
+terminal is as it was before `run`, and the user's Ctrl+C is for the other program alone; any other signal still counts, and
+`run` ends with it once `chosen` returned. There is no call to take the terminal back: the library does it when `chosen`
+returns, and draws the page anew.
+
+It takes the terminal back however it was left, also by a program that was killed: its modes, the colours, the cursor, the
+mouse, the part of the window that scrolls, and on POSIX the foreground. What was typed meanwhile and not read is dropped.
+
+To leave the pages for good and then start a program, call `leave` instead, and start it after `run`.
 
 ## Fields
 

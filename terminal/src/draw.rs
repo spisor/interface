@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use crate::keys::hints;
 use crate::open::{Draft, Open};
 use crate::paint::{Around, Content, Lines, Painter, UNSELECTED_MARKER, framed, value_width};
-use crate::sheet::{Bar, Choice, Column, Field, Kind, ON, Part, Row, Sheet, Tab};
+use crate::sheet::{Area, Bar, Choice, Column, Field, Kind, ON, Part, Row, Sheet, Tab};
 use crate::table::Table;
 use crate::theme::Role;
 use crate::typing::{EDITING_CARET, SECRET_MASK};
@@ -156,6 +156,17 @@ impl Drawing<'_> {
             .into_iter()
             .map(|line| vec![self.painter.muted(line, Role::Background)])
             .collect()
+    }
+
+    fn area(&mut self, area: &Area) {
+        let canvases = &self.open.canvases;
+        let canvas = canvases.iter().find(|(id, _)| *id == area.id);
+        let drawn = canvas.map_or_else(Vec::new, |(_, canvas)| canvas.drawn(self.painter));
+        for spans in drawn {
+            let mut line = vec![Span::raw(UNSELECTED_MARKER)];
+            line.extend(spans);
+            self.lines.lines.push(Line::from(line));
+        }
     }
 
     fn field(&mut self, field: &Field) {
@@ -313,6 +324,7 @@ fn parts(drawing: &mut Drawing, sheet: &Sheet) {
             },
             Part::Bar(bar) => drawing.bar(bar),
             Part::Field(field) => drawing.field(field),
+            Part::Area(area) => drawing.area(area),
         }
     }
 }

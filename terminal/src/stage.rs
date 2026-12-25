@@ -9,6 +9,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::Show;
 use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use ratatui::crossterm::execute;
+use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
@@ -20,6 +21,13 @@ pub type Drawing = Terminal<CrosstermBackend<Stdout>>;
 
 /// How the terminal was before it was taken, none while it is not.
 static BEFORE: Mutex<Option<modes::Modes>> = Mutex::new(None);
+
+/// How it was before, while another program has it.
+static HANDED_OVER: Mutex<Option<modes::Modes>> = Mutex::new(None);
+
+/// What a program may leave behind that did not put the terminal back, each undone: the part of the window that scrolls,
+/// colours, keys for programs, the mouse, how keys are told, and lines that do not wrap.
+const UNDONE: &str = "\u{1b}[r\u{1b}[0m\u{1b}[?1l\u{1b}>\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1004l\u{1b}[<u\u{1b}[?7h";
 
 fn before() -> MutexGuard<'static, Option<modes::Modes>> {
     BEFORE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -47,12 +55,7 @@ impl Stage {
             }
             *before = Some(modes::Modes::now());
         }
-        let refused = |error: std::io::Error| {
-            put_back();
-            format!("the terminal could not be set up: {error}")
-        };
-        enable_raw_mode().map_err(refused)?;
-        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste).map_err(refused)?;
+        enter()?;
         let drawing = Terminal::new(CrosstermBackend::new(stdout())).map_err(refused)?;
         Ok(Stage { drawing })
     }
@@ -61,7 +64,42 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         put_back();
+        *handed_over() = None;
     }
+}
+
+fn handed_over() -> MutexGuard<'static, Option<modes::Modes>> {
+    HANDED_OVER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn refused(error: std::io::Error) -> String {
+    put_back();
+    format!("the terminal could not be set up: {error}")
+}
+
+fn enter() -> Result<(), String> {
+    enable_raw_mode().map_err(refused)?;
+    execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste).map_err(refused)
+}
+
+/// Puts the terminal back for another program, until [`take_back`].
+pub fn hand_over() {
+    let modes = before().clone();
+    put_back();
+    if modes.is_some() {
+        *handed_over() = modes;
+    }
+}
+
+/// Takes the terminal again after another program had it, however that one left it; whether it had been handed over.
+pub fn take_back() -> Result<bool, String> {
+    let Some(modes) = handed_over().take() else {
+        return Ok(false);
+    };
+    modes.take_back();
+    *before() = Some(modes);
+    execute!(stdout(), Print(UNDONE)).map_err(refused)?;
+    enter().map(|()| true)
 }
 
 /// Puts the terminal back as it was; nothing when it is not taken.
@@ -105,6 +143,7 @@ mod modes {
         SetConsoleMode,
     };
 
+    #[derive(Clone)]
     pub struct Modes([(STD_HANDLE, Option<u32>); 2]);
 
     impl Modes {
@@ -117,7 +156,12 @@ mod modes {
             }))
         }
 
-        pub fn put_back(self) {
+        /// Another program may have left any mode behind.
+        pub fn take_back(&self) {
+            self.put_back();
+        }
+
+        pub fn put_back(&self) {
             for (which, mode) in self.0 {
                 if let Some(mode) = mode {
                     // SAFETY: as in `now`.
@@ -128,15 +172,71 @@ mod modes {
     }
 }
 
-#[cfg(not(windows))]
+/// crossterm remembers what it finds when it is asked for a raw terminal, and that is what a program that was killed left.
+#[cfg(unix)]
 mod modes {
-    pub struct Modes;
+    use std::fs::File;
+    use std::mem::MaybeUninit;
+    use std::os::fd::{AsRawFd, RawFd};
+
+    #[derive(Clone)]
+    pub struct Modes(Option<libc::termios>);
+
+    /// The terminal as crossterm finds it: standard input, or the process's own where that is none.
+    fn on_the_terminal<T>(work: impl FnOnce(RawFd) -> T) -> Option<T> {
+        // SAFETY: it only looks at the descriptor.
+        if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
+            return Some(work(libc::STDIN_FILENO));
+        }
+        let terminal = File::options().read(true).write(true).open("/dev/tty");
+        terminal.ok().map(|terminal| work(terminal.as_raw_fd()))
+    }
+
+    /// Runs `work` with SIGTTOU held back, which stops a program in the background that changes its terminal.
+    fn from_the_background(work: impl FnOnce()) {
+        // SAFETY: the sets are the locals, and the one before is put back.
+        unsafe {
+            let mut held = MaybeUninit::<libc::sigset_t>::zeroed();
+            let mut before = MaybeUninit::<libc::sigset_t>::zeroed();
+            libc::sigemptyset(held.as_mut_ptr());
+            libc::sigaddset(held.as_mut_ptr(), libc::SIGTTOU);
+            libc::pthread_sigmask(libc::SIG_BLOCK, held.as_ptr(), before.as_mut_ptr());
+            work();
+            libc::pthread_sigmask(libc::SIG_SETMASK, before.as_ptr(), std::ptr::null_mut());
+        }
+    }
 
     impl Modes {
         pub fn now() -> Modes {
-            Modes
+            let read = |terminal| {
+                let mut modes = MaybeUninit::<libc::termios>::zeroed();
+                // SAFETY: the modes are written into the local, which is read only then.
+                unsafe {
+                    (libc::tcgetattr(terminal, modes.as_mut_ptr()) == 0)
+                        .then(|| modes.assume_init())
+                }
+            };
+            Modes(on_the_terminal(read).flatten())
         }
 
-        pub fn put_back(self) {}
+        /// A program with jobs of its own puts itself in the terminal's foreground, and killed it stays there.
+        pub fn take_back(&self) {
+            from_the_background(|| {
+                on_the_terminal(|terminal| {
+                    // SAFETY: both take numbers, and the group is this process's own.
+                    unsafe { libc::tcsetpgrp(terminal, libc::getpgrp()) }
+                });
+                self.put_back();
+            });
+        }
+
+        pub fn put_back(&self) {
+            if let Some(modes) = &self.0 {
+                on_the_terminal(|terminal| {
+                    // SAFETY: the modes are those the system answered.
+                    unsafe { libc::tcsetattr(terminal, libc::TCSADRAIN, modes) }
+                });
+            }
+        }
     }
 }
