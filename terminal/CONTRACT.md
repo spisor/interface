@@ -126,7 +126,9 @@ another thread waits until the other program ended.
 `fg` brings both back; after `bg` the other one runs on until it reads. Where no shell would do that, the other program goes on
 at once. The program does nothing for it. It may start the other one in its own group of processes, or in another that it puts
 into the terminal's foreground, as a shell does. One it left in the background gets the foreground when it asks for the
-keyboard.
+keyboard. So whatever else the program runs meanwhile leaves the terminal alone: its standard input is not the terminal, and
+it does not open `/dev/tty`. A program that handles SIGTSTP itself is not stopped by the library, and the other one goes on at
+once.
 
 To leave the pages for good and then start a program, call `leave` instead, and start it after `run`.
 

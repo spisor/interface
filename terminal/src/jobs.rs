@@ -136,7 +136,7 @@ fn group_that_asks_for_the_keyboard() -> Option<pid_t> {
 fn stop_until_brought_back() {
     // A signal to the process may reach another thread, while this one runs on and wakes the other program too early. One
     // to this thread is acted on before the call returns. The one to the group is ignored here, or it would stop this
-    // process a second time.
+    // process a second time; a program another thread starts in these microseconds would never hear Ctrl+Z.
     // SAFETY: the sets and the dispositions are the locals, and the disposition before is put back.
     unsafe {
         let mut stops = MaybeUninit::<libc::sigset_t>::zeroed();

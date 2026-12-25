@@ -23,6 +23,8 @@ struct Orchard {
     mode: String,
     terminal: Cell<usize>,
     told: Cell<usize>,
+    /// What the program's pages are made of, none once it freed that.
+    data: Cell<Option<&'static str>>,
 }
 
 impl Orchard {
@@ -156,6 +158,13 @@ impl Orchard {
     }
 
     /// Hands the terminal to this very test binary in another mode, and waits for its end.
+    fn needs_its_data(&self) {
+        assert!(
+            self.data.get().is_some(),
+            "it is called after it freed its data"
+        );
+    }
+
     fn run_another(&self) -> u32 {
         let status = self.only("hand_over");
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
@@ -303,6 +312,7 @@ unsafe fn texts<const COUNT: usize>(texts: [*const c_char; COUNT]) -> [&'static 
 
 unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
     let (orchard, [page]) = unsafe { (&*orchard, texts([page])) };
+    orchard.needs_its_data();
     orchard.told.set(orchard.told.get() + 1);
     match orchard.mode.as_str() {
         "slow" => {
@@ -386,8 +396,14 @@ unsafe extern "C" fn chosen(
     key: *const c_char,
 ) -> u32 {
     let (orchard, [page, row, key]) = unsafe { (&*orchard, texts([page, row, key])) };
+    orchard.needs_its_data();
     note(format!("chosen {page} {row} {key}"));
     let status = match (page, row, key) {
+        ("trees", _, "enter") if orchard.mode == "frees-its-data" => {
+            let status = orchard.only("close");
+            orchard.data.set(None);
+            status
+        }
         (_, _, "s") if orchard.mode.starts_with("hands-over") => {
             let status = orchard.run_another();
             if orchard.mode.ends_with("and-closes") {
@@ -409,12 +425,13 @@ unsafe extern "C" fn chosen(
 }
 
 unsafe extern "C" fn filled(
-    _: *const Orchard,
+    orchard: *const Orchard,
     page: *const c_char,
     field: *const c_char,
     value: *const c_char,
 ) -> u32 {
-    let [page, field, value] = unsafe { texts([page, field, value]) };
+    let (orchard, [page, field, value]) = unsafe { (&*orchard, texts([page, field, value])) };
+    orchard.needs_its_data();
     note(format!("filled {page} {field} {value}"));
     OK
 }
@@ -427,6 +444,7 @@ unsafe extern "C" fn draw(
     lines: u32,
 ) -> u32 {
     let (orchard, [page, area]) = unsafe { (&*orchard, texts([page, area])) };
+    orchard.needs_its_data();
     let mut put = orchard.described.new_struct("terminal_put");
     put.set("column", 2);
     put.set("line", 1);
@@ -442,6 +460,7 @@ unsafe extern "C" fn draw(
 
 unsafe extern "C" fn left(orchard: *const Orchard, page: *const c_char) -> u32 {
     let (orchard, [page]) = unsafe { (&*orchard, texts([page])) };
+    orchard.needs_its_data();
     let status = orchard.only("back");
     note(format!("left {page}, and back answers {status}"));
     OK
@@ -568,6 +587,7 @@ fn the_program_in_the_terminal() {
         mode,
         terminal: Cell::new(0),
         told: Cell::new(0),
+        data: Cell::new(Some("the orchard")),
     };
     let mut program = orchard.described.new_struct("terminal_program");
     program.set("context", &raw const orchard as usize);
@@ -697,6 +717,7 @@ fn walk_through(orchard: &Orchard) {
         "closes-inside",
         "closes-inside-and-is-signalled",
         "closes-in-draw",
+        "frees-its-data",
     ]
     .contains(&orchard.mode.as_str())
         || orchard.mode.ends_with("and-closes")
@@ -724,6 +745,14 @@ fn line<'a>(report: &'a [String], beginning: &str) -> &'a str {
         .iter()
         .find(|line| line.starts_with(beginning))
         .unwrap_or_else(|| panic!("no `{beginning}` in {report:?}"))
+}
+
+/// The program may have freed its pages by then.
+fn assert_nothing_is_told_after_the_close(report: &[String]) {
+    assert!(
+        !report.iter().any(|line| line.starts_with("left")),
+        "{report:?}"
+    );
 }
 
 fn assert_put_back(pseudo: &Pseudo) {
@@ -888,6 +917,7 @@ fn closing_after_a_hand_over_leaves_the_terminal_as_it_was() {
         line(&report, "run"),
         format!("run {:?}", (OK, [LEFT, 0, 0], ""))
     );
+    assert_nothing_is_told_after_the_close(&report);
     assert_put_back(&pseudo);
     #[cfg(unix)]
     assert!(!pseudo.is_raw(), "the shell is left raw");
@@ -920,6 +950,7 @@ fn closing_inside_draw_ends_every_call() {
         .filter(|line| line.starts_with("draws"))
         .count();
     assert_eq!(draws, 1, "{report:?}");
+    assert_nothing_is_told_after_the_close(&report);
     assert_put_back(&pseudo);
 }
 
@@ -1274,11 +1305,25 @@ fn a_page_may_neither_run_the_pages_again_nor_lose_them_by_closing_them() {
     assert!(line(&report, "run inside 3").contains("walked through already"));
     let mut pseudo = Pseudo::start(PROGRAM, "closes-inside", 80, &[]);
     let (status, report) = pseudo.ended();
+    assert_nothing_is_told_after_the_close(&report);
     assert!(status.success(), "{status:?} {report:?}");
     assert_eq!(
         line(&report, "run (0"),
         format!("run {:?}", (OK, [LEFT, 0, 0], ""))
     );
+}
+
+#[test]
+fn a_program_that_freed_its_data_after_closing_is_not_called_again() {
+    let mut pseudo = Pseudo::start(PROGRAM, "frees-its-data", 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["\u{1b}[B", "\r"]);
+    pseudo.wait_for("Pear");
+    pseudo.press(&["\r"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_nothing_is_told_after_the_close(&report);
+    assert_put_back(&pseudo);
 }
 
 #[test]
