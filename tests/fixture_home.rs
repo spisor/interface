@@ -87,7 +87,6 @@ pub fn manifest() -> serde_json::Value {
         "id": PLUGIN,
         "version": "1.0.0",
         "entry": "index.js",
-        "api": 1,
         "config": {"defaults": {"greeting": "hello"}},
         "settings": {
             "greeting": {"type": "text", "label": "Greeting"},
@@ -107,7 +106,6 @@ pub fn available_manifest() -> serde_json::Value {
         "id": AVAILABLE_PLUGIN,
         "version": "1.0.0",
         "entry": "index.js",
-        "api": 1,
         "actions": {
             AVAILABLE_ACTION: {"label": "Ping", "call": {"service": "fixture.available", "method": "ping"}}
         }
@@ -120,7 +118,6 @@ pub fn native_manifest() -> serde_json::Value {
         "id": NATIVE_PLUGIN,
         "version": "1.0.0",
         "entry": "plugin.bin",
-        "api": 1,
         "language": LANGUAGE,
         "actions": {
             ACTION: action("Greet", ACTION),
