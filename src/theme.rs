@@ -1,4 +1,4 @@
-//! The one theme both renderers draw with, generated from `theme/tokens.json`: roles onto Radix steps, the fixed
+//! The one theme everything is drawn with, generated from `theme/tokens.json`: roles onto Radix steps, the fixed
 //! scales, and each role's colour at a terminal's depth.
 
 use std::ffi::OsString;

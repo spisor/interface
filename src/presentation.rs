@@ -1,4 +1,4 @@
-//! What both renderers show of the model, decided once: each screen's title and rows, a value as text, what a
+//! What is shown of the model, decided apart from the drawing: each screen's title and rows, a value as text, what a
 //! field holds, and the value a typed text stands for.
 
 use std::fmt;

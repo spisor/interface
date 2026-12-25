@@ -116,8 +116,6 @@ pub struct Model {
     /// Whether the models chosen for this application alone are lost, so the ones shared with the others answer.
     pub is_own_choice_replaced: bool,
     pub clock: Clock,
-    /// Whether the user can leave for the application, which only a terminal the application can take over offers.
-    pub can_start: bool,
     /// The screens under the one shown, the last the one `Back` returns to.
     trail: Vec<Screen>,
     /// Work a failed message still asks for.
@@ -148,7 +146,6 @@ impl Model {
             missing_choice: None,
             is_own_choice_replaced: false,
             clock: Clock::System,
-            can_start: false,
             trail: Vec::new(),
             after_failure: None,
             leaving: None,

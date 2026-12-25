@@ -1,4 +1,4 @@
-//! The long work a [`Command`](crate::model::Command) names, done the same way off either renderer's drawing thread.
+//! The long work a [`Command`](crate::model::Command) names, done off the drawing thread.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, channel};

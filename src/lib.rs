@@ -11,7 +11,6 @@ pub mod runtime_client;
 pub mod signals;
 pub mod terminal;
 pub mod theme;
-pub mod window;
 pub mod work;
 
 #[cfg(test)]
