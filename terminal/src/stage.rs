@@ -2,6 +2,7 @@
 //! signal or a panic comes first.
 
 use std::io::{self, IsTerminal, Stdout, stdout};
+use std::mem::ManuallyDrop;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -50,7 +51,7 @@ fn before() -> MutexGuard<'static, Option<Modes>> {
 /// The terminal as long as it is taken; dropped, it is put back.
 #[must_use = "dropped, it puts the terminal back"]
 pub struct Stage {
-    pub drawing: Drawing,
+    pub drawing: ManuallyDrop<Drawing>,
 }
 
 pub fn is_there() -> bool {
@@ -71,7 +72,9 @@ impl Stage {
         }
         enter()?;
         let drawing = Terminal::new(CrosstermBackend::new(stdout())).map_err(refused)?;
-        Ok(Stage { drawing })
+        Ok(Stage {
+            drawing: ManuallyDrop::new(drawing),
+        })
     }
 }
 
@@ -79,6 +82,12 @@ impl Drop for Stage {
     fn drop(&mut self) {
         put_back();
         *handed_over() = None;
+        // ratatui's own drop shows the cursor once more and prints where it cannot, which panics when the terminal that
+        // is printed to is gone. Its memory is left then, for the program is about to end.
+        if self.drawing.show_cursor().is_ok() {
+            // SAFETY: it is dropped here alone, and nothing uses it afterwards.
+            unsafe { ManuallyDrop::drop(&mut self.drawing) };
+        }
     }
 }
 

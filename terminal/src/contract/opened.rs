@@ -296,6 +296,8 @@ impl Opened {
             move |_| waiting.wait_for_the_close(),
         )
         .map_err(Refused::of_the_terminal)?;
+        // They are held here and not in this call, so that a panic does not give them back either.
+        *held(&self.signals) = Some(signals);
         let ended = self.walk_through();
         if ended.is_err() && stage::is_gone() {
             self.shared.wait_for_the_hangup();
@@ -303,14 +305,12 @@ impl Opened {
         if let Some(refused) = self.refusal_of_a_broken_one() {
             return Err(refused);
         }
-        // Looked for once more, since a signal may end the walk by taking the terminal from under it. The signals are kept
-        // meanwhile, or one that comes now would be lost.
-        if let Some(signal @ Ending::Signal(_)) = self.shared.asked.ending() {
-            *held(&self.signals) = Some(signals);
-            return Ok(signal);
-        }
-        if matches!(ended, Ok(Ending::Signal(_))) {
-            *held(&self.signals) = Some(signals);
+        // Looked for before the signals are given back and after it, since one may end the walk by taking the terminal
+        // from under it.
+        let mut ended = self.shared.asked.a_signal().map_or(ended, Ok);
+        if !matches!(ended, Ok(Ending::Signal(_))) {
+            drop(held(&self.signals).take());
+            ended = self.shared.asked.a_signal().map_or(ended, Ok);
         }
         ended
     }
