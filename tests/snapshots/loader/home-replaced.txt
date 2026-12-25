@@ -1,0 +1,24 @@
+┌ Example Code ────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│  The models you chose for Example Code alone are missing from its settings,  │
+│  so the ones you chose for all your applications answer. Choosing again      │
+│  changes those for all of them.                                              │
+│                                                                              │
+│› Start Example Code                                                          │
+│  Providers                   2 on, 1 needs attention                         │
+│  Accounts                    4                                               │
+│  Models                      1 of 2 chosen                                   │
+│  Settings                                                                    │
+│  Leave                                                                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ up/down move  enter choose  q leave

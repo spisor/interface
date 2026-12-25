@@ -951,6 +951,7 @@ impl Model {
     /// Reads the map anew as the front door's setting holds it.
     pub(super) fn read_mapping(&mut self, client: &RuntimeClient) {
         self.missing_choice = None;
+        self.is_own_choice_replaced = false;
         let Some(place) = self.model_map_place().cloned() else {
             return;
         };
@@ -966,8 +967,12 @@ impl Model {
         self.mapping = client
             .config_get(&front_door, &place.setting)
             .and_then(|stored| Mapping::read(stored.as_ref()));
-        if self.mapping.as_ref().is_ok_and(Mapping::is_empty) {
+        if let Ok(mapping) = &self.mapping {
+            let is_chosen = !mapping.is_empty();
             match client.config_note(&front_door, &place.setting) {
+                Ok(told) if is_chosen => {
+                    self.is_own_choice_replaced = told.is_some_and(|note| note.is_lost);
+                }
                 Ok(told) => {
                     self.missing_choice = told.map(|note| match note.is_lost {
                         true => MODELS_LOST.to_owned(),

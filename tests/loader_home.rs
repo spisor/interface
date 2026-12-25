@@ -18,7 +18,7 @@ use spisor_interface::model::{
     ActionResult, Command, Left, Message, Model, Page, Session, SessionPlugin,
 };
 use spisor_interface::runtime_client::{
-    Installed, LoaderFacts, ModelMapPlace, Problem, RunActionRequest, RuntimeClient,
+    Installed, LoaderFacts, ModelMapPlace, Problem, RunActionRequest, RuntimeClient, SettingsLayer,
 };
 use spisor_interface::terminal::keys::{self, Outcome};
 use spisor_interface::terminal::{Cursor, draw};
@@ -346,7 +346,7 @@ fn with_nothing_chosen_the_own_login_answers_and_the_home_says_how_to_choose() {
     let mut home = Home::with_providers("loader-nothing-chosen");
     let drawn = home.drawn();
     assert!(
-        drawn.contains("so \"Your example login\" still answers"),
+        drawn.contains("so \"Your example login\" still answers, as long as"),
         "{drawn}"
     );
     assert!(!drawn.contains("refused"), "{drawn}");
@@ -436,6 +436,48 @@ fn chosen_models_that_are_missing_wait_for_the_user_to_choose_again_or_their_own
     home.open_again();
     let drawn = home.drawn();
     assert!(drawn.contains("still answers"), "{drawn}");
+}
+
+/// The shared models answer in place of the lost ones, which is said until the user chooses again.
+#[test]
+fn models_chosen_for_one_application_that_are_missing_beside_shared_ones_are_said() {
+    let mut home = Home::with_providers("loader-choice-replaced");
+    home.choose_a_model();
+    let mut own = home.model.session().plugins[0].config.clone();
+    for declaration in &mut own.settings {
+        declaration.layer = SettingsLayer::Application;
+    }
+    let shared = home
+        .client
+        .config_get(&own, "routes")
+        .expect("the map reads");
+    let shared = shared.expect("a map is there");
+    home.client
+        .config_set(&own, "routes", &shared)
+        .expect("an own map is stored");
+    for declaration in &mut own.settings {
+        declaration.is_remembered = false;
+    }
+    home.client
+        .config_set(&own, "routes", &tree(&json!({})))
+        .expect("the own map goes");
+    home.open_again();
+    let drawn = home.drawn();
+    assert!(drawn.contains("alone are missing from"), "{drawn}");
+    assert!(!drawn.contains("refused"), "{drawn}");
+    home.assert_snapshot("home-replaced");
+    home.choose("Models");
+    assert!(
+        home.drawn().contains("alone are missing from"),
+        "{}",
+        home.drawn()
+    );
+    home.choose("Deep");
+    home.choose("work large");
+    home.choose("Take it out");
+    home.open_again();
+    let drawn = home.drawn();
+    assert!(!drawn.contains("alone are missing"), "{drawn}");
 }
 
 /// A file that is damaged reads as one that says nothing, which would show a choice that is there as none.

@@ -303,8 +303,19 @@ fn left_to_own_login(model: &Model) -> Option<String> {
     let login = model.own_login()?;
     model.is_own_login_left_alone().then(|| {
         format!(
-            "No model is chosen, so \"{login}\" still answers and no provider is asked. To use a provider, choose one \
-             of its models under Models."
+            "No model is chosen, so \"{login}\" still answers, as long as you are signed in with it, and no provider is \
+             asked. To use a provider, choose one of its models under Models."
+        )
+    })
+}
+
+/// That the models chosen for this application alone are lost, and which answer instead.
+fn replaced_choice(model: &Model) -> Option<String> {
+    model.is_own_choice_replaced.then(|| {
+        format!(
+            "The models you chose for {} alone are missing from its settings, so the ones you chose for all your \
+             applications answer. Choosing again changes those for all of them.",
+            application(model)
         )
     })
 }
@@ -907,6 +918,7 @@ fn models(model: &Model) -> Shown {
         application(model)
     )];
     lead.extend(left_to_own_login(model));
+    lead.extend(replaced_choice(model));
     lead.extend(unanswered(model));
     Shown {
         lead,
@@ -1087,6 +1099,7 @@ fn page(model: &Model, page: &Page) -> Shown {
         Page::Home => Shown {
             lead: left_to_own_login(model)
                 .into_iter()
+                .chain(replaced_choice(model))
                 .chain(unanswered(model))
                 .collect(),
             ..only(home(model))
