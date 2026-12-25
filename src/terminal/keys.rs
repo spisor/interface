@@ -8,7 +8,7 @@ use crate::model::{Choosing, Field, Form, Message, Model, Page, Redacted, Screen
 use crate::pages::{Shown, shown as shown_page};
 use crate::presentation::{
     Editing, current_value, editing_text, flipped, navigation_rows, shows_a_running_action,
-    typed_value,
+    typed_change,
 };
 use crate::runtime_client::FieldKind;
 
@@ -49,11 +49,24 @@ pub fn hints(model: &Model, cursor: &Cursor) -> &'static str {
             "NOT SAVED YET:  s save  esc leave without saving"
         }
         Screen::Navigation => "up/down move  enter open  q quit",
+        Screen::Settings { .. } if selected_secret(model, cursor).is_some() => {
+            "up/down move  enter change  x remove  s save  esc back"
+        }
         Screen::Settings { .. } => "up/down move  enter change  s save  esc back",
         Screen::Action { .. } if shows_a_running_action(model) => "c cancel  esc back",
         Screen::Action { .. } => "r run  esc back",
         Screen::Plugins { .. } => "up/down move  i install  esc back",
     }
+}
+
+/// The secret the cursor stands on among a plugin's settings.
+fn selected_secret<'a>(model: &'a Model, cursor: &Cursor) -> Option<&'a Field> {
+    let Screen::Settings { fields, .. } = &model.screen else {
+        return None;
+    };
+    fields
+        .get(cursor.selected)
+        .filter(|field| field.declaration.kind == FieldKind::Secret)
 }
 
 fn form_hints(form: &Form, cursor: &Cursor) -> &'static str {
@@ -144,12 +157,10 @@ fn while_editing(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
                 cursor.editing = None;
                 return Outcome::Nothing;
             };
-            match typed_value(field.declaration.kind, &editing.buffer, |text| {
-                model.read_json(text)
-            }) {
-                Ok(value) => {
+            match typed_change(field, &editing.buffer, |text| model.read_json(text)) {
+                Ok(change) => {
                     cursor.editing = None;
-                    return edit(field, value);
+                    return change.map_or(Outcome::Nothing, |value| edit(field, value));
                 }
                 Err(why) => editing.problem = Some(why),
             }
@@ -288,10 +299,7 @@ fn typed_in(field: &Field, editing: &Editing, model: &Model) -> Result<Option<Tr
     if editing.buffer == editing_text(field) {
         return Ok(None);
     }
-    typed_value(field.declaration.kind, &editing.buffer, |text| {
-        model.read_json(text)
-    })
-    .map(Some)
+    typed_change(field, &editing.buffer, |text| model.read_json(text))
 }
 
 /// Moves on from the field the cursor stands on, handing over what was typed in it; staying there when that stands for
@@ -412,6 +420,9 @@ pub fn handle(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
             .get(cursor.selected)
             .map_or(Outcome::Nothing, |field| change(field, cursor)),
         (Screen::Settings { .. }, KeyCode::Char('s')) => Outcome::Send(Message::Save),
+        (Screen::Settings { .. }, KeyCode::Char('x')) => {
+            selected_secret(model, cursor).map_or(Outcome::Nothing, |field| edit(field, Tree::Null))
+        }
         (Screen::Action { .. }, KeyCode::Char('r')) => Outcome::Send(Message::Run),
         (Screen::Action { .. }, KeyCode::Char('c')) if shows_a_running_action(model) => {
             Outcome::Send(Message::Cancel)

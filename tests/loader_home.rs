@@ -1352,6 +1352,79 @@ fn settings_are_listed_by_the_plugins_name_and_leaving_unsaved_ones_is_said_once
     assert!(home.drawn().contains("Example Code / Settings"));
 }
 
+/// A stored secret is never shown, so its field opens empty, and an Enter too many must not empty the secret.
+#[test]
+fn a_secrets_field_left_empty_keeps_what_is_stored() {
+    let mut home = Home::with_providers("loader-secret-kept");
+    let config = home.model.session().plugins[0].config.clone();
+    let stored = Tree::Text(SECRET_TEXT.to_owned());
+    home.client
+        .config_set(&config, "token", &stored)
+        .expect("the secret is stored");
+    home.choose("Settings");
+    home.choose("fixture-plugin");
+    for typed in ["", "   "] {
+        home.choose("Token");
+        home.type_text(typed);
+        home.enter();
+        home.press(KeyCode::Char('s'));
+        assert_eq!(home.model.failure, None);
+        assert_eq!(
+            home.client.config_get(&config, "token"),
+            Ok(Some(stored.clone())),
+            "typed {typed:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stored_secret_is_removed_only_when_asked_for_by_its_own_key() {
+    let mut home = Home::with_providers("loader-secret-removed");
+    let config = home.model.session().plugins[0].config.clone();
+    let stored = Tree::Text(SECRET_TEXT.to_owned());
+    home.client
+        .config_set(&config, "token", &stored)
+        .expect("the secret is stored");
+    home.choose("Settings");
+    home.choose("fixture-plugin");
+    assert!(!home.drawn().contains("x remove"), "{}", home.drawn());
+    home.press(KeyCode::Char('x'));
+    home.choose("Token");
+    home.press(KeyCode::Esc);
+    assert!(home.drawn().contains("x remove"), "{}", home.drawn());
+    home.press(KeyCode::Char('x'));
+    assert!(
+        home.drawn().contains("(removed once saved)"),
+        "{}",
+        home.drawn()
+    );
+    assert_eq!(home.client.config_get(&config, "token"), Ok(Some(stored)));
+    home.press(KeyCode::Char('s'));
+    assert_eq!(home.model.failure, None);
+    assert!(home.drawn().contains("(removed)"), "{}", home.drawn());
+    assert_eq!(home.client.config_get(&config, "token"), Ok(None));
+}
+
+/// A form that needs a key hands on no empty one, however the field came to be empty.
+#[test]
+fn a_forms_key_field_left_empty_is_asked_for_again() {
+    let mut home = Home::with_providers("loader-key-empty");
+    home.choose("Providers");
+    home.choose("+ Add a provider");
+    home.choose("Add an endpoint");
+    home.type_text("quark");
+    home.enter();
+    home.type_text("http://127.0.0.1:1/v1");
+    home.enter();
+    home.enter();
+    home.enter();
+    home.type_text("k");
+    home.press(KeyCode::Backspace);
+    home.enter();
+    assert_eq!(home.enter(), Command::None);
+    assert_eq!(home.model.failure.as_deref(), Some("Key is still empty"));
+}
+
 #[test]
 fn ctrl_c_leaves_from_every_page() {
     let mut home = Home::with_providers("loader-ctrl-c");

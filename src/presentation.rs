@@ -244,6 +244,7 @@ pub fn field_value(field: &Field) -> ShownValue {
             None => empty("(not set)"),
         },
         FieldValue::SecretUnread => empty("(hidden)"),
+        FieldValue::SecretEdited(Redacted(Tree::Null)) => value("(removed once saved)".to_owned()),
         FieldValue::SecretEdited(Redacted(_)) => value(SECRET_MASK.to_owned()),
         FieldValue::SecretSaved => empty("(saved)"),
         FieldValue::SecretRemoved => empty("(removed)"),
@@ -279,9 +280,23 @@ fn split_items(buffer: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The value typing `buffer` gives `field`, none where it changes nothing: a secret is never shown, so its blank buffer
+/// leaves what is stored as it is, and only `Message::Edit` with null takes a secret out.
+pub fn typed_change(
+    field: &Field,
+    buffer: &str,
+    read_json: impl Fn(&str) -> Result<Tree, String>,
+) -> Result<Option<Tree>, String> {
+    let kind = field.declaration.kind;
+    if kind == FieldKind::Secret && buffer.trim().is_empty() {
+        return Ok(None);
+    }
+    typed_value(kind, buffer, read_json).map(Some)
+}
+
 /// The value a typed buffer stands for in a field of `kind`, or why it stands for none; a structured field's buffer
 /// is JSON, which `read_json` reads.
-pub fn typed_value(
+fn typed_value(
     kind: FieldKind,
     buffer: &str,
     read_json: impl Fn(&str) -> Result<Tree, String>,
