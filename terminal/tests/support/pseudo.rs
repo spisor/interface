@@ -3,7 +3,7 @@
 use std::io::{Read, Write};
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,9 @@ use super::described::{LIBRARY, built_library};
 
 pub const MODE: &str = "TERMINAL_PAGES_TEST_MODE";
 pub const REPORT: &str = "TERMINAL_PAGES_TEST_REPORT";
+const PROGRAM: &str = "<program>";
+/// How this test binary runs one of its tests as a program.
+const ARGUMENTS: [&str; 4] = [PROGRAM, "--exact", "--nocapture", "--test-threads=1"];
 const PATIENCE: Duration = Duration::from_secs(30);
 /// What a console asks before it starts anything, where the cursor is, and the answer.
 const WHERE_IS_THE_CURSOR: &str = "\u{1b}[6n";
@@ -28,12 +31,35 @@ pub struct Pseudo {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn Child + Send + Sync>,
     report: PathBuf,
-    master: Box<dyn MasterPty + Send>,
+    is_closing: Arc<AtomicBool>,
+    /// None once the window was closed.
+    master: Option<Box<dyn MasterPty + Send>>,
 }
 
 impl Pseudo {
     /// Starts the test `program` of this binary as the program in the terminal, in `mode`.
     pub fn start(program: &str, mode: &str, columns: u16, variables: &[(&str, &str)]) -> Pseudo {
+        Pseudo::start_as(program, mode, columns, variables, false)
+    }
+
+    /// Starts it as a user does, typed into a shell with jobs.
+    #[cfg(unix)]
+    pub fn start_in_a_shell(program: &str, mode: &str) -> Pseudo {
+        let pseudo = Pseudo::start_as(program, mode, 80, &[], true);
+        std::thread::sleep(Duration::from_millis(500));
+        let itself = std::env::current_exe().expect("the test's path");
+        let words = ARGUMENTS.map(|word| if word == PROGRAM { program } else { word });
+        pseudo.press(&[&format!("'{}' {}\r", itself.display(), words.join(" "))]);
+        pseudo
+    }
+
+    fn start_as(
+        program: &str,
+        mode: &str,
+        columns: u16,
+        variables: &[(&str, &str)],
+        is_in_a_shell: bool,
+    ) -> Pseudo {
         let size = PtySize {
             rows: 24,
             cols: columns,
@@ -50,8 +76,16 @@ impl Pseudo {
             STARTED.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_file(&report);
-        let mut command = CommandBuilder::new(std::env::current_exe().expect("the test's path"));
-        command.args([program, "--exact", "--nocapture", "--test-threads=1"]);
+        let itself = std::env::current_exe().expect("the test's path");
+        let mut command = if is_in_a_shell {
+            let mut shell = CommandBuilder::new("bash");
+            shell.args(["--norc", "--noprofile", "-i"]);
+            shell
+        } else {
+            let mut itself = CommandBuilder::new(&itself);
+            itself.args(ARGUMENTS.map(|word| if word == PROGRAM { program } else { word }));
+            itself
+        };
         command.env(MODE, mode);
         command.env(REPORT, &report);
         command.env(LIBRARY, built_library());
@@ -76,9 +110,24 @@ impl Pseudo {
         }));
         let mut reader = pair.master.try_clone_reader().expect("a reader");
         let (into, answers) = (Arc::clone(&seen), Arc::clone(&writer));
+        let is_closing = Arc::new(AtomicBool::new(false));
+        let closes = Arc::clone(&is_closing);
+        #[cfg(unix)]
+        let terminal = pair.master.as_raw_fd().expect("the terminal's own side");
         std::thread::spawn(move || {
             let mut bytes = [0; 4096];
-            while let Ok(count @ 1..) = reader.read(&mut bytes) {
+            loop {
+                #[cfg(unix)]
+                while !has_something(terminal) {
+                    if closes.load(Ordering::Acquire) {
+                        return;
+                    }
+                }
+                #[cfg(windows)]
+                let _ = &closes;
+                let Ok(count @ 1..) = reader.read(&mut bytes) else {
+                    return;
+                };
                 let part = String::from_utf8_lossy(&bytes[..count]).into_owned();
                 if part.contains(WHERE_IS_THE_CURSOR) {
                     let _ = answers.lock().unwrap().write_all(AT_THE_TOP);
@@ -93,7 +142,8 @@ impl Pseudo {
             writer,
             child,
             report,
-            master: pair.master,
+            is_closing,
+            master: Some(pair.master),
         }
     }
 
@@ -113,7 +163,8 @@ impl Pseudo {
 
     #[cfg(unix)]
     pub fn is_raw(&self) -> bool {
-        let terminal = self.master.as_raw_fd().expect("the terminal's own side");
+        let master = self.master.as_ref().expect("the window is open");
+        let terminal = master.as_raw_fd().expect("the terminal's own side");
         let mut modes = std::mem::MaybeUninit::<libc::termios>::zeroed();
         // SAFETY: the terminal is open, and its modes are written into the local.
         let modes = unsafe {
@@ -153,6 +204,20 @@ impl Pseudo {
 
     pub fn process_id(&self) -> u32 {
         self.child.process_id().expect("a program that runs")
+    }
+
+    /// Closes the window, as a user does with everything in it still running.
+    #[cfg(unix)]
+    pub fn close_the_window(&mut self) {
+        self.is_closing.store(true, Ordering::Release);
+        std::thread::sleep(Duration::from_millis(300));
+        self.master = None;
+        *self.writer.lock().unwrap() = Box::new(std::io::sink());
+    }
+
+    /// How much was written to the terminal so far.
+    pub fn written(&self) -> usize {
+        self.seen.lock().unwrap().raw.len()
     }
 
     /// What the program wrote down so far.
@@ -198,6 +263,18 @@ pub fn note(line: impl AsRef<str>) {
         .open(report)
         .expect("the report opens");
     writeln!(file, "{}", line.as_ref()).expect("the report is written");
+}
+
+/// Whether something is to be read, looked for a moment.
+#[cfg(unix)]
+fn has_something(terminal: i32) -> bool {
+    let mut asked = libc::pollfd {
+        fd: terminal,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one descriptor is asked about, which stays open until the reader has ended.
+    unsafe { libc::poll(&raw mut asked, 1, 50) > 0 }
 }
 
 /// What was written down so far, for a program that waits for another.

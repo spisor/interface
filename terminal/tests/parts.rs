@@ -9,10 +9,11 @@ use ratatui::crossterm::event::{Event, KeyCode};
 use support::told::{Told, assert_snapshot, painter, press, typed};
 use terminal_pages::canvas::Put;
 use terminal_pages::open::Open;
+use terminal_pages::paint::Painter;
 use terminal_pages::sheet::{
     Align, Area, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
 };
-use terminal_pages::theme::{ColourDepth, Role};
+use terminal_pages::theme::{ColourDepth, Rgb, Role, RoleColour, Scheme, Theme};
 use terminal_pages::walk::{Ending, Move};
 
 const WIDE: (u16, u16) = (80, 24);
@@ -732,6 +733,44 @@ fn an_area_is_drawn_by_the_program_cell_by_cell_and_nothing_gets_out_of_it() {
         .expect("the T");
     assert_eq!(danger.fg, ratatui::style::Color::Red);
     assert_eq!(*program.drew.borrow(), ["map 74x4"]);
+}
+
+#[test]
+fn an_area_without_a_column_is_not_asked_for() {
+    let program = Told::new([with_an_area()]);
+    program.after((6, 24), &[]);
+    assert_eq!(*program.drew.borrow(), Vec::<String>::new());
+    program.after((7, 24), &[]);
+    assert_eq!(*program.drew.borrow(), ["map 1x4"]);
+}
+
+#[test]
+fn an_area_nobody_draws_in_has_the_page_s_background_and_a_later_text_is_drawn_over_a_wide_one() {
+    let colour = RoleColour {
+        rgb: Rgb::new(1, 2, 3),
+        sixteen: ratatui::style::Color::Blue,
+    };
+    let themed = Painter {
+        theme: Theme::new(Scheme::Dark, [[colour; Role::ALL.len()]; 2]),
+        depth: ColourDepth::TrueColour,
+    };
+    let drawing = vec![
+        put(0, 1, "\u{65e5}\u{672c}", Role::Text, Role::Background),
+        put(1, 1, "x", Role::Text, Role::Background),
+    ];
+    let program = Told::new([with_an_area()]).drawing(drawing);
+    let (terminal, _) = program.walk(WIDE, Vec::new(), &themed);
+    let cells = &terminal.backend().buffer().content;
+    let ours = ratatui::style::Color::Rgb(1, 2, 3);
+    assert!(
+        cells.iter().all(|cell| cell.bg == ours),
+        "a cell has another background"
+    );
+    let drawn = support::told::drawn(&terminal);
+    assert!(
+        drawn.contains("   x\u{672c}") && !drawn.contains('\u{65e5}'),
+        "{drawn}"
+    );
 }
 
 #[test]

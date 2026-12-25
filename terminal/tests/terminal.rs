@@ -178,7 +178,14 @@ impl Orchard {
         let mut area = self.described.new_struct("terminal_area");
         area.set_text("id", "map");
         area.set("lines", 3);
-        vec![self.given("area", &mut area)]
+        let map = self.given("area", &mut area);
+        area.set_text("id", "second");
+        vec![
+            map,
+            self.given("area", &mut area),
+            self.two_texts("title", ["title", "beside"], ["Map", ""]),
+            self.text("The pump is on it.", 0),
+        ]
     }
 
     fn say_the_form(&self) -> Vec<u32> {
@@ -218,10 +225,17 @@ impl Orchard {
         ]
     }
 
+    fn first_page(&self) -> &str {
+        match self.mode.as_str() {
+            "closes-in-draw" => "map",
+            mode => mode.strip_prefix("first-").unwrap_or("home"),
+        }
+    }
+
     fn open(&self, program: &mut Struct) -> (u32, String) {
         let mut options = self.described.new_struct("terminal_options");
         options.set_text("name", "Orchard");
-        options.set_text("page", self.mode.strip_prefix("first-").unwrap_or("home"));
+        options.set_text("page", self.first_page());
         let mut refusal = self.described.new_struct("terminal_refusal");
         let mut terminal = 0usize;
         let status = self.described.call(
@@ -318,6 +332,14 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
             return OK;
         }
         "answers-7" => return 7,
+        "signalled-and-answers-7" => {
+            break_now();
+            std::thread::sleep(Duration::from_millis(500));
+            return 7;
+        }
+        "hands-over-at-the-wrong-time" => {
+            note(format!("hand_over {}", orchard.only("hand_over")));
+        }
         "runs-again" => {
             let (status, _, detail) = orchard.run();
             note(format!("run inside {status} {detail}"));
@@ -350,7 +372,14 @@ unsafe extern "C" fn chosen(
     let (orchard, [page, row, key]) = unsafe { (&*orchard, texts([page, row, key])) };
     note(format!("chosen {page} {row} {key}"));
     let status = match (page, row, key) {
-        (_, _, "s") if orchard.mode.starts_with("hands-over") => orchard.run_another(),
+        (_, _, "s") if orchard.mode.starts_with("hands-over") => {
+            let status = orchard.run_another();
+            if orchard.mode.ends_with("and-closes") {
+                orchard.only("close");
+                return OK;
+            }
+            status
+        }
         (_, _, "s") => orchard.leave(7),
         ("home", "trees", "enter") => orchard.one_text("go", "page", "trees"),
         ("trees", _, "n") => orchard.one_text("go", "page", "form"),
@@ -387,10 +416,11 @@ unsafe extern "C" fn draw(
     put.set("line", 1);
     put.set_text("text", "a tree");
     put.set("background", 6);
-    note(format!(
-        "draws {page} {area} {columns}x{lines}: {}",
-        orchard.given("put", &mut put)
-    ));
+    let status = orchard.given("put", &mut put);
+    note(format!("draws {page} {area} {columns}x{lines}: {status}"));
+    if orchard.mode == "closes-in-draw" {
+        orchard.only("close");
+    }
     OK
 }
 
@@ -429,6 +459,18 @@ fn take_more_than_is_given_back() {
     }
 }
 
+/// Some programs stop themselves alone when the user presses Ctrl+Z, some all that was started with them.
+#[cfg(unix)]
+fn stop_as_ctrl_z_does(stops: &str) {
+    note("other stops");
+    // SAFETY: 0 is the process's group, and the signal is one that stops.
+    unsafe {
+        let who = if stops == "itself" { libc::getpid() } else { 0 };
+        assert_eq!(libc::kill(who, libc::SIGTSTP), 0);
+    }
+    std::thread::sleep(Duration::from_millis(300));
+}
+
 /// Not a test of its own: a program that takes the terminal for itself and leaves it as no program should.
 #[test]
 fn another_program() {
@@ -439,7 +481,13 @@ fn another_program() {
         return;
     };
     println!("the other program");
-    if mode == "is-interrupted" {
+    #[cfg(unix)]
+    if let Some(stops) = mode.strip_prefix("stops-") {
+        stop_as_ctrl_z_does(stops);
+        note("other goes on");
+        std::process::exit(0);
+    }
+    if mode == "is-interrupted" || mode == "is-hung-up" {
         note("other waits");
         std::thread::sleep(Duration::from_secs(20));
         note("nobody interrupted it");
@@ -530,12 +578,23 @@ fn console_modes() -> [u32; 2] {
 /// Ctrl+Break, as the console tells every program in it.
 #[cfg(windows)]
 fn break_later() {
-    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(1));
-        // SAFETY: it takes two numbers; 0 is every program of this console.
-        unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) };
+        break_now();
     });
+}
+
+#[cfg(windows)]
+fn break_now() {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+    // SAFETY: it takes two numbers; 0 is every program of this console.
+    unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) };
+}
+
+#[cfg(unix)]
+fn break_now() {
+    // SAFETY: both numbers are the process's own and a signal's.
+    unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
 }
 
 fn walk_through(orchard: &Orchard) {
@@ -579,8 +638,16 @@ fn walk_through(orchard: &Orchard) {
         }
         _ => note(format!("run {:?}", orchard.run())),
     }
-    if orchard.mode == "closes-inside" {
+    if ["closes-inside", "closes-in-draw"].contains(&orchard.mode.as_str())
+        || orchard.mode.ends_with("and-closes")
+    {
         return;
+    }
+    if orchard.mode.ends_with("hung-up") {
+        std::thread::sleep(Duration::from_secs(1));
+        note("ended its work");
+        orchard.only("close");
+        std::process::exit(0);
     }
     let outside = orchard.text("too late", 0);
     note(format!("text outside {outside}"));
@@ -721,6 +788,7 @@ fn the_terminal_is_handed_over_and_taken_back_however_the_other_program_ends() {
             format!("run {:?}", (OK, [LEFT, 0, 0], ""))
         );
         assert_put_back(&pseudo);
+        assert_goes_on_below(&pseudo);
         #[cfg(unix)]
         assert!(!pseudo.is_raw(), "{ends}: the shell is left raw");
         #[cfg(windows)]
@@ -729,6 +797,162 @@ fn the_terminal_is_handed_over_and_taken_back_however_the_other_program_ends() {
             line(&report, "modes after").replace("after", "before")
         );
     }
+}
+
+/// What the shell says next stands below what stood there before the pages.
+fn assert_goes_on_below(pseudo: &Pseudo) {
+    let screen = pseudo.screen();
+    let place = |text: &str| {
+        let mut lines = screen.lines();
+        lines
+            .position(|line| line.contains(text))
+            .unwrap_or_else(|| {
+                panic!("`{text}` stands there no more:\n{screen}");
+            })
+    };
+    assert!(
+        place("running 1 test") < place("the shell again"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn closing_after_a_hand_over_leaves_the_terminal_as_it_was() {
+    let mode = "hands-over-to-one-that-leaves-it-raw-and-closes";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_eq!(
+        line(&report, "run"),
+        format!("run {:?}", (OK, [LEFT, 0, 0], ""))
+    );
+    assert_put_back(&pseudo);
+    #[cfg(unix)]
+    assert!(!pseudo.is_raw(), "the shell is left raw");
+    #[cfg(windows)]
+    assert_eq!(
+        line(&report, "modes before"),
+        line(&report, "modes after").replace("after", "before")
+    );
+}
+
+#[test]
+fn a_program_that_hands_over_at_the_wrong_time_is_told_by_run_too() {
+    let mut pseudo = Pseudo::start(PROGRAM, "hands-over-at-the-wrong-time", 80, &[]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_eq!(line(&report, "hand_over"), "hand_over 3");
+    assert!(
+        line(&report, "run (3").contains("not being told what was chosen"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn closing_inside_draw_ends_every_call() {
+    let mut pseudo = Pseudo::start(PROGRAM, "closes-in-draw", 80, &[]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    let draws = report
+        .iter()
+        .filter(|line| line.starts_with("draws"))
+        .count();
+    assert_eq!(draws, 1, "{report:?}");
+    assert_put_back(&pseudo);
+}
+
+#[test]
+fn a_signal_goes_before_a_refusal() {
+    let mut pseudo = Pseudo::start(PROGRAM, "signalled-and-answers-7", 80, &[]);
+    let (_, report) = pseudo.ended();
+    assert!(
+        line(&report, "run (").starts_with("run (0, [3, 0, "),
+        "{report:?}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn nothing_is_written_while_nothing_happens() {
+    let pseudo = Pseudo::start(PROGRAM, "idle", 80, &[]);
+    pseudo.wait_for("Trees");
+    std::thread::sleep(Duration::from_millis(500));
+    let written = pseudo.written();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(pseudo.written(), written);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_window_closed_under_a_shell_ends_the_run_and_leaves_the_program_its_time() {
+    for mode in ["hung-up", "hands-over-to-one-that-is-hung-up"] {
+        let mut pseudo = Pseudo::start_in_a_shell(PROGRAM, mode);
+        pseudo.wait_for("Trees");
+        let is_noted =
+            |pseudo: &Pseudo, what: &str| pseudo.report().iter().any(|line| line == what);
+        if mode.starts_with("hands-over") {
+            pseudo.press(&["s"]);
+            pseudo.wait_until("other waits", |pseudo| is_noted(pseudo, "other waits"));
+        }
+        pseudo.close_the_window();
+        pseudo.wait_until("ended its work", |pseudo| {
+            is_noted(pseudo, "ended its work")
+        });
+        let report = pseudo.report();
+        assert!(
+            line(&report, "run (").starts_with("run (0, [3, 0, 1]"),
+            "{mode}: {report:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn ctrl_z_in_the_other_program_gives_the_user_the_shell_and_fg_brings_both_back() {
+    for stops in ["itself", "its-group"] {
+        for is_sent_to_the_background in [false, true] {
+            let mode = format!("hands-over-to-one-that-stops-{stops}");
+            let pseudo = Pseudo::start_in_a_shell(PROGRAM, &mode);
+            let is_noted = |what: &'static str| {
+                pseudo.wait_until(what, |pseudo| {
+                    pseudo.report().iter().any(|line| line.starts_with(what))
+                });
+            };
+            pseudo.wait_for("Trees");
+            pseudo.press(&["s"]);
+            is_noted("other stops");
+            pseudo.press(&["echo first-$((1+1))\r"]);
+            pseudo.wait_for("first-2");
+            if is_sent_to_the_background {
+                pseudo.press(&["bg\r"]);
+                is_noted("the other ended well: true");
+                pseudo.press(&["echo second-$((1+1))\r"]);
+                pseudo.wait_for("second-2");
+            }
+            pseudo.press(&["fg\r"]);
+            is_noted("the other ended well: true");
+            pseudo.wait_for("told 2 times");
+            pseudo.press(&["\u{1b}"]);
+            is_noted("closed");
+            pseudo.press(&["echo third-$((1+1))\r"]);
+            pseudo.wait_for("third-2");
+        }
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn ctrl_z_without_a_shell_to_go_to_changes_nothing() {
+    let mut pseudo = Pseudo::start(PROGRAM, "hands-over-to-one-that-stops-itself", 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    pseudo.wait_for("told 2 times");
+    pseudo.press(&["\u{1b}"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_eq!(line(&report, "other goes on"), "other goes on");
 }
 
 #[test]
