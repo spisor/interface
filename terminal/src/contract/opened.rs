@@ -12,6 +12,8 @@ use super::given::Options;
 use super::guard::{OK, Why};
 use super::table;
 use crate::canvas::Canvas;
+#[cfg(unix)]
+use crate::jobs::Watch;
 use crate::paint::Painter;
 use crate::paste::drop_the_rest;
 use crate::refused::Refused;
@@ -75,6 +77,11 @@ pub struct Opened {
     is_heard: AtomicBool,
     /// Whether it is being told what was chosen, and may hand the terminal over.
     is_told_a_choice: AtomicBool,
+    /// The signals, kept after a run that one of them ended, so that no other ends the program before it ended its work.
+    signals: Mutex<Option<signals::Taken>>,
+    /// While another program has the terminal.
+    #[cfg(unix)]
+    watch: Mutex<Option<Watch>>,
     is_running: Mutex<bool>,
     ran: Condvar,
 }
@@ -111,6 +118,9 @@ impl Opened {
             broken: Mutex::default(),
             is_heard: AtomicBool::new(false),
             is_told_a_choice: AtomicBool::new(false),
+            signals: Mutex::default(),
+            #[cfg(unix)]
+            watch: Mutex::default(),
             is_running: Mutex::default(),
             ran: Condvar::new(),
         }
@@ -202,18 +212,35 @@ impl Opened {
     /// Puts the terminal back until the program returned, so that it can start another one in it.
     pub fn hand_over(&self) -> Result<(), Why> {
         if !self.is_on_its_thread() || !self.is_told_a_choice.load(Ordering::Acquire) {
-            return Err(Refused::new(
+            let refused = Err(Refused::new(
                 "the program is not being told what was chosen",
                 "hand the terminal over inside `chosen`, and return once the other program ended",
             )
             .into());
+            // A program that does not look at the answer would start another one inside its page.
+            return if self.is_on_its_thread() {
+                self.remember_the_fault_of(refused)
+            } else {
+                refused
+            };
         }
         signals::leave_the_keyboard_to_another(true);
         stage::hand_over();
+        #[cfg(unix)]
+        held(&self.watch).get_or_insert_with(Watch::begin);
         Ok(())
     }
 
+    #[cfg(unix)]
+    fn watch_no_more(&self) {
+        drop(held(&self.watch).take());
+    }
+
+    #[cfg(windows)]
+    fn watch_no_more(&self) {}
+
     fn take_back(&self) -> Result<(), Refused> {
+        self.watch_no_more();
         let was_handed_over = stage::take_back().map_err(Refused::of_the_terminal);
         signals::leave_the_keyboard_to_another(false);
         if was_handed_over? {
@@ -232,6 +259,7 @@ impl Opened {
             drop(self.ran.wait_while(running, |is_running| *is_running));
         }
         self.shared.close();
+        drop(held(&self.signals).take());
     }
 
     fn start(&self) -> Result<Running<'_>, Refused> {
@@ -254,6 +282,7 @@ impl Opened {
 
     pub fn run(&self) -> Result<Ending, Refused> {
         let _running = self.start()?;
+        drop(held(&self.signals).take());
         // What was asked for outside a walk ends none.
         let _ = self.shared.asked.ending();
         let (heard, waiting) = (Arc::clone(&self.shared), Arc::clone(&self.shared));
@@ -262,12 +291,20 @@ impl Opened {
             move |_| waiting.wait_for_the_close(),
         )
         .map_err(Refused::of_the_terminal)?;
-        let ended = self.walk_through()?;
-        drop(signals);
-        Ok(match self.shared.asked.ending() {
-            Some(signal @ Ending::Signal(_)) => signal,
-            _ => ended,
-        })
+        let ended = self.walk_through();
+        if let Some(refused) = self.refusal_of_a_broken_one() {
+            return Err(refused);
+        }
+        // Looked for once more, since a signal may end the walk by taking the terminal from under it. The signals are kept
+        // meanwhile, or one that comes now would be lost.
+        if let Some(signal @ Ending::Signal(_)) = self.shared.asked.ending() {
+            *held(&self.signals) = Some(signals);
+            return Ok(signal);
+        }
+        if matches!(ended, Ok(Ending::Signal(_))) {
+            *held(&self.signals) = Some(signals);
+        }
+        ended
     }
 
     fn walk_through(&self) -> Result<Ending, Refused> {
@@ -360,6 +397,8 @@ impl Program for Opened {
         });
         self.is_told_a_choice.store(false, Ordering::Release);
         if !self.may_be_called() {
+            self.watch_no_more();
+            stage::undo();
             signals::leave_the_keyboard_to_another(false);
             return told;
         }

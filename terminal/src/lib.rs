@@ -9,6 +9,8 @@ pub mod canvas;
 #[cfg(feature = "contract")]
 pub mod contract;
 pub mod draw;
+#[cfg(unix)]
+mod jobs;
 pub mod keys;
 pub mod open;
 pub mod paint;

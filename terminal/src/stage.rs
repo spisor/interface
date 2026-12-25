@@ -17,19 +17,32 @@ use ratatui::crossterm::terminal::{
 pub const NO_TERMINAL: &str =
     "the terminal interface needs a terminal, and standard output is not one";
 
+use modes::Modes;
+#[cfg(unix)]
+pub(crate) use modes::{from_the_background, on_the_terminal};
+
 pub type Drawing = Terminal<CrosstermBackend<Stdout>>;
 
 /// How the terminal was before it was taken, none while it is not.
-static BEFORE: Mutex<Option<modes::Modes>> = Mutex::new(None);
+static BEFORE: Mutex<Option<Modes>> = Mutex::new(None);
 
 /// How it was before, while another program has it.
-static HANDED_OVER: Mutex<Option<modes::Modes>> = Mutex::new(None);
+static HANDED_OVER: Mutex<Option<Modes>> = Mutex::new(None);
 
-/// What a program may leave behind that did not put the terminal back, each undone: the part of the window that scrolls,
-/// colours, keys for programs, the mouse, how keys are told, and lines that do not wrap.
-const UNDONE: &str = "\u{1b}[r\u{1b}[0m\u{1b}[?1l\u{1b}>\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1004l\u{1b}[<u\u{1b}[?7h";
+/// What a program may leave behind that did not put the terminal back, each undone: the second screen, the part of the
+/// window that scrolls, colours, keys for programs, the mouse, what is told of the window and its colours, how keys are
+/// told, lines that do not wrap, and a frame that is held back. The cursor is kept, since the first two move it.
+const UNDONE: &str = concat!(
+    "\u{1b}[?2026l",
+    "\u{1b}7\u{1b}[?1049l",
+    "\u{1b}7\u{1b}[r\u{1b}8",
+    "\u{1b}[0m\u{1b}[?1l\u{1b}>",
+    "\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1016l",
+    "\u{1b}[?1004l\u{1b}[?2031l\u{1b}[?2004l",
+    "\u{1b}[<u\u{1b}[>4m\u{1b}[?7h\u{1b}[?25h",
+);
 
-fn before() -> MutexGuard<'static, Option<modes::Modes>> {
+fn before() -> MutexGuard<'static, Option<Modes>> {
     BEFORE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -53,7 +66,7 @@ impl Stage {
             if before.is_some() {
                 return Err("the terminal is taken already".to_owned());
             }
-            *before = Some(modes::Modes::now());
+            *before = Some(Modes::now());
         }
         enter()?;
         let drawing = Terminal::new(CrosstermBackend::new(stdout())).map_err(refused)?;
@@ -68,7 +81,7 @@ impl Drop for Stage {
     }
 }
 
-fn handed_over() -> MutexGuard<'static, Option<modes::Modes>> {
+fn handed_over() -> MutexGuard<'static, Option<Modes>> {
     HANDED_OVER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -91,14 +104,20 @@ pub fn hand_over() {
     }
 }
 
+/// Undoes what another program left behind, for whoever has the terminal next; none when it was not handed over.
+pub fn undo() -> Option<Modes> {
+    let modes = handed_over().take()?;
+    modes.take_back();
+    let _ = execute!(stdout(), Print(UNDONE));
+    Some(modes)
+}
+
 /// Takes the terminal again after another program had it, however that one left it; whether it had been handed over.
 pub fn take_back() -> Result<bool, String> {
-    let Some(modes) = handed_over().take() else {
+    let Some(modes) = undo() else {
         return Ok(false);
     };
-    modes.take_back();
     *before() = Some(modes);
-    execute!(stdout(), Print(UNDONE)).map_err(refused)?;
     enter().map(|()| true)
 }
 
@@ -183,7 +202,7 @@ mod modes {
     pub struct Modes(Option<libc::termios>);
 
     /// The terminal as crossterm finds it: standard input, or the process's own where that is none.
-    fn on_the_terminal<T>(work: impl FnOnce(RawFd) -> T) -> Option<T> {
+    pub fn on_the_terminal<T>(work: impl FnOnce(RawFd) -> T) -> Option<T> {
         // SAFETY: it only looks at the descriptor.
         if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
             return Some(work(libc::STDIN_FILENO));
@@ -193,7 +212,7 @@ mod modes {
     }
 
     /// Runs `work` with SIGTTOU held back, which stops a program in the background that changes its terminal.
-    fn from_the_background(work: impl FnOnce()) {
+    pub fn from_the_background(work: impl FnOnce()) {
         // SAFETY: the sets are the locals, and the one before is put back.
         unsafe {
             let mut held = MaybeUninit::<libc::sigset_t>::zeroed();
@@ -219,15 +238,24 @@ mod modes {
             Modes(on_the_terminal(read).flatten())
         }
 
-        /// A program with jobs of its own puts itself in the terminal's foreground, and killed it stays there.
+        /// A program with jobs of its own puts itself in the terminal's foreground, and killed it stays there. The shell's
+        /// is never taken: where that has the keyboard this process is in the background, and the system stops it until
+        /// the user brings it back.
         pub fn take_back(&self) {
-            from_the_background(|| {
-                on_the_terminal(|terminal| {
-                    // SAFETY: both take numbers, and the group is this process's own.
-                    unsafe { libc::tcsetpgrp(terminal, libc::getpgrp()) }
-                });
-                self.put_back();
+            on_the_terminal(|terminal| {
+                // SAFETY: they take numbers alone.
+                let is_left_behind = unsafe {
+                    let now = libc::tcgetpgrp(terminal);
+                    now != libc::getpgrp() && now != libc::getpgid(libc::getsid(0))
+                };
+                if is_left_behind {
+                    // SAFETY: as above, and the group is this process's own.
+                    from_the_background(|| unsafe {
+                        libc::tcsetpgrp(terminal, libc::getpgrp());
+                    });
+                }
             });
+            self.put_back();
         }
 
         pub fn put_back(&self) {

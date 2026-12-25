@@ -10,7 +10,7 @@ pub struct Taken {
 }
 
 /// Calls `then` with a signal that comes, whose job is to end the program in order, on a thread that is not the
-/// program's. A second signal puts the terminal back and ends the program at once. On Windows the console ends the program as soon as `then`
+/// program's. A second signal other than a hangup puts the terminal back and ends the program at once. On Windows the console ends the program as soon as `then`
 /// returns.
 ///
 /// `heard` is called first and before anything else can happen, so that no signal is lost while `then` starts.
@@ -67,6 +67,10 @@ mod system {
 
     /// Only what a signal handler may do: one write, and errno as it was.
     extern "C" fn on_signal(signal: c_int) {
+        // Asked here, since the other program may be gone and the terminal taken back when the listener gets to it.
+        if [SIGINT, SIGQUIT].contains(&signal) && super::IS_ANOTHERS.load(Ordering::Acquire) {
+            return;
+        }
         let kept = io::Error::last_os_error().raw_os_error();
         tell(signal as u8);
         if let Some(kept) = kept {
@@ -157,9 +161,9 @@ mod system {
         let then = Arc::new(then);
         let mut was_signalled = false;
         while let Some(signal) = heard().filter(|byte| *byte != GIVEN_BACK) {
-            if [SIGINT, SIGQUIT].contains(&signal.into())
-                && super::IS_ANOTHERS.load(Ordering::Acquire)
-            {
+            // A closed window is told twice under a shell with jobs, by the system and by the shell, so a hangup is never
+            // taken for impatience.
+            if was_signalled && c_int::from(signal) == SIGHUP {
                 continue;
             }
             if was_signalled {
