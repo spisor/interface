@@ -8,7 +8,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use ratatui::crossterm::event::{self, Event};
 use terminal_pages::paste::{Arrivals, Arrived, drop_the_rest};
 use terminal_pages::signals;
 use terminal_pages::stage::{self, Drawing, NO_TERMINAL, Stage};
@@ -159,10 +158,6 @@ fn dispatch(
     work.take(command, model);
 }
 
-fn next_event(wait: Duration) -> std::io::Result<Option<Event>> {
-    event::poll(wait)?.then(event::read).transpose()
-}
-
 fn event_loop(
     terminal: &mut Drawing,
     model: &mut Model,
@@ -196,7 +191,7 @@ fn event_loop(
             dispatch(message, model, &mut cursor, client, work);
         }
         let arrived = arrivals
-            .next(POLL_INTERVAL, &mut next_event)
+            .next(POLL_INTERVAL, &mut stage::next_event)
             .map_err(|error| format!("the terminal's events could not be read: {error}"))?;
         let outcome = match arrived {
             None => continue,
@@ -293,7 +288,7 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
             &receiver,
             &screen,
         );
-        drop_the_rest(&mut next_event);
+        drop_the_rest(&mut stage::next_event);
         let _drawing = screen.lock().unwrap_or_else(PoisonError::into_inner);
         stage::put_back();
         outcome
