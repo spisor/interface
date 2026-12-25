@@ -158,11 +158,21 @@ impl Orchard {
     /// Hands the terminal to this very test binary in another mode, and waits for its end.
     fn run_another(&self) -> u32 {
         let status = self.only("hand_over");
-        let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
             .args([OTHER, "--exact", "--nocapture", "--test-threads=1"])
-            .env(MODE, format!("other-{}", self.mode))
-            .spawn()
-            .expect("the other program starts");
+            .env(MODE, format!("other-{}", self.mode));
+        #[cfg(unix)]
+        if self.mode.contains("in-a-group-of-its-own") {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        let mut other = command.spawn().expect("the other program starts");
+        #[cfg(unix)]
+        if self.mode.contains("stops-in-a-group-of-its-own") {
+            let group = i32::try_from(other.id()).unwrap();
+            // SAFETY: it takes two numbers.
+            assert_eq!(unsafe { libc::tcsetpgrp(libc::STDIN_FILENO, group) }, 0);
+        }
         if self.mode == "hands-over-to-one-that-is-killed" {
             while !support::pseudo::noted().contains("other is raw") {
                 std::thread::sleep(Duration::from_millis(20));
@@ -348,6 +358,12 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
             orchard.only("close");
             return OK;
         }
+        "closes-inside-and-is-signalled" => {
+            orchard.only("close");
+            break_now();
+            std::thread::sleep(Duration::from_millis(300));
+            return OK;
+        }
         _ => {}
     }
     let said = match page {
@@ -471,6 +487,30 @@ fn stop_as_ctrl_z_does(stops: &str) {
     std::thread::sleep(Duration::from_millis(300));
 }
 
+/// Twice stopped by Ctrl+Z, each time followed by a line it reads, which the system lets no program in the background do.
+#[cfg(unix)]
+fn stop_and_read_in_a_group_of_its_own() {
+    // SAFETY: they take numbers alone.
+    while unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) != libc::getpgrp() } {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for round in 1..=2 {
+        note(format!("other stops {round}"));
+        // SAFETY: as above.
+        assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGTSTP) }, 0);
+        std::thread::sleep(Duration::from_millis(100));
+        note(format!("other goes on {round}"));
+        read_a_line();
+    }
+}
+
+#[cfg(unix)]
+fn read_a_line() {
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).expect("it is read");
+    note(format!("other read {}", line.trim()));
+}
+
 /// Not a test of its own: a program that takes the terminal for itself and leaves it as no program should.
 #[test]
 fn another_program() {
@@ -481,6 +521,17 @@ fn another_program() {
         return;
     };
     println!("the other program");
+    #[cfg(unix)]
+    if mode == "stops-in-a-group-of-its-own" {
+        stop_and_read_in_a_group_of_its_own();
+        std::process::exit(0);
+    }
+    #[cfg(unix)]
+    if mode == "is-in-a-group-of-its-own-behind" {
+        note("other reads");
+        read_a_line();
+        std::process::exit(0);
+    }
     #[cfg(unix)]
     if let Some(stops) = mode.strip_prefix("stops-") {
         stop_as_ctrl_z_does(stops);
@@ -632,13 +683,22 @@ fn walk_through(orchard: &Orchard) {
             note(format!("leave {}", orchard.leave(5)));
             note(format!("run {:?}", orchard.run()));
         }
+        "hands-over-outside" => {
+            note(format!("hand_over {}", orchard.only("hand_over")));
+            note(format!("run {:?}", orchard.run()));
+        }
         "leaves-twice" => {
             note(format!("run {:?}", orchard.run()));
             note(format!("run {:?}", orchard.run()));
         }
         _ => note(format!("run {:?}", orchard.run())),
     }
-    if ["closes-inside", "closes-in-draw"].contains(&orchard.mode.as_str())
+    if [
+        "closes-inside",
+        "closes-inside-and-is-signalled",
+        "closes-in-draw",
+    ]
+    .contains(&orchard.mode.as_str())
         || orchard.mode.ends_with("and-closes")
     {
         return;
@@ -888,7 +948,7 @@ fn nothing_is_written_while_nothing_happens() {
 #[cfg(unix)]
 fn a_window_closed_under_a_shell_ends_the_run_and_leaves_the_program_its_time() {
     for mode in ["hung-up", "hands-over-to-one-that-is-hung-up"] {
-        let mut pseudo = Pseudo::start_in_a_shell(PROGRAM, mode);
+        let mut pseudo = Pseudo::start_in_a_shell(PROGRAM, mode, false);
         pseudo.wait_for("Trees");
         let is_noted =
             |pseudo: &Pseudo, what: &str| pseudo.report().iter().any(|line| line == what);
@@ -908,38 +968,143 @@ fn a_window_closed_under_a_shell_ends_the_run_and_leaves_the_program_its_time() 
     }
 }
 
+#[cfg(unix)]
+fn wait_until_noted(pseudo: &Pseudo, what: &str) {
+    pseudo.wait_until(what, |pseudo| {
+        pseudo.report().iter().any(|line| line.starts_with(what))
+    });
+}
+
+/// The shell answers only when it has the keyboard.
+#[cfg(unix)]
+fn assert_the_shell_answers(pseudo: &Pseudo, name: &str) {
+    pseudo.press(&[&format!("echo {name}-$((1+1))\r")]);
+    pseudo.wait_for(&format!("{name}-2"));
+}
+
+#[cfg(unix)]
+fn assert_ctrl_z_and_fg(pseudo: &Pseudo, is_sent_to_the_background: bool) {
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    wait_until_noted(pseudo, "other stops");
+    assert_the_shell_answers(pseudo, "first");
+    std::thread::sleep(Duration::from_millis(600));
+    let report = pseudo.report();
+    assert!(
+        !report.iter().any(|line| line == "other goes on"),
+        "nobody brought it back: {report:?}"
+    );
+    if is_sent_to_the_background {
+        pseudo.press(&["bg\r"]);
+        wait_until_noted(pseudo, "the other ended well: true");
+        assert_the_shell_answers(pseudo, "second");
+    }
+    pseudo.press(&["fg\r"]);
+    wait_until_noted(pseudo, "the other ended well: true");
+    pseudo.wait_for("told 2 times");
+    pseudo.press(&["\u{1b}"]);
+    wait_until_noted(pseudo, "closed");
+    assert_the_shell_answers(pseudo, "third");
+}
+
 #[test]
 #[cfg(unix)]
 fn ctrl_z_in_the_other_program_gives_the_user_the_shell_and_fg_brings_both_back() {
     for stops in ["itself", "its-group"] {
         for is_sent_to_the_background in [false, true] {
             let mode = format!("hands-over-to-one-that-stops-{stops}");
-            let pseudo = Pseudo::start_in_a_shell(PROGRAM, &mode);
-            let is_noted = |what: &'static str| {
-                pseudo.wait_until(what, |pseudo| {
-                    pseudo.report().iter().any(|line| line.starts_with(what))
-                });
-            };
-            pseudo.wait_for("Trees");
-            pseudo.press(&["s"]);
-            is_noted("other stops");
-            pseudo.press(&["echo first-$((1+1))\r"]);
-            pseudo.wait_for("first-2");
-            if is_sent_to_the_background {
-                pseudo.press(&["bg\r"]);
-                is_noted("the other ended well: true");
-                pseudo.press(&["echo second-$((1+1))\r"]);
-                pseudo.wait_for("second-2");
-            }
-            pseudo.press(&["fg\r"]);
-            is_noted("the other ended well: true");
-            pseudo.wait_for("told 2 times");
-            pseudo.press(&["\u{1b}"]);
-            is_noted("closed");
-            pseudo.press(&["echo third-$((1+1))\r"]);
-            pseudo.wait_for("third-2");
+            let pseudo = Pseudo::start_in_a_shell(PROGRAM, &mode, false);
+            assert_ctrl_z_and_fg(&pseudo, is_sent_to_the_background);
         }
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_shell_inside_a_shell_keeps_the_keyboard_after_bg() {
+    let mode = "hands-over-to-one-that-stops-itself";
+    let pseudo = Pseudo::start_in_a_shell(PROGRAM, mode, true);
+    assert_ctrl_z_and_fg(&pseudo, true);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_program_in_a_group_of_its_own_gets_through_ctrl_z_bg_and_fg_in_every_order() {
+    for ways in [[false, false], [false, true], [true, false], [true, true]] {
+        let mode = "hands-over-to-one-that-stops-in-a-group-of-its-own";
+        let pseudo = Pseudo::start_in_a_shell(PROGRAM, mode, false);
+        pseudo.wait_for("Trees");
+        pseudo.press(&["s"]);
+        for (round, is_sent_to_the_background) in (1..).zip(ways) {
+            wait_until_noted(&pseudo, &format!("other stops {round}"));
+            assert_the_shell_answers(&pseudo, &format!("stopped{round}"));
+            std::thread::sleep(Duration::from_millis(400));
+            let goes_on = format!("other goes on {round}");
+            let report = pseudo.report();
+            assert!(
+                !report.contains(&goes_on),
+                "nobody brought it back: {report:?}"
+            );
+            if is_sent_to_the_background {
+                pseudo.press(&["bg\r"]);
+                wait_until_noted(&pseudo, &goes_on);
+                assert_the_shell_answers(&pseudo, &format!("behind{round}"));
+            }
+            pseudo.press(&["fg\r"]);
+            wait_until_noted(&pseudo, &goes_on);
+            std::thread::sleep(Duration::from_millis(400));
+            pseudo.press(&[&format!("line{round}\r")]);
+            wait_until_noted(&pseudo, &format!("other read line{round}"));
+        }
+        pseudo.wait_for("told 2 times");
+        pseudo.press(&["\u{1b}"]);
+        wait_until_noted(&pseudo, "closed");
+        assert_the_shell_answers(&pseudo, "last");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_program_started_behind_and_never_put_in_front_gets_the_keyboard_when_it_asks() {
+    let mode = "hands-over-to-one-that-is-in-a-group-of-its-own-behind";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    wait_until_noted(&pseudo, "other reads");
+    std::thread::sleep(Duration::from_millis(400));
+    pseudo.press(&["line\r"]);
+    wait_until_noted(&pseudo, "other read line");
+    pseudo.wait_for("told 2 times");
+    pseudo.press(&["\u{1b}"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_signal_after_closing_inside_a_page_finds_the_terminal_put_back() {
+    let mut pseudo = Pseudo::start(PROGRAM, "closes-inside-and-is-signalled", 80, &[]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert!(
+        line(&report, "run (").starts_with("run (0, [3, 0, 15]"),
+        "{report:?}"
+    );
+    assert_put_back(&pseudo);
+    assert!(!pseudo.is_raw(), "the shell is left raw");
+}
+
+#[test]
+fn a_hand_over_refused_outside_a_run_does_not_end_the_next_one() {
+    let mut pseudo = Pseudo::start(PROGRAM, "hands-over-outside", 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["\u{1b}"]);
+    let (_, report) = pseudo.ended();
+    assert_eq!(line(&report, "hand_over"), "hand_over 3");
+    assert_eq!(
+        line(&report, "run"),
+        format!("run {:?}", (OK, [LEFT, 0, 0], ""))
+    );
 }
 
 #[test]
