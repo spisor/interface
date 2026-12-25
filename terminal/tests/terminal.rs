@@ -157,7 +157,6 @@ impl Orchard {
         ]
     }
 
-    /// Hands the terminal to this very test binary in another mode, and waits for its end.
     fn needs_its_data(&self) {
         assert!(
             self.data.get().is_some(),
@@ -165,6 +164,7 @@ impl Orchard {
         );
     }
 
+    /// Hands the terminal to this very test binary in another mode, and waits for its end.
     fn run_another(&self) -> u32 {
         let status = self.only("hand_over");
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
