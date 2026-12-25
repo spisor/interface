@@ -69,7 +69,7 @@ fn beside_the_program(name: &str) -> Result<PathBuf, String> {
         })
 }
 
-fn host_checked_by(standard: &Standard, core_library: &Path) -> Result<Host, String> {
+fn host_reading_with(standard: &Standard, core_library: &Path) -> Result<Host, String> {
     let core = CoreBinary::load(core_library).map_err(|failure| {
         format!(
             "the core {} could not be loaded: {failure}",
@@ -79,7 +79,7 @@ fn host_checked_by(standard: &Standard, core_library: &Path) -> Result<Host, Str
     Host::create(
         &core,
         HostOptions {
-            description_check: Some(Arc::new(standard.descriptions().clone())),
+            contracts_reader: Some(Arc::new(standard.contracts_reader().clone())),
             ..HostOptions::default()
         },
     )
@@ -266,7 +266,7 @@ impl RuntimeClient {
                 weivel.standard.display()
             )
         })?;
-        let host = host_checked_by(&standard, &weivel.core)?;
+        let host = host_reading_with(&standard, &weivel.core)?;
         match services_of(&host, &standard, runtime_library) {
             Ok(services) => Ok(RuntimeClient {
                 host,
