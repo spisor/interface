@@ -43,6 +43,20 @@ pub unsafe fn text(callers: *const c_char) -> Option<String> {
     })
 }
 
+/// A word of the program's own, none for NULL and an empty one. It is given back, so it has to come back unchanged.
+unsafe fn own_word(callers: *const c_char) -> Result<Option<String>, Why> {
+    if callers.is_null() {
+        return Ok(None);
+    }
+    let word = unsafe { CStr::from_ptr(callers) }.to_str().map_err(|_| {
+        Refused::new(
+            "a word the program is given back is no UTF-8",
+            "make ids and names of UTF-8 text",
+        )
+    })?;
+    Ok((!word.is_empty()).then(|| word.to_owned()))
+}
+
 unsafe fn line(callers: *const c_char) -> String {
     one_line(&unsafe { text(callers) }.unwrap_or_default())
 }
@@ -181,7 +195,7 @@ pub unsafe fn row(sheet: &mut Sheet, callers: *const table::Row) -> Result<(), W
     if given.label.is_null() {
         return Err(Why::Malformed);
     }
-    let id = unsafe { text(given.id) }.filter(|id| !id.is_empty());
+    let id = unsafe { own_word(given.id) }?;
     if let Some(id) = id.as_deref()
         && sheet.choices().any(|choice| choice == id)
     {

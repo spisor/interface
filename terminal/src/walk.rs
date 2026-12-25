@@ -50,15 +50,16 @@ impl Asked {
         self.changed.store(true, Ordering::Release);
     }
 
-    /// The walk ends; the first to ask says why.
+    /// The walk ends. A signal says why whatever else was asked, since it ends the program; else the first to ask does.
     pub fn end(&self, ending: Ending) {
-        self.ending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert(ending);
+        let mut asked = self.ending.lock().unwrap_or_else(PoisonError::into_inner);
+        if asked.is_none() || matches!(ending, Ending::Signal(_)) {
+            *asked = Some(ending);
+        }
     }
 
-    fn ending(&self) -> Option<Ending> {
+    /// Why the walk is to end, none while it is not.
+    pub fn ending(&self) -> Option<Ending> {
         self.ending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -81,14 +82,14 @@ pub fn walk<B: Backend>(
     let mut arrivals = Arrivals::new(cfg!(windows));
     asked.change();
     loop {
+        if let Some(ending) = asked.ending() {
+            return Ok(ending);
+        }
         terminal
             .draw(|frame| draw(frame, painter, name, &sheet, &mut cursor))
             .map_err(|error| {
                 Refused::of_the_terminal(format!("the terminal could not be drawn: {error}"))
             })?;
-        if let Some(ending) = asked.ending() {
-            return Ok(ending);
-        }
         if asked.changed.swap(false, Ordering::AcqRel) {
             sheet = page.tell()?;
             cursor.follow(&sheet);
@@ -108,5 +109,22 @@ pub fn walk<B: Backend>(
                 asked.change();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Asked, Ending};
+
+    #[test]
+    fn a_signal_is_told_whatever_else_was_asked_and_the_first_of_the_rest() {
+        let asked = Asked::default();
+        asked.end(Ending::Asked(5));
+        asked.end(Ending::Left);
+        assert_eq!(asked.ending(), Some(Ending::Asked(5)));
+        asked.end(Ending::Asked(5));
+        asked.end(Ending::Signal(15));
+        asked.end(Ending::Left);
+        assert_eq!(asked.ending(), Some(Ending::Signal(15)));
     }
 }

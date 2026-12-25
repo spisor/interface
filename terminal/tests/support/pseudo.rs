@@ -28,7 +28,7 @@ pub struct Pseudo {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn Child + Send + Sync>,
     report: PathBuf,
-    _master: Box<dyn MasterPty + Send>,
+    master: Box<dyn MasterPty + Send>,
 }
 
 impl Pseudo {
@@ -93,7 +93,7 @@ impl Pseudo {
             writer,
             child,
             report,
-            _master: pair.master,
+            master: pair.master,
         }
     }
 
@@ -105,6 +105,18 @@ impl Pseudo {
         let seen = self.seen.lock().unwrap();
         let screen = seen.screen.screen();
         screen.alternate_screen() || screen.hide_cursor() || screen.bracketed_paste()
+    }
+
+    #[cfg(unix)]
+    pub fn is_raw(&self) -> bool {
+        let terminal = self.master.as_raw_fd().expect("the terminal's own side");
+        let mut modes = std::mem::MaybeUninit::<libc::termios>::zeroed();
+        // SAFETY: the terminal is open, and its modes are written into the local.
+        let modes = unsafe {
+            assert_eq!(libc::tcgetattr(terminal, modes.as_mut_ptr()), 0);
+            modes.assume_init()
+        };
+        modes.c_lflag & (libc::ICANON | libc::ECHO) == 0
     }
 
     pub fn wait_for(&self, text: &str) {
