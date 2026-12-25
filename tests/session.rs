@@ -5,7 +5,7 @@ use spisor_interface::model::{Model, Session};
 use std::ffi::OsString;
 
 use spisor_interface::runtime_client::{EntryKind, SettingDeclaration};
-use spisor_interface::theme::ColourDepth;
+use terminal_pages::theme::ColourDepth;
 
 #[test]
 fn the_session_c_answers_holds_the_installed_plugin_its_description_and_its_config_scope() {

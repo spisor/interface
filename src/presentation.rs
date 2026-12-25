@@ -3,13 +3,13 @@
 
 use std::fmt;
 
+use terminal_pages::theme::Role;
 use weivel_rust::host::Tree;
 
 use crate::components::Component;
 use crate::model::{Field, FieldValue, Model, Pending, Redacted, Screen};
 use crate::pages::{form_title, shown as shown_page};
 use crate::runtime_client::{EntryKind, FieldKind, ListState, NavigationEntry};
-use crate::theme::Role;
 
 /// The one length a typed or saved secret is masked at, so the mask tells nothing of how much was typed.
 pub const SECRET_MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";

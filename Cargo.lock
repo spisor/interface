@@ -667,7 +667,7 @@ dependencies = [
  "libc",
  "ratatui",
  "serde_json",
- "signal-hook",
+ "terminal-pages",
  "weivel-rust",
  "windows-sys",
 ]
@@ -725,6 +725,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "terminal-pages"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ratatui",
+ "signal-hook",
+ "windows-sys",
 ]
 
 [[package]]

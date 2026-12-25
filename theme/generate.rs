@@ -495,49 +495,11 @@ fn write_scales(source: &mut String, colours: &Colours) {
     );
 }
 
+/// A role the library knows and the file does not name, or the other way round, does not compile.
 fn write_roles(source: &mut String, roles: &[Role], colours: &Colours) {
-    source.push_str(
-        "/// Every role the token file names, the only colours the interface draws with.\n\
-         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum Role {\n",
-    );
+    source.push_str("fn role_steps(role: Role) -> [RoleStep; 2] {\n    match role {\n");
     for role in roles {
-        let _ = writeln!(source, "    {},", variant_name(&role.name));
-    }
-    let _ = writeln!(
-        source,
-        "}}\n\nimpl Role {{\n    /// Every role, by name.\n    pub const ALL: [Role; {}] = [",
-        roles.len()
-    );
-    for role in roles {
-        let _ = writeln!(source, "        Role::{},", variant_name(&role.name));
-    }
-    source.push_str("    ];\n\n    /// The role's name in the token file.\n    pub fn name(self) -> &'static str {\n        match self {\n");
-    for role in roles {
-        let _ = writeln!(
-            source,
-            "            Role::{} => \"{}\",",
-            variant_name(&role.name),
-            role.name
-        );
-    }
-    source.push_str("        }\n    }\n\n    /// What the role colours.\n    pub fn role_use(self) -> RoleUse {\n        match self {\n");
-    for role in roles {
-        let _ = writeln!(
-            source,
-            "            Role::{} => RoleUse::{},",
-            variant_name(&role.name),
-            role.use_variant
-        );
-    }
-    source.push_str(
-        "        }\n    }\n\n    fn steps(self) -> [RoleStep; 2] {\n        match self {\n",
-    );
-    for role in roles {
-        let _ = write!(
-            source,
-            "            Role::{} => [",
-            variant_name(&role.name)
-        );
+        let _ = write!(source, "        Role::{} => [", variant_name(&role.name));
         for step in &role.steps {
             let _ = write!(
                 source,
@@ -549,7 +511,15 @@ fn write_roles(source: &mut String, roles: &[Role], colours: &Colours) {
         }
         source.push_str("],\n");
     }
-    source.push_str("        }\n    }\n}\n\n");
+    source.push_str("    }\n}\n\n");
+    for role in roles {
+        let _ = writeln!(
+            source,
+            "const _: () = assert!(matches!(Role::{}.role_use(), RoleUse::{}));",
+            variant_name(&role.name),
+            role.use_variant
+        );
+    }
 }
 
 /// The Rust the token file at `path` turns into, for `$OUT_DIR/theme.rs`.
@@ -605,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_committed_token_file_is_read() {
-        assert!(generated_from(&tokens().to_string()).contains("pub enum Role"));
+        assert!(generated_from(&tokens().to_string()).contains("fn role_steps"));
     }
 
     #[test]

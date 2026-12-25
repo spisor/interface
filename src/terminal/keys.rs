@@ -1,6 +1,7 @@
 //! What a key asks of the model on each screen, and the line of keys each screen shows.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use terminal_pages::paste::types_a_character;
 use weivel_rust::host::Tree;
 
 use super::Cursor;
@@ -184,12 +185,6 @@ fn change_text(key: KeyEvent, editing: &mut Editing) {
         }
         _ => {}
     }
-}
-
-/// Whether `key` types its character: Control with Alt is how a Windows console tells of AltGr, which types @ or \ on
-/// many keyboards.
-pub fn types_a_character(key: &KeyEvent) -> bool {
-    !key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT)
 }
 
 const SEVERAL_LINES: &str =

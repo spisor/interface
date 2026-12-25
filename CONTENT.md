@@ -51,7 +51,7 @@ with the session, and what can be done with an account comes from what the plugi
 - A plugin's settings that its manifest calls `advanced` stand below the others.
 
 **A paste is one text on every page** and goes into a field alone, as one line: line breaks at its end are dropped, one
-within is refused. A Windows console hands a paste over as keys, so there `src/terminal/paste.rs` takes keys that come
+within is refused. A Windows console hands a paste over as keys, so there `terminal/src/paste.rs` takes keys that come
 sooner after each other than a hand types them as one paste, with the marks a terminal puts around it or without. What
 still comes when the interface is left is dropped, so no part of it reaches the shell. Control with Alt is a character,
 since that is how a Windows console tells of AltGr.

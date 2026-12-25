@@ -12,8 +12,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use fixture_home::{FixtureHome, HANG_ACTION, HungProcesses, PATIENCE, client, support};
-use spisor_interface::signals::{end_after, stop_actions_on_signal};
+use spisor_interface::terminal::stop_actions_on_signal;
 use spisor_interface::work::Actions;
+use terminal_pages::signals::end_after;
 
 const MODE: &str = "SPISOR_SIGNAL_EXIT_MODE";
 const SIGTERM: i32 = 15;
@@ -45,7 +46,7 @@ fn the_interface_a_parent_signals() {
     } else {
         std::mem::forget(actions.start());
     }
-    stop_actions_on_signal(actions, end_after).expect("the signals are taken");
+    let _signals = stop_actions_on_signal(actions, end_after).expect("the signals are taken");
     println!("{said}");
     wait_forever();
 }

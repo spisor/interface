@@ -3,34 +3,29 @@
 
 mod draw;
 pub mod keys;
-pub mod paste;
-mod wrap;
 
-use std::io::IsTerminal;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
-use ratatui::crossterm::execute;
+use ratatui::crossterm::event::{self, Event};
+use terminal_pages::paste::{Arrivals, Arrived, drop_the_rest};
+use terminal_pages::signals;
+use terminal_pages::stage::{self, Drawing, NO_TERMINAL, Stage};
+use terminal_pages::theme::{ColourDepth, Theme, terminal_scheme};
 use weivel_rust::host::Tree;
 
 pub use draw::draw;
 use keys::Outcome;
-use paste::{Arrivals, Arrived, drop_the_rest};
 
 use crate::browser::browse;
 use crate::command_line::UiRequest;
 use crate::model::{Choosing, Command, Left, Message, Model, Screen, Session};
 use crate::presentation::{Editing, editing_text, title_of};
 use crate::runtime_client::{FieldKind, RuntimeClient, WeivelLibraries};
-use crate::signals::{end_after, stop_actions_on_signal};
-use crate::theme::{ColourDepth, Theme, terminal_scheme};
+use crate::theme::of_preferences;
 use crate::work::{Actions, Worker, environment};
 
-pub const NO_TERMINAL: &str =
-    "the terminal interface needs a terminal, and standard output is not one";
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// What the terminal shows beyond the model: the row the cursor is on, and a field being typed.
@@ -168,7 +163,7 @@ fn next_event(wait: Duration) -> std::io::Result<Option<Event>> {
 }
 
 fn event_loop(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Drawing,
     model: &mut Model,
     client: &RuntimeClient,
     work: &Work,
@@ -185,7 +180,7 @@ fn event_loop(
             .as_ref()
             .is_none_or(|(preferences, _)| *preferences != model.preferences.0)
         {
-            let theme = Theme::of_preferences(&model.preferences.0, system);
+            let theme = of_preferences(&model.preferences.0, system);
             themed = Some((model.preferences.0.clone(), theme));
         }
         let theme = themed.as_ref().expect("the theme was just chosen").1;
@@ -223,9 +218,17 @@ fn event_loop(
     }
 }
 
-fn restore() {
-    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
-    ratatui::restore();
+/// On a terminal's signal, stops every action `actions` holds and then calls `then` with the signal, whose job is to
+/// end the interface. A POSIX action leads a process group of its own, so the signal that ends the interface never
+/// reaches it, and a Windows action runs in a job of its own that the interface's end leaves running.
+pub fn stop_actions_on_signal(
+    actions: Actions,
+    then: impl Fn(i32) + Send + Sync + 'static,
+) -> Result<signals::Taken, String> {
+    signals::take(move |signal| {
+        actions.stop_all();
+        then(signal);
+    })
 }
 
 /// Draws the session of the request's loader, or spisor-host's own, in this terminal until the user leaves, and answers
@@ -243,19 +246,19 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
     {
         return Err(why);
     }
-    if !std::io::stdout().is_terminal() {
+    if !stage::is_there() {
         return Err(NO_TERMINAL.to_owned());
     }
     let (sender, receiver) = channel();
     let actions = Actions::default();
     let screen = Arc::new(Mutex::new(()));
     let restored_by_the_signal = Arc::clone(&screen);
-    stop_actions_on_signal(actions.clone(), move |signal| {
+    let _signals = stop_actions_on_signal(actions.clone(), move |signal| {
         let _drawing = restored_by_the_signal
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        restore();
-        end_after(signal);
+        stage::put_back();
+        signals::end_after(signal);
     })?;
     let work = Work {
         worker: Worker {
@@ -267,11 +270,8 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
         sender,
         actions,
     };
-    let mut terminal = ratatui::try_init().map_err(|error| {
-        ratatui::restore();
-        format!("the terminal could not be set up: {error}")
-    })?;
-    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    stage::put_back_on_panic();
+    let mut stage = Stage::take()?;
     if model.session().loader.is_some() {
         if let Some(page) = request.screen.clone() {
             model.open_on(page, &client);
@@ -281,7 +281,7 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
     }
     run_until_quit(&work, || {
         let outcome = event_loop(
-            &mut terminal,
+            &mut stage.drawing,
             &mut model,
             &client,
             &work,
@@ -290,7 +290,7 @@ pub fn run(request: &UiRequest) -> Result<Left, String> {
         );
         drop_the_rest(&mut next_event);
         let _drawing = screen.lock().unwrap_or_else(PoisonError::into_inner);
-        restore();
+        stage::put_back();
         outcome
     })
 }
