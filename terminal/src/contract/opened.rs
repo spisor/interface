@@ -375,7 +375,9 @@ impl Opened {
 
     /// Whether the program may still be called: not once it closed its pages, or after a panic of the library's own.
     fn may_be_called(&self) -> bool {
-        held(&self.broken).is_none() && !*held(&self.shared.is_closed)
+        let is_closed =
+            self.is_closed_inside.load(Ordering::Acquire) || *held(&self.shared.is_closed);
+        !is_closed && held(&self.broken).is_none()
     }
 }
 
