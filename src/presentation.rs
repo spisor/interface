@@ -1,9 +1,8 @@
 //! What is shown of the model, decided apart from the drawing: each screen's title and rows, a value as text, what a
 //! field holds, and the value a typed text stands for.
 
-use std::fmt;
-
 use terminal_pages::theme::Role;
+use terminal_pages::typing::SECRET_MASK;
 use weivel_rust::host::Tree;
 
 use crate::components::Component;
@@ -11,8 +10,6 @@ use crate::model::{Field, FieldValue, Model, Pending, Redacted, Screen};
 use crate::pages::{form_title, shown as shown_page};
 use crate::runtime_client::{EntryKind, FieldKind, ListState, NavigationEntry};
 
-/// The one length a typed or saved secret is masked at, so the mask tells nothing of how much was typed.
-pub const SECRET_MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
 pub const NOTHING_ENABLED: &str = "No plugin is enabled here yet.";
 pub const CANNOT_BE_DRAWN: &str = "Cannot be drawn";
 pub const NO_SETTINGS: &str = "This plugin declares no settings.";
@@ -31,94 +28,6 @@ pub const ACTION_LABEL: &str = "Action";
 pub const STATE_LABEL: &str = "State";
 pub const NO_PLUGIN_LISTED: &str = "No plugin is listed.";
 pub const UNAVAILABLE: &str = "unavailable";
-
-/// A field's text while the user types it, which only a save hands C. Its Debug output never shows the text, since
-/// the field may be a secret.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Editing {
-    pub key: String,
-    pub buffer: String,
-    /// Why the last submit kept the field open, until the text changes.
-    pub problem: Option<String>,
-    /// How many characters stand behind the caret.
-    behind: usize,
-}
-
-impl Editing {
-    pub fn new(key: String, buffer: String) -> Editing {
-        Editing {
-            key,
-            buffer,
-            problem: None,
-            behind: 0,
-        }
-    }
-
-    fn caret(&self) -> usize {
-        self.buffer
-            .char_indices()
-            .rev()
-            .take(self.behind)
-            .last()
-            .map_or(self.buffer.len(), |(place, _)| place)
-    }
-
-    /// The text before the caret and the one behind it.
-    pub fn around_the_caret(&self) -> (&str, &str) {
-        self.buffer.split_at(self.caret())
-    }
-
-    pub fn insert(&mut self, text: &str) {
-        self.buffer.insert_str(self.caret(), text);
-        self.problem = None;
-    }
-
-    pub fn delete_before(&mut self) {
-        let caret = self.caret();
-        if let Some(before) = self.buffer[..caret].chars().next_back() {
-            self.buffer.remove(caret - before.len_utf8());
-        }
-        self.problem = None;
-    }
-
-    pub fn delete_behind(&mut self) {
-        if self.behind > 0 {
-            self.buffer.remove(self.caret());
-            self.behind -= 1;
-        }
-        self.problem = None;
-    }
-
-    pub fn move_left(&mut self) {
-        self.behind = (self.behind + 1).min(self.buffer.chars().count());
-    }
-
-    pub fn move_right(&mut self) {
-        self.behind = self.behind.saturating_sub(1);
-    }
-
-    pub fn move_to_start(&mut self) {
-        self.behind = self.buffer.chars().count();
-    }
-
-    pub fn move_to_end(&mut self) {
-        self.behind = 0;
-    }
-}
-
-impl fmt::Debug for Editing {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Editing")
-            .field("key", &self.key)
-            .field("buffer", &Redacted(Tree::Null))
-            .field(
-                "problem",
-                &self.problem.as_ref().map(|_| Redacted(Tree::Null)),
-            )
-            .finish()
-    }
-}
 
 fn number_text(number: f64) -> String {
     if number.fract() == 0.0 && number.abs() < 1e15 {
@@ -375,33 +284,12 @@ pub fn title_of(model: &Model) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Editing, typed_value};
+    use super::typed_value;
     use crate::runtime_client::FieldKind;
     use weivel_rust::host::Tree;
 
     fn no_json(_text: &str) -> Result<Tree, String> {
         Err("no JSON is read here".to_owned())
-    }
-
-    #[test]
-    fn a_text_is_changed_where_the_caret_stands() {
-        let mut editing = Editing::new("address".to_owned(), "htps://\u{e4}.test".to_owned());
-        editing.move_to_start();
-        editing.delete_before();
-        editing.move_right();
-        editing.move_right();
-        editing.insert("t");
-        assert_eq!(editing.around_the_caret(), ("htt", "ps://\u{e4}.test"));
-        editing.move_to_end();
-        for _ in 0..5 {
-            editing.move_left();
-        }
-        editing.delete_before();
-        assert_eq!(editing.buffer, "https://.test");
-        editing.delete_behind();
-        editing.move_to_end();
-        editing.delete_behind();
-        assert_eq!(editing.buffer, "https://test");
     }
 
     #[test]

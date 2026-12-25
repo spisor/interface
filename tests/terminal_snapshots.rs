@@ -12,7 +12,7 @@ use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier};
 use spisor_interface::model::{ActionResult, Command, Message, Model, Pending, Redacted, Screen};
-use spisor_interface::presentation::{Editing, navigation_rows};
+use spisor_interface::presentation::navigation_rows;
 use spisor_interface::runtime_client::{
     EntryKind, FieldKind, NavigationEntry, Problem, RuntimeClient,
 };
@@ -20,6 +20,7 @@ use spisor_interface::terminal::keys::{Outcome, handle};
 use spisor_interface::terminal::{Cursor, draw};
 use spisor_interface::theme::themed;
 use terminal_pages::theme::{ColourDepth, Role, Scheme};
+use terminal_pages::typing::Editing;
 use weivel_rust::host::Tree;
 
 const WIDTH: u16 = 80;

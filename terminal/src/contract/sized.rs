@@ -4,7 +4,7 @@
 use std::mem::{MaybeUninit, offset_of, size_of};
 use std::ptr::{copy_nonoverlapping, from_ref, write_bytes};
 
-use super::table::{Ending, Options, Page, Refusal, Row};
+use super::table::{Bar, Column, Ending, Field, Options, Program, Refusal, Row};
 
 /// A struct that begins with its `size`, a U32.
 ///
@@ -27,8 +27,11 @@ macro_rules! first_shape {
 first_shape!(Options, colour_count: usize);
 first_shape!(Refusal, storage: *mut u8);
 first_shape!(Ending, signal: u32);
-first_shape!(Row, role: u32);
-first_shape!(Page, chosen: usize);
+first_shape!(Column, rank: u32);
+first_shape!(Row, about: *const u8);
+first_shape!(Bar, detail: *const u8);
+first_shape!(Field, problem: *const u8);
+first_shape!(Program, left: usize);
 
 unsafe fn size_of_callers<T>(callers: *const T) -> usize {
     unsafe { callers.cast::<u32>().read() as usize }

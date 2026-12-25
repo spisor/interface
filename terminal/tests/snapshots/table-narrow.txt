@@ -1,0 +1,24 @@
+┌ Orchard / Trees ───────────────────────────────┐
+│    this field  [ all ]                         │
+│                                                │
+│  Open now                                      │
+│  tree        state                             │
+│› old-pear    ! waits for a ladder              │
+│  young-plum  grows                             │
+│                                                │
+│  Last year                                     │
+│  cherry                                        │
+│    felled                                      │
+│                                                │
+│                                                │
+│                                                │
+│                                                │
+│                                                │
+│                                                │
+│                                                │
+│────────────────────────────────────────────────│
+│  old-pear is reached from the other side, so   │
+│  the ladder is brought there.                  │
+│  The ladder is on its way.                     │
+└────────────────────────────────────────────────┘
+ enter look at it   c stop   tab this …   esc back

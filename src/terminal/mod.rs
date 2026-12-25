@@ -12,7 +12,8 @@ use ratatui::crossterm::event::{self, Event};
 use terminal_pages::paste::{Arrivals, Arrived, drop_the_rest};
 use terminal_pages::signals;
 use terminal_pages::stage::{self, Drawing, NO_TERMINAL, Stage};
-use terminal_pages::theme::{ColourDepth, Theme, terminal_scheme};
+use terminal_pages::theme::{ColourDepth, terminal_scheme};
+use terminal_pages::typing::Editing;
 use weivel_rust::host::Tree;
 
 pub use draw::draw;
@@ -21,9 +22,9 @@ use keys::Outcome;
 use crate::browser::browse;
 use crate::command_line::UiRequest;
 use crate::model::{Choosing, Command, Left, Message, Model, Screen, Session};
-use crate::presentation::{Editing, editing_text, title_of};
+use crate::presentation::{editing_text, title_of};
 use crate::runtime_client::{FieldKind, RuntimeClient, WeivelLibraries};
-use crate::theme::of_preferences;
+use crate::theme::{Themed, of_preferences};
 use crate::work::{Actions, Worker, environment};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -174,7 +175,7 @@ fn event_loop(
     let system = terminal_scheme(|name| std::env::var_os(name));
     let mut cursor = Cursor::default();
     let mut arrivals = Arrivals::new(cfg!(windows));
-    let mut themed: Option<(Tree, Theme)> = None;
+    let mut themed: Option<(Tree, Themed)> = None;
     loop {
         if themed
             .as_ref()
@@ -225,10 +226,13 @@ pub fn stop_actions_on_signal(
     actions: Actions,
     then: impl Fn(i32) + Send + Sync + 'static,
 ) -> Result<signals::Taken, String> {
-    signals::take(move |signal| {
-        actions.stop_all();
-        then(signal);
-    })
+    signals::take(
+        |_| {},
+        move |signal| {
+            actions.stop_all();
+            then(signal);
+        },
+    )
 }
 
 /// Draws the session of the request's loader, or spisor-host's own, in this terminal until the user leaves, and answers

@@ -2,7 +2,7 @@
 //! into the theme the terminal library draws with.
 
 use ratatui::style::Color;
-use terminal_pages::theme::{Palette, Rgb, Role, RoleColour, RoleUse, Scheme, Theme};
+use terminal_pages::theme::{ColourDepth, Palette, Rgb, Role, RoleColour, RoleUse, Scheme, Theme};
 use weivel_rust::host::Tree;
 
 /// A scale's own terminal colours of the 16: its hue, its light form, and the one that reads on white.
@@ -40,8 +40,30 @@ struct RoleStep {
 
 include!(concat!(env!("OUT_DIR"), "/theme.rs"));
 
-fn role_colour(role: Role, scheme: Scheme, accent: usize) -> RoleColour {
-    let step = &role_steps(role)[scheme as usize];
+/// The library's theme with the surface that only the interface draws on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Themed {
+    pub theme: Theme,
+    surface: RoleColour,
+}
+
+impl Themed {
+    /// The background of a framed unit above the page, none where the terminal shows no colour.
+    pub fn surface(&self, depth: ColourDepth) -> Option<Color> {
+        self.theme.background(self.surface, depth)
+    }
+}
+
+impl std::ops::Deref for Themed {
+    type Target = Theme;
+
+    fn deref(&self) -> &Theme {
+        &self.theme
+    }
+}
+
+fn colour_of(steps: &[RoleStep; 2], scheme: Scheme, accent: usize) -> RoleColour {
+    let step = &steps[scheme as usize];
     let scale = &SCALES[match step.scale {
         ScaleOf::Neutral => NEUTRAL_SCALE,
         ScaleOf::Accent => accent,
@@ -66,7 +88,7 @@ fn role_colour(role: Role, scheme: Scheme, accent: usize) -> RoleColour {
 
 /// The theme in `scheme` with the accent `accent` names, the token file's own accent when it names no scale of the
 /// file or names the neutral.
-pub fn themed(scheme: Scheme, accent: Option<&str>) -> Theme {
+pub fn themed(scheme: Scheme, accent: Option<&str>) -> Themed {
     let accent = accent
         .and_then(|name| {
             SCALES
@@ -75,9 +97,12 @@ pub fn themed(scheme: Scheme, accent: Option<&str>) -> Theme {
                 .position(|(index, scale)| index != NEUTRAL_SCALE && scale.name == name)
         })
         .unwrap_or(DEFAULT_ACCENT_SCALE);
-    let palette: Palette =
-        Scheme::ALL.map(|scheme| Role::ALL.map(|role| role_colour(role, scheme, accent)));
-    Theme::new(scheme, palette)
+    let palette: Palette = Scheme::ALL
+        .map(|scheme| Role::ALL.map(|role| colour_of(&role_steps(role), scheme, accent)));
+    Themed {
+        theme: Theme::new(scheme, palette),
+        surface: colour_of(&SURFACE_STEPS, scheme, accent),
+    }
 }
 
 fn preference<'a>(preferences: &'a Tree, name: &str) -> Option<&'a str> {
@@ -91,7 +116,7 @@ fn preference<'a>(preferences: &'a Tree, name: &str) -> Option<&'a str> {
 }
 
 /// The theme the user's ui `preferences` ask for: `theme` light or dark, else `system`; `accent` a scale.
-pub fn of_preferences(preferences: &Tree, system: Scheme) -> Theme {
+pub fn of_preferences(preferences: &Tree, system: Scheme) -> Themed {
     let scheme = match preference(preferences, "theme") {
         Some("light") => Scheme::Light,
         Some("dark") => Scheme::Dark,

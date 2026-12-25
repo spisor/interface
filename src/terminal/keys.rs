@@ -1,15 +1,16 @@
 //! What a key asks of the model on each screen, and the line of keys each screen shows.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use terminal_pages::keys::change_text;
 use terminal_pages::paste::types_a_character;
+use terminal_pages::typing::Editing;
 use weivel_rust::host::Tree;
 
 use super::Cursor;
 use crate::model::{Choosing, Field, Form, Message, Model, Page, Redacted, Screen};
 use crate::pages::{Shown, shown as shown_page};
 use crate::presentation::{
-    Editing, current_value, editing_text, flipped, navigation_rows, shows_a_running_action,
-    typed_change,
+    current_value, editing_text, flipped, navigation_rows, shows_a_running_action, typed_change,
 };
 use crate::runtime_client::FieldKind;
 
@@ -166,25 +167,11 @@ fn while_editing(key: KeyEvent, model: &Model, cursor: &mut Cursor) -> Outcome {
                 Err(why) => editing.problem = Some(why),
             }
         }
-        _ => change_text(key, editing),
+        _ => {
+            change_text(&key, editing, false);
+        }
     }
     Outcome::Nothing
-}
-
-/// Changes the text being typed, or where its caret stands, as every text field does.
-fn change_text(key: KeyEvent, editing: &mut Editing) {
-    match key.code {
-        KeyCode::Backspace => editing.delete_before(),
-        KeyCode::Delete => editing.delete_behind(),
-        KeyCode::Left => editing.move_left(),
-        KeyCode::Right => editing.move_right(),
-        KeyCode::Home => editing.move_to_start(),
-        KeyCode::End => editing.move_to_end(),
-        KeyCode::Char(character) if types_a_character(&key) => {
-            editing.insert(character.encode_utf8(&mut [0; 4]));
-        }
-        _ => {}
-    }
 }
 
 const SEVERAL_LINES: &str =
@@ -364,11 +351,7 @@ fn on_a_form(key: KeyEvent, form: &Form, model: &Model, cursor: &mut Cursor) -> 
     if let Some(field) = form.fields.get(cursor.selected)
         && let Some(editing) = cursor.editing.as_mut()
     {
-        let is_hidden = field.declaration.kind == FieldKind::Secret;
-        let is_changed = matches!(key.code, KeyCode::Backspace | KeyCode::Char(_));
-        if !is_hidden || is_changed {
-            change_text(key, editing);
-        }
+        change_text(&key, editing, field.declaration.kind == FieldKind::Secret);
     }
     Outcome::Nothing
 }

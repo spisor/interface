@@ -1,53 +1,60 @@
 //! Every screen of the model drawn into a ratatui frame, each part as the component it is and every colour a role.
 
 use ratatui::Frame;
-use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use terminal_pages::paint::{
     Around, Content, Lines, Painter, UNSELECTED_MARKER, framed, value_width,
 };
-use terminal_pages::theme::{ColourDepth, Role, Theme};
-use terminal_pages::wrap::{column, cut, cut_start, width_of, wrapped};
+use terminal_pages::theme::{ColourDepth, Role};
+use terminal_pages::typing::{EDITING_CARET, Editing, SECRET_MASK};
+use terminal_pages::wrap::{column, cut, wrapped};
 
 use super::{Cursor, keys};
 use crate::components::Component;
 use crate::model::{ActionResult, Field, FieldValue, Form, Model, Screen};
 use crate::pages::{Row, Shown, form_lead, shown as shown_page, under_way};
 use crate::presentation::{
-    ACTION_LABEL, ADVANCED, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, Editing, FAILED,
-    NO_PLUGIN_LISTED, NO_SETTINGS, NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT,
-    RUNNING, SECRET_MASK, STATE_LABEL, UNAVAILABLE, UNSAVED, action_running, current_value,
-    entry_kind_name, entry_title, field_kind_name, field_label, field_value, navigation_rows,
-    nothing_enabled, shown, starts_the_advanced, state_name, title_of,
+    ACTION_LABEL, ADVANCED, CANCELLED, CANNOT_BE_DRAWN, DEFAULT_NOTE, FAILED, NO_PLUGIN_LISTED,
+    NO_SETTINGS, NOT_RUN_YET, NOTHING_ENABLED, PINNED, PLUGIN_LABEL, RESULT, RUNNING, STATE_LABEL,
+    UNAVAILABLE, UNSAVED, action_running, current_value, entry_kind_name, entry_title,
+    field_kind_name, field_label, field_value, navigation_rows, nothing_enabled, shown,
+    starts_the_advanced, state_name, title_of,
 };
 use crate::runtime_client::{FieldKind, PluginRow, Problem};
+use crate::theme::Themed;
 
-const EDITING_CARET: &str = "_";
-const CARET_WITHIN: &str = "\u{2502}";
 const KIND_COLUMN: usize = 11;
 const SEND: &str = "Send";
 const NAME_COLUMN: usize = 30;
 const SECOND_COLUMN: usize = 22;
 
-/// The roles a component draws with and whether its text is bold.
+/// What a component stands on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ground {
+    Page,
+    Surface,
+}
+
+/// What a component draws with and whether its text is bold.
 struct Look {
     foreground: Role,
-    background: Role,
+    ground: Ground,
     bold: bool,
 }
 
-const fn plain(foreground: Role, background: Role) -> Look {
+const fn plain(foreground: Role, ground: Ground) -> Look {
     Look {
         foreground,
-        background,
+        ground,
         bold: false,
     }
 }
 
-const fn strong(foreground: Role, background: Role) -> Look {
+const fn strong(foreground: Role, ground: Ground) -> Look {
     Look {
         foreground,
-        background,
+        ground,
         bold: true,
     }
 }
@@ -57,44 +64,55 @@ const fn strong(foreground: Role, background: Role) -> Look {
 fn look(component: Component) -> Look {
     match component {
         Component::Stack | Component::Grid | Component::Split | Component::Tabs => {
-            plain(Role::Text, Role::Background)
+            plain(Role::Text, Ground::Page)
         }
-        Component::Section => strong(Role::AccentText, Role::Background),
-        Component::Card => plain(Role::Text, Role::Surface),
-        Component::Divider => plain(Role::TextMuted, Role::Background),
-        Component::Text => plain(Role::Text, Role::Background),
+        Component::Section => strong(Role::AccentText, Ground::Page),
+        Component::Card => plain(Role::Text, Ground::Surface),
+        Component::Divider => plain(Role::TextMuted, Ground::Page),
+        Component::Text => plain(Role::Text, Ground::Page),
         Component::List | Component::Table | Component::Tree | Component::KeyValue => {
-            plain(Role::Text, Role::Background)
+            plain(Role::Text, Ground::Page)
         }
-        Component::Chart => plain(Role::AccentText, Role::Background),
+        Component::Chart => plain(Role::AccentText, Ground::Page),
         Component::LogStream | Component::CodeBlock | Component::Diff => {
-            plain(Role::Text, Role::Surface)
+            plain(Role::Text, Ground::Surface)
         }
-        Component::Badge => plain(Role::TextMuted, Role::Background),
-        Component::Icon => plain(Role::AccentText, Role::Background),
+        Component::Badge => plain(Role::TextMuted, Ground::Page),
+        Component::Icon => plain(Role::AccentText, Ground::Page),
         Component::Field | Component::Search | Component::CommandEntry => {
-            plain(Role::Text, Role::Background)
+            plain(Role::Text, Ground::Page)
         }
-        Component::Form => plain(Role::Text, Role::Background),
-        Component::Confirmation => strong(Role::WarningText, Role::Surface),
-        Component::Toast => strong(Role::DangerText, Role::Surface),
-        Component::Progress | Component::Spinner => plain(Role::AccentText, Role::Background),
-        Component::Empty | Component::Loading => plain(Role::TextMuted, Role::Background),
-        Component::Error => strong(Role::DangerText, Role::Background),
-        Component::Unavailable => plain(Role::WarningText, Role::Background),
+        Component::Form => plain(Role::Text, Ground::Page),
+        Component::Confirmation => strong(Role::WarningText, Ground::Surface),
+        Component::Toast => strong(Role::DangerText, Ground::Surface),
+        Component::Progress | Component::Spinner => plain(Role::AccentText, Ground::Page),
+        Component::Empty | Component::Loading => plain(Role::TextMuted, Ground::Page),
+        Component::Error => strong(Role::DangerText, Ground::Page),
+        Component::Unavailable => plain(Role::WarningText, Ground::Page),
     }
 }
 
-/// A painter that knows the look of each component.
-trait Components {
-    fn component(&self, component: Component) -> Style;
-    fn part(&self, text: impl Into<String>, component: Component) -> Span<'static>;
+/// The library's painter, which knows the look of each component too.
+struct Painting {
+    painter: Painter,
+    surface: Option<Color>,
 }
 
-impl Components for Painter {
+impl std::ops::Deref for Painting {
+    type Target = Painter;
+
+    fn deref(&self) -> &Painter {
+        &self.painter
+    }
+}
+
+impl Painting {
     fn component(&self, component: Component) -> Style {
         let look = look(component);
-        let style = self.style(look.foreground, look.background);
+        let mut style = self.style(look.foreground, Role::Background);
+        if let Some(surface) = self.surface.filter(|_| look.ground == Ground::Surface) {
+            style = style.bg(surface);
+        }
         if look.bold {
             style.add_modifier(Modifier::BOLD)
         } else {
@@ -109,7 +127,7 @@ impl Components for Painter {
 
 /// The navigation's lines, and how many lines come before its first row.
 fn navigation_lines(
-    painter: &Painter,
+    painter: &Painting,
     model: &Model,
     cursor: &Cursor,
 ) -> (Vec<Line<'static>>, usize) {
@@ -144,7 +162,7 @@ fn navigation_lines(
     (lines, notices)
 }
 
-fn problem_lines(painter: &Painter, problems: &[Problem]) -> Vec<Line<'static>> {
+fn problem_lines(painter: &Painting, problems: &[Problem]) -> Vec<Line<'static>> {
     if problems.is_empty() {
         return Vec::new();
     }
@@ -171,20 +189,8 @@ fn problem_lines(painter: &Painter, problems: &[Problem]) -> Vec<Line<'static>> 
     lines
 }
 
-/// What is typed with the caret in its place, as much of it on both sides as `width` holds.
-fn typed_text(editing: &Editing, width: usize) -> String {
-    let (before, behind) = editing.around_the_caret();
-    let room = width.saturating_sub(1);
-    if behind.is_empty() {
-        return cut_start(before, room) + EDITING_CARET;
-    }
-    let behind = cut(behind, room.saturating_sub(width_of(before)).max(room / 2));
-    let before = cut_start(before, room.saturating_sub(width_of(&behind)));
-    before + CARET_WITHIN + &behind
-}
-
 fn field_value_spans(
-    painter: &Painter,
+    painter: &Painting,
     field: &Field,
     editing: Option<&Editing>,
     width: usize,
@@ -194,7 +200,7 @@ fn field_value_spans(
         let typed = if secret {
             SECRET_MASK.to_owned() + EDITING_CARET
         } else {
-            typed_text(editing, width)
+            editing.shown(width)
         };
         let mut spans = vec![painter.part(typed, Component::Field)];
         if let Some(problem) = &editing.problem {
@@ -213,7 +219,7 @@ fn field_value_spans(
     spans
 }
 
-fn settings_lines(painter: &Painter, fields: &[Field], cursor: &Cursor, width: usize) -> Lines {
+fn settings_lines(painter: &Painting, fields: &[Field], cursor: &Cursor, width: usize) -> Lines {
     let mut lines = Lines::default();
     if fields.is_empty() {
         lines.told(NO_SETTINGS, painter.component(Component::Empty), width);
@@ -241,7 +247,7 @@ fn settings_lines(painter: &Painter, fields: &[Field], cursor: &Cursor, width: u
     lines
 }
 
-fn page_row(painter: &Painter, lines: &mut Lines, selected: bool, row: &Row, width: usize) {
+fn page_row(painter: &Painting, lines: &mut Lines, selected: bool, row: &Row, width: usize) {
     if row.heading {
         lines.lines.push(Line::default());
         lines.lines.push(Line::from(vec![
@@ -285,7 +291,7 @@ fn page_row(painter: &Painter, lines: &mut Lines, selected: bool, row: &Row, wid
     lines.row_with(painter, selected, label, values, width);
 }
 
-fn page_lines(painter: &Painter, page: &Shown, cursor: &Cursor, width: usize) -> Lines {
+fn page_lines(painter: &Painting, page: &Shown, cursor: &Cursor, width: usize) -> Lines {
     let mut lines = Lines::default();
     lines.lines.push(Line::default());
     for text in &page.lead {
@@ -302,7 +308,7 @@ fn page_lines(painter: &Painter, page: &Shown, cursor: &Cursor, width: usize) ->
     lines
 }
 
-fn form_lines(painter: &Painter, form: &Form, cursor: &Cursor, width: usize) -> Lines {
+fn form_lines(painter: &Painting, form: &Form, cursor: &Cursor, width: usize) -> Lines {
     let mut lines = Lines::default();
     lines.lines.push(Line::default());
     let lead = form_lead(form);
@@ -344,7 +350,7 @@ fn form_lines(painter: &Painter, form: &Form, cursor: &Cursor, width: usize) -> 
 
 /// A form's field as its user fills it in: what was typed, a choice's every option with the one taken marked.
 fn form_value_spans(
-    painter: &Painter,
+    painter: &Painting,
     field: &Field,
     editing: Option<&Editing>,
     room: usize,
@@ -368,7 +374,7 @@ fn form_value_spans(
         let typed = match (field.declaration.kind, editing.buffer.is_empty()) {
             (_, true) => EDITING_CARET.to_owned(),
             (FieldKind::Secret, false) => SECRET_MASK.to_owned() + EDITING_CARET,
-            _ => typed_text(editing, room),
+            _ => editing.shown(room),
         };
         return vec![painter.part(typed, Component::Field)];
     }
@@ -382,7 +388,7 @@ fn form_value_spans(
 }
 
 fn action_lines(
-    painter: &Painter,
+    painter: &Painting,
     model: &Model,
     plugin: &str,
     action: &str,
@@ -466,7 +472,7 @@ fn toast_lines(failure: &str, limit: usize) -> Vec<String> {
     kept
 }
 
-fn plugin_lines(painter: &Painter, rows: &[PluginRow], cursor: &Cursor) -> Vec<Line<'static>> {
+fn plugin_lines(painter: &Painting, rows: &[PluginRow], cursor: &Cursor) -> Vec<Line<'static>> {
     let mut lines = vec![Line::from(vec![
         Span::raw(UNSELECTED_MARKER),
         painter
@@ -497,7 +503,7 @@ fn plugin_lines(painter: &Painter, rows: &[PluginRow], cursor: &Cursor) -> Vec<L
 }
 
 /// The lines of the screen and the one the cursor is on, none where the screen has no rows to choose.
-fn content(painter: &Painter, model: &Model, cursor: &Cursor, width: usize) -> Lines {
+fn content(painter: &Painting, model: &Model, cursor: &Cursor, width: usize) -> Lines {
     if let Some(page) = shown_page(model) {
         return page_lines(painter, &page, cursor, width);
     }
@@ -533,7 +539,7 @@ fn content(painter: &Painter, model: &Model, cursor: &Cursor, width: usize) -> L
 /// What stands beneath the rows: the work under way or what the last message did, then why it failed, each wrapped and
 /// together at most `limit` rows.
 fn bottom_lines(
-    painter: &Painter,
+    painter: &Painting,
     model: &Model,
     width: usize,
     limit: usize,
@@ -565,10 +571,13 @@ fn bottom_lines(
 
 /// Draws the model's screen into the whole frame: a framed section titled by C's answer, the screen's rows, a toast
 /// for the last failure, and the keys the screen takes.
-pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Theme, depth: ColourDepth) {
-    let painter = Painter {
-        theme: *theme,
-        depth,
+pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Themed, depth: ColourDepth) {
+    let painter = Painting {
+        painter: Painter {
+            theme: theme.theme,
+            depth,
+        },
+        surface: theme.surface(depth),
     };
     let around = Around {
         title: &title_of(model),

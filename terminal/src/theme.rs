@@ -105,17 +105,15 @@ pub enum Role {
     WarningText,
     DangerText,
     Background,
-    Surface,
     Selection,
     Border,
-    FocusBorder,
 }
 
 const ROLE_COUNT: usize = Role::ALL.len();
 
 impl Role {
     /// Every role, each at the number the contract gives it.
-    pub const ALL: [Role; 11] = [
+    pub const ALL: [Role; 9] = [
         Role::Text,
         Role::TextMuted,
         Role::AccentText,
@@ -123,10 +121,8 @@ impl Role {
         Role::WarningText,
         Role::DangerText,
         Role::Background,
-        Role::Surface,
         Role::Selection,
         Role::Border,
-        Role::FocusBorder,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -138,10 +134,8 @@ impl Role {
             Role::WarningText => "warning-text",
             Role::DangerText => "danger-text",
             Role::Background => "background",
-            Role::Surface => "surface",
             Role::Selection => "selection",
             Role::Border => "border",
-            Role::FocusBorder => "focus-border",
         }
     }
 
@@ -153,8 +147,8 @@ impl Role {
             | Role::SuccessText
             | Role::WarningText
             | Role::DangerText => RoleUse::Text,
-            Role::Background | Role::Surface | Role::Selection => RoleUse::Background,
-            Role::Border | Role::FocusBorder => RoleUse::Border,
+            Role::Background | Role::Selection => RoleUse::Background,
+            Role::Border => RoleUse::Border,
         }
     }
 }
@@ -231,13 +225,32 @@ impl Theme {
             .expect("only a theme with colours of its own is measured")
     }
 
-    /// A text or border role's nearest index of the 256; a background's nearest that keeps every text role's index
-    /// at 4.5:1 on it, since the nearest alone measured under it for text on the dark selection.
+    /// What another background of the program's own becomes on a terminal of `depth`, beside those that have a role.
+    pub fn background(&self, colour: RoleColour, depth: ColourDepth) -> Option<Color> {
+        match depth {
+            _ if self.palette.is_none() => None,
+            ColourDepth::TrueColour => {
+                let Rgb { red, green, blue } = colour.rgb;
+                Some(Color::Rgb(red, green, blue))
+            }
+            ColourDepth::Ansi256 => Some(Color::Indexed(self.background_ansi256(colour.rgb))),
+            ColourDepth::Ansi16 => Some(colour.sixteen),
+            ColourDepth::None => None,
+        }
+    }
+
     fn ansi256_of(&self, role: Role) -> u8 {
         let rgb = self.rgb(role);
-        if role.role_use() != RoleUse::Background {
-            return nearest_ansi256(rgb);
+        if role.role_use() == RoleUse::Background {
+            self.background_ansi256(rgb)
+        } else {
+            nearest_ansi256(rgb)
         }
+    }
+
+    /// The nearest index that keeps every text role's index at 4.5:1 on it, since the nearest alone measured under it
+    /// for text on the dark selection.
+    fn background_ansi256(&self, rgb: Rgb) -> u8 {
         let texts: Vec<Rgb> = Role::ALL
             .into_iter()
             .filter(|text| text.role_use() == RoleUse::Text)
@@ -257,9 +270,9 @@ impl Theme {
 
 fn terminals_own(role: Role) -> Color {
     match role {
-        Role::Text | Role::Background | Role::Surface | Role::Selection => Color::Reset,
+        Role::Text | Role::Background | Role::Selection => Color::Reset,
         Role::TextMuted | Role::Border => Color::DarkGray,
-        Role::AccentText | Role::FocusBorder => Color::Cyan,
+        Role::AccentText => Color::Cyan,
         Role::SuccessText => Color::Green,
         Role::WarningText => Color::Yellow,
         Role::DangerText => Color::Red,

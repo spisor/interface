@@ -16,7 +16,7 @@ const LEFT: usize = 1;
 const ASKED: usize = 2;
 const SIGNAL: usize = 3;
 
-/// An invented application: an orchard whose pump is watched.
+/// An invented application: an orchard with a pump, trees and a form for a new one.
 struct Orchard {
     described: Described,
     mode: String,
@@ -50,17 +50,116 @@ impl Orchard {
     }
 
     fn row(&self, id: Option<&str>, label: &str, detail: &str, role: usize) -> u32 {
+        let mut cell = self.described.new_struct("terminal_cell");
+        cell.set_text("text", detail);
+        cell.set("role", role);
         let mut row = self.described.new_struct("terminal_row");
         if let Some(id) = id {
             row.set_text("id", id);
         }
         row.set_text("label", label);
-        row.set_text("detail", detail);
-        row.set("role", role);
+        row.set("cells", cell.address());
+        row.set("cell_count", 1);
+        row.set_text("about", "it is watched");
+        self.given("row", &mut row)
+    }
+
+    fn given(&self, operation: &str, given: &mut Struct) -> u32 {
         self.described.call(
-            "row",
-            &[("terminal", self.terminal.get()), ("row", row.address())],
+            operation,
+            &[
+                ("terminal", self.terminal.get()),
+                (operation, given.address()),
+            ],
         )
+    }
+
+    fn one_text(&self, operation: &str, name: &str, text: &str) -> u32 {
+        let text = CString::new(text).unwrap();
+        self.described.call(
+            operation,
+            &[
+                ("terminal", self.terminal.get()),
+                (name, text.as_ptr() as usize),
+            ],
+        )
+    }
+
+    fn column(&self, label: &str) -> u32 {
+        let mut column = self.described.new_struct("terminal_column");
+        column.set_text("label", label);
+        self.given("column", &mut column)
+    }
+
+    fn bar(&self) -> u32 {
+        let mut bar = self.described.new_struct("terminal_bar");
+        bar.set_text("label", "Well");
+        bar.set("is_known", 1);
+        bar.set("thousandths", 500);
+        bar.set_text("detail", "half full");
+        self.given("bar", &mut bar)
+    }
+
+    fn secret(&self) -> u32 {
+        let mut field = self.described.new_struct("terminal_field");
+        field.set_text("id", "code");
+        field.set_text("label", "Code");
+        field.set("kind", 1);
+        field.set("is_held", 1);
+        self.given("field", &mut field)
+    }
+
+    fn tab(&self, id: &str, is_shown: usize) -> u32 {
+        let text = CString::new(id).unwrap();
+        self.described.call(
+            "tab",
+            &[
+                ("terminal", self.terminal.get()),
+                ("id", text.as_ptr() as usize),
+                ("label", text.as_ptr() as usize),
+                ("is_shown", is_shown),
+            ],
+        )
+    }
+
+    fn status(&self, status: &str) -> u32 {
+        let status = CString::new(status).unwrap();
+        self.described.call(
+            "status",
+            &[
+                ("terminal", self.terminal.get()),
+                ("status", status.as_ptr() as usize),
+                ("role", 3),
+            ],
+        )
+    }
+
+    /// Every part once.
+    fn say_the_table(&self) -> Vec<u32> {
+        vec![
+            self.two_texts("title", ["title", "beside"], ["Trees", ""]),
+            self.tab("here", 1),
+            self.tab("all", 0),
+            self.one_text("heading", "heading", "Open now"),
+            self.column("tree"),
+            self.column("state"),
+            self.row(Some("pear"), "Pear", "grows", 3),
+            self.row(Some("plum"), "Plum", "sleeps", 4),
+            self.one_text("heading", "heading", ""),
+            self.bar(),
+            self.one_text("search", "label", "search"),
+            self.one_text("stand", "id", "plum"),
+            self.status("The ladder is on its way."),
+            self.key("n", "new"),
+        ]
+    }
+
+    fn say_the_form(&self) -> Vec<u32> {
+        vec![
+            self.two_texts("title", ["title", "beside"], ["New", ""]),
+            self.secret(),
+            self.row(Some("plant"), "Plant it", "", 0),
+        ]
     }
 
     fn key(&self, key: &str, label: &str) -> u32 {
@@ -79,9 +178,9 @@ impl Orchard {
         )
     }
 
-    fn say_the_page(&self) -> [u32; 7] {
+    fn say_the_home(&self) -> Vec<u32> {
         let told = self.told.get();
-        [
+        vec![
             self.two_texts("title", ["title", "beside"], ["2.1", "~/orchard"]),
             self.text("The pump runs.\u{1b}[2J It was looked at 2 min ago.", 1),
             self.row(Some("start"), "Start", "the pump, at once", 0),
@@ -92,16 +191,17 @@ impl Orchard {
         ]
     }
 
-    fn open(&self, page: &mut Struct) -> (u32, String) {
+    fn open(&self, program: &mut Struct) -> (u32, String) {
         let mut options = self.described.new_struct("terminal_options");
         options.set_text("name", "Orchard");
+        options.set_text("page", self.mode.strip_prefix("first-").unwrap_or("home"));
         let mut refusal = self.described.new_struct("terminal_refusal");
         let mut terminal = 0usize;
         let status = self.described.call(
             "open",
             &[
                 ("options", options.address()),
-                ("page", page.address()),
+                ("program", program.address()),
                 ("terminal", &raw mut terminal as usize),
                 ("refusal", refusal.address()),
             ],
@@ -146,8 +246,12 @@ impl Orchard {
     }
 }
 
-unsafe extern "C" fn tell(orchard: *const Orchard) -> u32 {
-    let orchard = unsafe { &*orchard };
+unsafe fn texts<const COUNT: usize>(texts: [*const c_char; COUNT]) -> [&'static str; COUNT] {
+    texts.map(|text| unsafe { CStr::from_ptr(text) }.to_str().unwrap())
+}
+
+unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
+    let (orchard, [page]) = unsafe { (&*orchard, texts([page])) };
     orchard.told.set(orchard.told.get() + 1);
     match orchard.mode.as_str() {
         "slow" => {
@@ -159,13 +263,25 @@ unsafe extern "C" fn tell(orchard: *const Orchard) -> u32 {
             let mut row = orchard.described.new_struct("terminal_row");
             row.set_text("label", "Pump");
             row.set("id", c"\xff".as_ptr() as usize);
-            let arguments = [("terminal", orchard.terminal.get()), ("row", row.address())];
-            note(format!("row {}", orchard.described.call("row", &arguments)));
+            note(format!("row {}", orchard.given("row", &mut row)));
             return OK;
         }
         "wrong-row" => {
             let status = orchard.row(Some("start"), "Start", "", 99);
             note(format!("row {status}"));
+            return OK;
+        }
+        "a-shown-secret" => {
+            let mut field = orchard.described.new_struct("terminal_field");
+            field.set_text("id", "code");
+            field.set_text("label", "Code");
+            field.set("kind", 1);
+            field.set_text("value", "s3cret");
+            note(format!("field {}", orchard.given("field", &mut field)));
+            return OK;
+        }
+        "fields-and-tabs" => {
+            note(format!("{} {}", orchard.secret(), orchard.tab("all", 1)));
             return OK;
         }
         "answers-7" => return 7,
@@ -179,25 +295,54 @@ unsafe extern "C" fn tell(orchard: *const Orchard) -> u32 {
         }
         _ => {}
     }
-    let said = orchard.say_the_page();
-    if orchard.told.get() == 1 {
-        note(format!("said {said:?}"));
+    let said = match page {
+        "home" => orchard.say_the_home(),
+        "trees" => orchard.say_the_table(),
+        "form" => orchard.say_the_form(),
+        other => panic!("no page is called {other}"),
+    };
+    if said.iter().any(|status| *status != OK) {
+        note(format!("said of {page} {said:?}"));
     }
     OK
 }
 
 unsafe extern "C" fn chosen(
     orchard: *const Orchard,
+    page: *const c_char,
     row: *const c_char,
     key: *const c_char,
 ) -> u32 {
-    let orchard = unsafe { &*orchard };
-    let [row, key] = [row, key].map(|text| unsafe { CStr::from_ptr(text) }.to_str().unwrap());
-    note(format!("chosen {row} {key}"));
-    if key == "s" {
-        let status = orchard.leave(7);
-        note(format!("leave {status}"));
+    let (orchard, [page, row, key]) = unsafe { (&*orchard, texts([page, row, key])) };
+    note(format!("chosen {page} {row} {key}"));
+    let status = match (page, row, key) {
+        (_, _, "s") => orchard.leave(7),
+        ("home", "trees", "enter") => orchard.one_text("go", "page", "trees"),
+        ("trees", _, "n") => orchard.one_text("go", "page", "form"),
+        ("form", "plant", _) => orchard.only("back"),
+        _ => OK,
+    };
+    if status != OK || key == "s" {
+        note(format!("answered {status}"));
     }
+    OK
+}
+
+unsafe extern "C" fn filled(
+    _: *const Orchard,
+    page: *const c_char,
+    field: *const c_char,
+    value: *const c_char,
+) -> u32 {
+    let [page, field, value] = unsafe { texts([page, field, value]) };
+    note(format!("filled {page} {field} {value}"));
+    OK
+}
+
+unsafe extern "C" fn left(orchard: *const Orchard, page: *const c_char) -> u32 {
+    let (orchard, [page]) = unsafe { (&*orchard, texts([page])) };
+    let status = orchard.only("back");
+    note(format!("left {page}, and back answers {status}"));
     OK
 }
 
@@ -213,20 +358,27 @@ fn the_program_in_the_terminal() {
         terminal: Cell::new(0),
         told: Cell::new(0),
     };
-    let mut page = orchard.described.new_struct("terminal_page");
-    page.set("context", &raw const orchard as usize);
+    let mut program = orchard.described.new_struct("terminal_program");
+    program.set("context", &raw const orchard as usize);
     orchard
         .described
-        .set_function(&mut page, "tell", tell as *const _);
+        .set_function(&mut program, "tell", tell as *const _);
     orchard
         .described
-        .set_function(&mut page, "chosen", chosen as *const _);
-    let (status, detail) = orchard.open(&mut page);
+        .set_function(&mut program, "chosen", chosen as *const _);
+    orchard
+        .described
+        .set_function(&mut program, "filled", filled as *const _);
+    orchard
+        .described
+        .set_function(&mut program, "left", left as *const _);
+    let (status, detail) = orchard.open(&mut program);
     note(format!("open {status} {detail}"));
     if status == OK {
         walk_through(&orchard);
     }
-    drop(page);
+    drop(program);
+    note(format!("never called {:?}", orchard.described.not_called()));
     orchard.described.unload();
     println!("the shell again");
     std::thread::sleep(Duration::from_millis(300));
@@ -329,10 +481,25 @@ fn every_operation_does_what_the_text_says() {
     pseudo.wait_for("~/orchard");
     pseudo.wait_for("\u{203a} Start");
     pseudo.wait_for("enter open   s start   esc leave");
+    pseudo.wait_for("it is watched");
     pseudo.press(&[DOWN, DOWN, "\r"]);
-    pseudo.wait_for("told 2 times");
+    pseudo.wait_for("Orchard / Trees");
+    pseudo.wait_for("[ here ]");
+    pseudo.wait_for("tree  state");
+    pseudo.wait_for("\u{203a} Plum  sleeps");
+    pseudo.wait_for("50%   half full");
+    pseudo.wait_for("The ladder is on its way.");
+    pseudo.wait_for("n new   tab all   / search   esc back");
+    pseudo.press(&["\t", "n"]);
+    pseudo.wait_for("Orchard / Trees / New");
+    pseudo.press(&["g", "7", "\r"]);
+    pseudo.wait_for("\u{203a} Plant it");
+    pseudo.press(&["\r"]);
+    pseudo.wait_for("\u{203a} Plum  sleeps");
+    pseudo.press(&["\u{1b}"]);
+    pseudo.wait_for("\u{203a} Trees");
     pseudo.press(&["s"]);
-    pseudo.wait_for("told 3 times");
+    pseudo.wait_for("\u{203a} Start");
     pseudo.press(&["\u{1b}"]);
     let (status, report) = pseudo.ended();
     assert!(status.success(), "{status:?} {report:?}");
@@ -340,14 +507,22 @@ fn every_operation_does_what_the_text_says() {
         report,
         [
             "open 0 ".to_owned(),
-            "said [0, 0, 0, 0, 0, 0, 0]".to_owned(),
-            "chosen trees enter".to_owned(),
-            "chosen trees s".to_owned(),
-            "leave 0".to_owned(),
+            "chosen home trees enter".to_owned(),
+            "chosen trees all tab".to_owned(),
+            "chosen trees plum n".to_owned(),
+            "filled form code g7".to_owned(),
+            "chosen form plant enter".to_owned(),
+            "left form, and back answers 3".to_owned(),
+            "left trees, and back answers 3".to_owned(),
+            "chosen home trees s".to_owned(),
+            "answered 0".to_owned(),
+            "left home, and back answers 3".to_owned(),
             format!("run {:?}", (OK, [ASKED, 7, 0], "")),
+            "left home, and back answers 3".to_owned(),
             format!("run {:?}", (OK, [LEFT, 0, 0], "")),
             format!("text outside {REFUSED}"),
             "closed".to_owned(),
+            "never called [\"changed\"]".to_owned(),
         ]
     );
     assert_put_back(&pseudo);
@@ -421,14 +596,47 @@ fn a_panic_in_any_operation_becomes_a_refusal_and_the_terminal_is_put_back() {
 }
 
 #[test]
+fn a_panic_in_what_only_some_pages_use_ends_the_same_way() {
+    let of_trees = [
+        "heading", "column", "bar", "tab", "search", "stand", "status",
+    ];
+    let on_first = of_trees.map(|operation| (operation, "first-trees", &[][..]));
+    let others = [
+        ("field", "first-form", &[][..]),
+        ("back", "first-form", &["\r", "\r"][..]),
+        ("go", "first-home", &[DOWN, "\r"][..]),
+    ];
+    for (operation, mode, keys) in on_first.into_iter().chain(others) {
+        let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[("TERMINAL_PAGES_FAULT", operation)]);
+        if !keys.is_empty() {
+            pseudo.wait_for("\u{203a}");
+            pseudo.press(keys);
+        }
+        let (status, report) = pseudo.ended();
+        assert!(status.success(), "{operation}: {status:?} {report:?}");
+        let run = line(&report, "run (3, [0, 0, 0]");
+        assert!(
+            run.contains(&format!("a fault forced in {operation}")),
+            "{run}"
+        );
+        assert!(
+            !report.iter().any(|line| line.starts_with("left")),
+            "{report:?}"
+        );
+        assert_put_back(&pseudo);
+    }
+}
+
+#[test]
 fn leave_forced_to_fail_ends_the_walk_with_why() {
     let mut pseudo = Pseudo::start(PROGRAM, "forced", 80, &[("TERMINAL_PAGES_FAULT", "leave")]);
     pseudo.wait_for("Trees");
     pseudo.press(&["s"]);
     let (status, report) = pseudo.ended();
     assert!(status.success(), "{status:?}");
-    assert_eq!(line(&report, "leave"), "leave 3");
+    assert_eq!(line(&report, "answered"), "answered 3");
     assert!(line(&report, "run").contains("a fault forced in leave"));
+    assert!(!report.iter().any(|line| line.starts_with("left")));
     assert_put_back(&pseudo);
 }
 
@@ -436,7 +644,9 @@ fn leave_forced_to_fail_ends_the_walk_with_why() {
 fn a_page_that_says_something_wrong_ends_the_walk_with_why() {
     for (mode, why) in [
         ("wrong-row", "the role 99 is none a text is drawn in"),
-        ("answers-7", "the page answered 7 to `tell`"),
+        ("answers-7", "the program answered 7 to `tell`"),
+        ("a-shown-secret", "a secret was handed in to be shown"),
+        ("fields-and-tabs", "the Tab key is for both"),
         ("id-of-other-bytes", "is no UTF-8"),
     ] {
         let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
@@ -517,6 +727,10 @@ fn a_signal_ends_the_walk_and_is_given_back() {
         line(&report, "run"),
         format!("run {:?}", (OK, [SIGNAL, 0, SIGTERM], ""))
     );
+    assert!(
+        line(&report, "left").starts_with("left home"),
+        "a page is told"
+    );
 }
 
 /// The console ends the program once its event was answered, which is when the pages are closed.
@@ -530,6 +744,10 @@ fn a_console_s_event_ends_the_walk_before_the_console_ends_the_program() {
     assert_eq!(
         line(&report, "run"),
         format!("run {:?}", (OK, [SIGNAL, 0, 1], ""))
+    );
+    assert!(
+        line(&report, "left").starts_with("left home"),
+        "a page is told"
     );
     assert!(!pseudo.is_drawn_on(), "the terminal was not put back");
 }

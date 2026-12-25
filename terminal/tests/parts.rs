@@ -1,0 +1,502 @@
+//! Every part a page is made of, drawn wide and narrow, and what the user does with it. The application is invented.
+
+mod support;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use ratatui::crossterm::event::{Event, KeyCode};
+use support::told::{Told, assert_snapshot, painter, press, typed};
+use terminal_pages::sheet::{
+    Align, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
+};
+use terminal_pages::theme::{ColourDepth, Role};
+use terminal_pages::walk::{Ending, Move};
+
+const WIDE: (u16, u16) = (80, 24);
+const NARROW: (u16, u16) = (50, 24);
+
+fn cell(text: &str, role: Role) -> Cell {
+    Cell {
+        text: text.to_owned(),
+        role,
+    }
+}
+
+fn row(id: &str, label: &str, cells: &[(&str, Role)], about: &str) -> Part {
+    Part::Row(Row {
+        id: (!id.is_empty()).then(|| id.to_owned()),
+        label: label.to_owned(),
+        cells: cells.iter().map(|(text, role)| cell(text, *role)).collect(),
+        about: about.to_owned(),
+    })
+}
+
+fn heading(text: &str) -> Part {
+    Part::Heading(text.to_owned())
+}
+
+fn column(label: &str, align: Align, cut: Cut, rank: u32) -> Column {
+    Column {
+        label: label.to_owned(),
+        align,
+        cut,
+        rank,
+    }
+}
+
+fn key(name: &str, label: &str) -> Key {
+    Key {
+        name: name.to_owned(),
+        label: label.to_owned(),
+    }
+}
+
+fn tab(id: &str, label: &str, is_shown: bool) -> Tab {
+    Tab {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        is_shown,
+    }
+}
+
+fn bar(label: &str, thousandths: Option<u32>, detail: &str) -> Part {
+    Part::Bar(Bar {
+        label: label.to_owned(),
+        thousandths,
+        role: Role::AccentText,
+        detail: detail.to_owned(),
+    })
+}
+
+fn field(id: &str, label: &str, kind: Kind, value: &str) -> Field {
+    Field {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        kind,
+        value: value.to_owned(),
+        is_held: false,
+        choices: Vec::new(),
+        help: String::new(),
+        problem: String::new(),
+    }
+}
+
+fn home() -> Sheet {
+    Sheet {
+        title: "2.1".to_owned(),
+        beside: "~/projects/orchard   main".to_owned(),
+        parts: vec![
+            row(
+                "",
+                "The well",
+                &[("open until 14 February", Role::SuccessText)],
+                "",
+            ),
+            bar("Today", Some(410), "new at 16:20"),
+            bar("This week", Some(714), "new on Monday 09:00, 2 min ago"),
+            bar("This month", None, "asking"),
+            heading(""),
+            row(
+                "start",
+                "Start",
+                &[("the pump, at once", Role::TextMuted)],
+                "",
+            ),
+            row(
+                "continue",
+                "Continue",
+                &[("the last round in this field", Role::TextMuted)],
+                "",
+            ),
+            heading(""),
+            row(
+                "trees",
+                "Trees",
+                &[
+                    ("3 open", Role::Text),
+                    ("1 waits for you", Role::WarningText),
+                ],
+                "",
+            ),
+            row(
+                "harvest",
+                "Harvest",
+                &[("14 baskets", Role::Text), ("6 crates", Role::Text)],
+                "",
+            ),
+        ],
+        keys: vec![key("enter", "open"), key("s", "start"), key("?", "help")],
+        ..Sheet::default()
+    }
+}
+
+fn trees() -> Sheet {
+    Sheet {
+        title: "Trees".to_owned(),
+        tabs: vec![tab("here", "this field", false), tab("all", "all", true)],
+        parts: vec![
+            heading("Open now"),
+            Part::Columns(vec![
+                column("tree", Align::Start, Cut::End, 0),
+                column("state", Align::Start, Cut::End, 1),
+                column("fruit", Align::End, Cut::End, 3),
+                column("field", Align::Start, Cut::Start, 2),
+            ]),
+            row(
+                "old-pear",
+                "old-pear",
+                &[
+                    ("! waits for a ladder", Role::WarningText),
+                    ("12", Role::Text),
+                    (
+                        "~/projects/orchard/by-the-river/behind-the-shed",
+                        Role::TextMuted,
+                    ),
+                ],
+                "old-pear is reached from the other side, so the ladder is brought there.",
+            ),
+            row(
+                "young-plum",
+                "young-plum",
+                &[
+                    ("grows", Role::SuccessText),
+                    ("1,204", Role::Text),
+                    ("~/projects/orchard", Role::TextMuted),
+                ],
+                "",
+            ),
+            heading("Last year"),
+            row("cherry", "cherry", &[("felled", Role::TextMuted)], ""),
+        ],
+        search: Some("search".to_owned()),
+        status: Some(cell("The ladder is on its way.", Role::TextMuted)),
+        keys: vec![key("enter", "look at it"), key("c", "stop")],
+        ..Sheet::default()
+    }
+}
+
+fn form() -> Sheet {
+    let mut fruit = field("fruit", "Fruit", Kind::Choice, "plum");
+    fruit.choices = ["pear", "plum", "cherry"]
+        .map(|value| Choice {
+            value: value.to_owned(),
+            label: value.to_uppercase(),
+        })
+        .to_vec();
+    let mut code = field("code", "Code of the gate", Kind::Secret, "");
+    code.is_held = true;
+    code.help = "It stays on this machine.".to_owned();
+    let mut count = field("count", "Trees", Kind::Number, "12");
+    count.problem = "The field has room for 10.".to_owned();
+    Sheet {
+        title: "New tree".to_owned(),
+        parts: vec![
+            Part::Text {
+                text: "What is to be planted?".to_owned(),
+                role: Role::Text,
+            },
+            Part::Field(field("name", "Name", Kind::Text, "")),
+            Part::Field(fruit),
+            Part::Field(count),
+            Part::Field(code),
+            Part::Field(field("water", "Water it", Kind::Switch, "on")),
+            heading(""),
+            row("plant", "Plant it", &[], ""),
+        ],
+        keys: vec![key("x", "clear")],
+        ..Sheet::default()
+    }
+}
+
+/// A program whose first page is `first` and which has `trees` and `form` too.
+fn orchard(first: Sheet) -> Told {
+    Told::new([first])
+        .with("trees", [trees()])
+        .with("form", [form()])
+}
+
+#[test]
+fn every_part_wide_and_narrow() {
+    let is_opened = |to: &'static str| {
+        orchard(home()).then(move |heard, asked| {
+            if heard == "start:enter" {
+                asked.send(Move::Go(to.to_owned()));
+            }
+        })
+    };
+    let into = [KeyCode::Enter];
+    for (name, size) in [("wide", WIDE), ("narrow", NARROW)] {
+        let snapshot =
+            |page: &str, drawn: &str| assert_snapshot(&format!("{page}-{name}.txt"), drawn);
+        snapshot("home", &orchard(home()).after(size, &[]));
+        snapshot("table", &is_opened("trees").after(size, &into));
+        snapshot("form", &is_opened("form").after(size, &into));
+    }
+}
+
+#[test]
+fn the_way_out_stays_in_the_narrowest_window() {
+    let drawn = orchard(trees()).after((30, 24), &[]);
+    let last = drawn.lines().last().expect("a last line");
+    assert!(last.ends_with("esc leave"), "{last}");
+}
+
+#[test]
+fn a_column_that_may_go_goes_before_one_that_may_not_is_cut() {
+    for width in 20..100 {
+        let drawn = orchard(trees()).after((width, 24), &[]);
+        let head = drawn
+            .lines()
+            .find(|line| line.contains("  tree"))
+            .expect("a head");
+        let has = |column: &str| head.contains(column);
+        assert!(has("state") || !has("field"), "{width}: {head}");
+        assert!(has("field") || !has("fruit"), "{width}: {head}");
+        if (70..90).contains(&width) {
+            assert!(
+                has("fruit") && drawn.contains("\u{2026}"),
+                "{width}: {drawn}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_field_that_is_left_is_handed_over_if_it_changed_and_always_before_a_choice() {
+    let mut form = form();
+    let Part::Field(count) = &mut form.parts[3] else {
+        panic!("the number stands there");
+    };
+    count.problem.clear();
+    let program = orchard(form);
+    let mut keys = typed("oak");
+    keys.extend([KeyCode::Enter, KeyCode::Right, KeyCode::Tab, KeyCode::Down]);
+    keys.extend(typed("s3cret"));
+    keys.extend([KeyCode::Down, KeyCode::Char(' '), KeyCode::Char('x')]);
+    keys.extend([KeyCode::Down, KeyCode::Enter]);
+    program.after(WIDE, &keys);
+    assert_eq!(
+        *program.heard.borrow(),
+        [
+            "name=oak",
+            "fruit=cherry",
+            "code=s3cret",
+            "water=off",
+            "water:x",
+            "plant:enter"
+        ]
+    );
+}
+
+#[test]
+fn a_number_that_is_none_stays_and_nothing_is_chosen_meanwhile() {
+    let mut sheet = form();
+    sheet.keys.push(key("tab", "next"));
+    let program = orchard(sheet);
+    let mut keys = vec![KeyCode::Down, KeyCode::Down];
+    keys.extend(typed("x"));
+    keys.extend([KeyCode::Down, KeyCode::Enter, KeyCode::Tab]);
+    let drawn = program.after(WIDE, &keys);
+    assert!(
+        drawn.contains("12x_") && drawn.contains("This is not a number."),
+        "{drawn}"
+    );
+    assert_eq!(*program.heard.borrow(), Vec::<String>::new());
+    let program = orchard(form());
+    let mut keys = vec![KeyCode::Down, KeyCode::Down, KeyCode::Char(' ')];
+    keys.extend(typed("7"));
+    keys.push(KeyCode::Backspace);
+    keys.push(KeyCode::Backspace);
+    keys.extend(typed(".5"));
+    keys.push(KeyCode::Down);
+    let drawn = program.after(WIDE, &keys);
+    assert_eq!(*program.heard.borrow(), ["count=12.5"], "{drawn}");
+}
+
+#[test]
+fn esc_drops_what_was_changed_first_and_leaves_then() {
+    let program = orchard(form());
+    let mut keys = typed("oak");
+    let changed = program.after(WIDE, &keys);
+    assert!(changed.contains("oak_") && changed.contains("esc drop what you changed"));
+    keys.push(KeyCode::Esc);
+    let dropped = program.after(WIDE, &keys);
+    assert!(
+        !dropped.contains("oak") && dropped.contains("esc leave"),
+        "{dropped}"
+    );
+    keys.push(KeyCode::Esc);
+    let events: Vec<Event> = keys.into_iter().map(press).collect();
+    let (_, ending) = program.walk(WIDE, events, &painter(ColourDepth::None));
+    assert_eq!(ending, Ok(Ending::Left));
+    assert_eq!(*program.heard.borrow(), Vec::<String>::new());
+}
+
+#[test]
+fn a_secret_is_never_drawn_and_left_empty_means_unchanged() {
+    let program = orchard(form());
+    let to_the_code = [KeyCode::Down; 3];
+    let mut keys = to_the_code.to_vec();
+    keys.extend(typed("s3cret"));
+    let drawn = program.after(WIDE, &keys);
+    assert!(!drawn.contains("s3"), "{drawn}");
+    let mut keys = to_the_code.to_vec();
+    keys.extend([KeyCode::Char('a'), KeyCode::Backspace, KeyCode::Down]);
+    program.after(WIDE, &keys);
+    assert_eq!(*program.heard.borrow(), Vec::<String>::new());
+}
+
+#[test]
+fn what_is_typed_stays_when_the_page_is_told_anew_and_a_page_s_letters_are_not_heard_meanwhile() {
+    let mut told_anew = form();
+    told_anew.beside = "told anew".to_owned();
+    let program = orchard(form()).then(|_, asked| asked.change());
+    program.say("", told_anew);
+    let drawn = program.after(WIDE, &typed("xx"));
+    assert!(
+        drawn.contains("xx_") && drawn.contains("told anew"),
+        "{drawn}"
+    );
+    assert_eq!(*program.heard.borrow(), Vec::<String>::new());
+}
+
+#[test]
+fn a_paste_goes_into_the_field_as_one_line() {
+    let program = orchard(form());
+    let paste = |text: &str| Event::Paste(text.to_owned());
+    let (_, _) = program.walk(
+        WIDE,
+        vec![paste(" oak\n"), press(KeyCode::Down)],
+        &painter(ColourDepth::None),
+    );
+    let several = vec![paste("oak\nplum"), press(KeyCode::Down)];
+    let (_, _) = program.walk(WIDE, several, &painter(ColourDepth::None));
+    assert_eq!(*program.heard.borrow(), ["name=oak"]);
+}
+
+#[test]
+fn after_a_choice_the_cursor_goes_to_the_first_field_with_a_problem_unless_the_program_says_where()
+{
+    let program = orchard(form());
+    let end = [KeyCode::PageDown, KeyCode::Enter];
+    assert!(program.after(WIDE, &end).contains("\u{203a} Trees"));
+    let mut stands = form();
+    stands.stand = Some("water".to_owned());
+    let program = orchard(stands);
+    assert!(
+        program.after(WIDE, &[]).contains("\u{203a} Water it"),
+        "a page opens there"
+    );
+    let moved = program.after(WIDE, &[KeyCode::Up]);
+    assert!(
+        moved.contains("\u{203a} Code"),
+        "moving is the user's: {moved}"
+    );
+    assert!(program.after(WIDE, &end).contains("\u{203a} Water it"));
+}
+
+#[test]
+fn tabs_are_told_by_their_id_in_both_directions() {
+    let program = orchard(trees());
+    program.after(WIDE, &[KeyCode::Tab, KeyCode::BackTab]);
+    assert_eq!(*program.heard.borrow(), ["here:tab", "here:tab"]);
+}
+
+#[test]
+fn a_search_leaves_the_rows_that_hold_it_and_esc_shows_all_again() {
+    let program = orchard(trees());
+    let mut keys = vec![KeyCode::Char('/')];
+    keys.extend(typed("GROW"));
+    let narrowed = program.after(WIDE, &keys);
+    assert!(narrowed.contains("/ GROW_") && narrowed.contains("\u{203a} young-plum"));
+    assert!(
+        !narrowed.contains("old-pear") && !narrowed.contains("cherry"),
+        "{narrowed}"
+    );
+    keys.extend([KeyCode::Enter, KeyCode::Enter, KeyCode::Char('c')]);
+    let after = program.after(WIDE, &keys);
+    assert_eq!(
+        *program.heard.borrow(),
+        ["young-plum:enter", "young-plum:c"],
+        "{after}"
+    );
+    keys.push(KeyCode::Esc);
+    let all = program.after(WIDE, &keys);
+    assert!(
+        all.contains("old-pear") && all.contains("\u{203a} young-plum"),
+        "{all}"
+    );
+    let nothing = [vec![KeyCode::Char('/')], typed("oak")].concat();
+    assert!(
+        program
+            .after(WIDE, &nothing)
+            .contains("Nothing here has that in it.")
+    );
+}
+
+#[test]
+fn pages_open_over_each_other_and_are_told_when_they_are_left() {
+    let program = orchard(home()).then(|heard, asked| match heard {
+        "continue:enter" => asked.send(Move::Go("trees".to_owned())),
+        "trees/young-plum:enter" => {
+            asked.send(Move::Back);
+            asked.send(Move::Go("form".to_owned()));
+        }
+        "form/plant:enter" => asked.send(Move::Go(String::new())),
+        _ => {}
+    });
+    let to_the_form = [KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Enter];
+    let trees = program.after(WIDE, &to_the_form[..2]);
+    assert!(
+        trees.contains(" Orchard / Trees ") && trees.contains("esc back"),
+        "{trees}"
+    );
+    assert_eq!(program.left.take(), ["trees", ""]);
+    let back = program.after(WIDE, &[&to_the_form[..2], &[KeyCode::Esc]].concat());
+    assert!(
+        back.contains(" Orchard 2.1 ") && back.contains("\u{203a} Continue"),
+        "{back}"
+    );
+    assert_eq!(program.left.take(), ["trees", ""]);
+    let form = program.after(WIDE, &to_the_form);
+    assert!(form.contains(" Orchard / New tree "), "{form}");
+    assert_eq!(program.left.take(), ["trees", "form", ""]);
+    let home = [&to_the_form[..], &[KeyCode::PageDown, KeyCode::Enter]].concat();
+    let home = program.after(WIDE, &home);
+    assert!(home.contains(" Orchard 2.1 "), "{home}");
+    assert_eq!(program.left.take(), ["trees", "form", ""]);
+}
+
+#[test]
+fn a_page_whose_thing_is_gone_goes_back_and_two_that_send_each_other_on_are_named() {
+    let is_gone = Rc::new(RefCell::new(false));
+    let gone = Rc::clone(&is_gone);
+    let program = orchard(home()).then(move |heard, asked| match heard {
+        "start:enter" => asked.send(Move::Go("trees".to_owned())),
+        "tell trees" if *gone.borrow() => asked.send(Move::Back),
+        "trees/old-pear:c" => *gone.borrow_mut() = true,
+        _ => {}
+    });
+    let keys = [
+        KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Up,
+        KeyCode::Char('c'),
+    ];
+    let drawn = program.after(WIDE, &keys);
+    assert!(drawn.contains(" Orchard 2.1 "), "{drawn}");
+    let program = orchard(home()).then(|heard, asked| match heard {
+        "tell " => asked.send(Move::Go("trees".to_owned())),
+        "tell trees" => asked.send(Move::Back),
+        _ => {}
+    });
+    let (_, ending) = program.walk(
+        WIDE,
+        vec![Event::FocusGained; 400],
+        &painter(ColourDepth::None),
+    );
+    let why = ending.expect_err("they never end").detail;
+    assert!(why.contains("\"trees\"") && why.contains("\"\""), "{why}");
+    assert_eq!(program.left.borrow().last().map(String::as_str), Some(""));
+}

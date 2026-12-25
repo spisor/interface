@@ -1,31 +1,39 @@
-//! What a key does on a page: the page's own keys first, then what every page has.
+//! What a key does on a page: what is typed goes where the user types, then come the page's own keys, then those every
+//! page has.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
+use crate::open::{Filled, Open, Stays};
 use crate::paste::types_a_character;
-use crate::sheet::{Cursor, Sheet};
+use crate::sheet::{Kind, Sheet};
+use crate::typing::Editing;
+use crate::wrap::{cut, width_of};
 
 /// How many rows Page Up and Page Down go over.
 const ROWS_OF_A_PAGE: usize = 10;
 pub const ENTER: &str = "enter";
 const ESCAPE: &str = "esc";
+const BETWEEN: &str = "   ";
+pub const TAB: &str = "tab";
+pub const SEARCH: char = '/';
 const NAMED: [(&str, KeyCode); 6] = [
     (ENTER, KeyCode::Enter),
     (ESCAPE, KeyCode::Esc),
-    ("tab", KeyCode::Tab),
+    (TAB, KeyCode::Tab),
     ("space", KeyCode::Char(' ')),
     ("delete", KeyCode::Delete),
     ("backspace", KeyCode::Backspace),
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the program hears of a key.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Nothing,
     /// The user leaves the page.
     Back,
     /// The user leaves the program's pages altogether.
     Leave,
-    /// `key` was pressed with the cursor on `row`, empty where no row can be chosen.
+    /// `key` was pressed with the cursor on `row`, empty where none is in sight.
     Chosen {
         row: String,
         key: String,
@@ -52,76 +60,218 @@ fn is_pressed(name: &str, key: &KeyEvent) -> bool {
     }
 }
 
-pub fn handle(key: &KeyEvent, sheet: &Sheet, cursor: &mut Cursor) -> Outcome {
+/// What `key` does on the page: what it hands over of the field the cursor leaves, and what the program hears then.
+pub fn handle(key: &KeyEvent, open: &mut Open) -> (Option<Filled>, Outcome) {
     if !types_a_character(key) {
-        return if key.code == KeyCode::Char('c') {
+        let is_leaving = key.code == KeyCode::Char('c');
+        let outcome = if is_leaving {
             Outcome::Leave
         } else {
             Outcome::Nothing
         };
+        return (None, outcome);
     }
-    let row = cursor
-        .id
-        .clone()
-        .filter(|_| cursor.is_in_sight)
-        .unwrap_or_default();
-    let is_hidden = cursor.id.is_some() && !cursor.is_in_sight;
+    if is_searched(key, open) || is_edited(key, open) || is_dropped(key, open) {
+        return (None, Outcome::Nothing);
+    }
+    let is_hidden = open.cursor.id.is_some() && !open.cursor.is_in_sight;
     if key.code == KeyCode::Enter && is_hidden {
-        cursor.view.is_scrolled = false;
-        return Outcome::Nothing;
+        open.cursor.view.is_scrolled = false;
+        return (None, Outcome::Nothing);
     }
-    if let Some(taken) = sheet.keys.iter().find(|taken| is_pressed(&taken.name, key)) {
-        return Outcome::Chosen {
-            row,
-            key: taken.name.clone(),
-        };
+    if open.field().is_some() && is_next_field(key.code) {
+        return (moved(key.code, open), Outcome::Nothing);
     }
-    match key.code {
-        KeyCode::Enter if !row.is_empty() => Outcome::Chosen {
-            row,
-            key: ENTER.to_owned(),
+    match outcome_of(key, open) {
+        Some(outcome) => match open.hand_over() {
+            Ok(filled) => (filled, outcome),
+            Err(Stays) => (None, Outcome::Nothing),
         },
-        KeyCode::Esc => Outcome::Back,
-        code => {
-            move_by(code, sheet, cursor);
-            Outcome::Nothing
-        }
+        None if key.code == KeyCode::Esc => (None, Outcome::Back),
+        None => (moved(key.code, open), Outcome::Nothing),
     }
 }
 
-/// Moves the cursor, or the page where no row is left that way or the cursor's own is out of sight.
-fn move_by(code: KeyCode, sheet: &Sheet, cursor: &mut Cursor) {
+/// Whether `key` went into the search.
+fn is_searched(key: &KeyEvent, open: &mut Open) -> bool {
+    let is_typed = open.search.as_ref().is_some_and(|search| search.is_typed);
+    let types = open.field().is_some_and(|field| field.kind.is_typed());
+    match key.code {
+        KeyCode::Char(SEARCH) if !is_typed && !types && open.sheet.search.is_some() => {
+            open.search_for(|search| search.is_typed = true);
+        }
+        KeyCode::Char(typed) if is_typed => open.search_for(|search| search.text.push(typed)),
+        KeyCode::Backspace if is_typed => open.search_for(|search| {
+            search.text.pop();
+        }),
+        KeyCode::Enter if is_typed => open.search_for(|search| search.is_typed = false),
+        KeyCode::Esc if open.search.is_some() => open.stop_searching(),
+        _ => return false,
+    }
+    true
+}
+
+/// Whether `key` changed the field the cursor is on.
+fn is_edited(key: &KeyEvent, open: &mut Open) -> bool {
+    let Some(kind) = open.field().map(|field| field.kind) else {
+        return false;
+    };
+    if !kind.is_typed() {
+        match key.code {
+            KeyCode::Char(' ') | KeyCode::Right => open.turn(true),
+            KeyCode::Left => open.turn(false),
+            _ => return false,
+        }
+        return true;
+    }
+    let Some(editing) = open.draft.as_mut().map(|draft| &mut draft.editing) else {
+        return false;
+    };
+    change_text(key, editing, kind == Kind::Secret)
+}
+
+/// Changes a text being typed, or where its caret stands. Nobody sees the caret in a hidden one, so it stays behind the
+/// last character there.
+pub fn change_text(key: &KeyEvent, editing: &mut Editing, is_hidden: bool) -> bool {
+    match key.code {
+        KeyCode::Backspace => editing.delete_before(),
+        KeyCode::Char(character) if types_a_character(key) => {
+            editing.insert(character.encode_utf8(&mut [0; 4]));
+        }
+        KeyCode::Delete | KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End
+            if is_hidden => {}
+        KeyCode::Delete => editing.delete_behind(),
+        KeyCode::Left => editing.move_left(),
+        KeyCode::Right => editing.move_right(),
+        KeyCode::Home => editing.move_to_start(),
+        KeyCode::End => editing.move_to_end(),
+        _ => return false,
+    }
+    true
+}
+
+/// Whether `key` dropped what the user changed in the field.
+fn is_dropped(key: &KeyEvent, open: &mut Open) -> bool {
+    let drops = key.code == KeyCode::Esc && open.has_changes();
+    if drops {
+        open.drop_changes();
+    }
+    drops
+}
+
+fn is_next_field(code: KeyCode) -> bool {
+    matches!(code, KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab)
+}
+
+/// What the program hears of `key`, none when it is one that every page has.
+fn outcome_of(key: &KeyEvent, open: &Open) -> Option<Outcome> {
+    let row = open
+        .cursor
+        .id
+        .clone()
+        .filter(|_| open.cursor.is_in_sight)
+        .unwrap_or_default();
+    let taken = open
+        .sheet
+        .keys
+        .iter()
+        .find(|taken| is_pressed(&taken.name, key));
+    if let Some(taken) = taken {
+        let key = taken.name.clone();
+        return Some(Outcome::Chosen { row, key });
+    }
+    match key.code {
+        KeyCode::Enter if !row.is_empty() => Some(Outcome::Chosen {
+            row,
+            key: ENTER.to_owned(),
+        }),
+        KeyCode::Tab => next_tab(&open.sheet, true),
+        KeyCode::BackTab => next_tab(&open.sheet, false),
+        _ => None,
+    }
+}
+
+fn next_tab(sheet: &Sheet, is_next: bool) -> Option<Outcome> {
+    let count = sheet.tabs.len();
+    let shown = sheet.tabs.iter().position(|tab| tab.is_shown)?;
+    let place = if is_next {
+        shown + 1
+    } else {
+        shown + count - 1
+    } % count;
+    Some(Outcome::Chosen {
+        row: sheet.tabs[place].id.clone(),
+        key: TAB.to_owned(),
+    })
+}
+
+/// Moves the cursor, or the page where no row is left that way or the cursor's own is out of sight. A field that is left
+/// hands over what the user gave it.
+fn moved(code: KeyCode, open: &mut Open) -> Option<Filled> {
     let (is_down, steps) = match code {
-        KeyCode::Up | KeyCode::Char('k') => (false, 1),
-        KeyCode::Down | KeyCode::Char('j') => (true, 1),
+        KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => (false, 1),
+        KeyCode::Down | KeyCode::Char('j') | KeyCode::Enter | KeyCode::Tab => (true, 1),
         KeyCode::PageUp => (false, ROWS_OF_A_PAGE),
         KeyCode::PageDown => (true, ROWS_OF_A_PAGE),
         KeyCode::Home => (false, usize::MAX),
         KeyCode::End => (true, usize::MAX),
-        _ => return,
+        _ => return None,
     };
-    let moved = |from: usize| {
+    let from = |place: usize| {
         if is_down {
-            from.saturating_add(steps)
+            place.saturating_add(steps)
         } else {
-            from.saturating_sub(steps)
+            place.saturating_sub(steps)
         }
     };
-    let last = sheet.choices().count().saturating_sub(1);
-    let place = moved(cursor.place).min(last);
-    if cursor.is_in_sight && place != cursor.place {
-        cursor.move_to(sheet, place);
-    } else {
-        cursor.scroll_to(moved(cursor.view.top));
+    let last = open.sheet.choices().count().saturating_sub(1);
+    let place = from(open.cursor.place).min(last);
+    if !open.cursor.is_in_sight || place == open.cursor.place {
+        open.cursor.scroll_to(from(open.cursor.view.top));
+        return None;
     }
+    let filled = open.hand_over().ok()?;
+    open.move_to(place);
+    filled
 }
 
-/// The keys the page takes, as its last line shows them, with the way out it has not named itself.
-pub fn hints(sheet: &Sheet) -> String {
+/// The keys the page takes and those it has not named itself, as its last line shows them in `width` columns. The way out
+/// stays in sight however many there are.
+pub fn hints(open: &Open, is_first: bool, width: usize) -> String {
+    let sheet = &open.sheet;
     let own = sheet
         .keys
         .iter()
         .map(|key| format!("{} {}", key.name, key.label));
-    let leaves = (!sheet.keys.iter().any(|key| key.name == ESCAPE)).then(|| "esc leave".to_owned());
-    own.chain(leaves).collect::<Vec<_>>().join("   ")
+    let tab = next_tab(sheet, true).and_then(|_| {
+        let shown = sheet.tabs.iter().position(|tab| tab.is_shown)?;
+        let next = &sheet.tabs[(shown + 1) % sheet.tabs.len()];
+        Some(format!("{TAB} {}", next.label))
+    });
+    let search = sheet.search.as_ref().map(|what| format!("{SEARCH} {what}"));
+    let takes_escape = sheet.keys.iter().any(|key| key.name == ESCAPE);
+    let escape = if open.search.is_some() {
+        Some("esc show all")
+    } else if open.has_changes() {
+        Some("esc drop what you changed")
+    } else if takes_escape {
+        None
+    } else if is_first {
+        Some("esc leave")
+    } else {
+        Some("esc back")
+    };
+    let keys = own
+        .chain(tab)
+        .chain(search)
+        .collect::<Vec<_>>()
+        .join(BETWEEN);
+    let Some(escape) = escape else {
+        return keys;
+    };
+    if keys.is_empty() {
+        return escape.to_owned();
+    }
+    let room = width.saturating_sub(width_of(escape) + BETWEEN.len());
+    cut(&keys, room) + BETWEEN + escape
 }

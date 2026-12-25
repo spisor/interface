@@ -1,19 +1,21 @@
 //! What a caller holds once it opened its pages.
 
-use std::ffi::{CString, c_void};
+use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::Duration;
 
 use ratatui::crossterm::event;
 
+use super::given::Options;
 use super::guard::{OK, Why};
 use super::table;
 use crate::paint::Painter;
 use crate::paste::drop_the_rest;
 use crate::refused::Refused;
 use crate::sheet::Sheet;
-use crate::walk::{Asked, Ending, Page, walk};
+use crate::walk::{Asked, Ending, Move, Program, walk};
 use crate::{signals, stage};
 
 /// How long a console's event waits for the program to end in order. A console that is closed waits five seconds.
@@ -39,25 +41,26 @@ impl Shared {
         self.closed.notify_all();
     }
 
-    fn end_on(&self, signal: i32) {
-        self.asked.end(Ending::Signal(signal.unsigned_abs()));
-        #[cfg(windows)]
-        {
-            drop(self.closed.wait_timeout_while(
-                held(&self.is_closed),
-                ENDS_IN_ORDER_WITHIN,
-                |is_closed| !*is_closed,
-            ));
-            stage::put_back();
-        }
+    /// Gives the program its time to end in order, since a console ends it as soon as its event was answered.
+    #[cfg(windows)]
+    fn wait_for_the_close(&self) {
+        drop(self.closed.wait_timeout_while(
+            held(&self.is_closed),
+            ENDS_IN_ORDER_WITHIN,
+            |is_closed| !*is_closed,
+        ));
+        stage::put_back();
     }
+
+    #[cfg(unix)]
+    fn wait_for_the_close(&self) {}
 }
 
 pub struct Opened {
     owner: ThreadId,
-    name: String,
+    options: Options,
     painter: Painter,
-    page: table::Page,
+    program: table::Program,
     shared: Arc<Shared>,
     /// What the page has said so far, while it is asked.
     sheet: Mutex<Option<Sheet>>,
@@ -65,11 +68,13 @@ pub struct Opened {
     fault: Mutex<Option<Refused>>,
     /// The panic after which nothing is done any more.
     broken: Mutex<Option<Refused>>,
+    /// Whether the program is being called and may send the user to another page.
+    is_heard: AtomicBool,
     is_running: Mutex<bool>,
     ran: Condvar,
 }
 
-// SAFETY: the page, the one part a thread may not share, is called on the thread that opened it alone.
+// SAFETY: the program, the one part a thread may not share, is called on the thread that opened it alone.
 unsafe impl Send for Opened {}
 unsafe impl Sync for Opened {}
 
@@ -88,16 +93,17 @@ fn next_event(wait: Duration) -> std::io::Result<Option<event::Event>> {
 }
 
 impl Opened {
-    pub fn new(name: String, painter: Painter, page: table::Page) -> Opened {
+    pub fn new(options: Options, painter: Painter, program: table::Program) -> Opened {
         Opened {
             owner: std::thread::current().id(),
-            name,
+            options,
             painter,
-            page,
+            program,
             shared: Arc::default(),
             sheet: Mutex::default(),
             fault: Mutex::default(),
             broken: Mutex::default(),
+            is_heard: AtomicBool::new(false),
             is_running: Mutex::default(),
             ran: Condvar::new(),
         }
@@ -119,11 +125,27 @@ impl Opened {
     pub fn break_with(&self, refused: &Refused) {
         held(&self.broken).get_or_insert_with(|| refused.clone());
         self.shared.asked.end(Ending::Left);
-        stage::put_back();
+        // The thread that draws puts the terminal back itself, or it could draw once more afterwards.
+        if self.is_on_its_thread() || !*held(&self.is_running) {
+            stage::put_back();
+        }
     }
 
     pub fn refusal_of_a_broken_one(&self) -> Option<Refused> {
         held(&self.broken).clone()
+    }
+
+    /// Sends the user to another page once the program returned.
+    pub fn send(&self, to: Move) -> Result<(), Why> {
+        if !self.is_on_its_thread() || !self.is_heard.load(Ordering::Acquire) {
+            return Err(Refused::new(
+                "the program is not being asked or told anything",
+                "send the user to a page inside `tell`, `chosen` or `filled`",
+            )
+            .into());
+        }
+        self.shared.asked.send(to);
+        Ok(())
     }
 
     /// Lets the page say something more while it is asked. What it says wrongly ends the walk, whether or not the page
@@ -131,7 +153,7 @@ impl Opened {
     pub fn say(&self, more: impl FnOnce(&mut Sheet) -> Result<(), Why>) -> Result<(), Why> {
         let not_now = || {
             Why::from(Refused::new(
-                "the page is not being asked what stands on it",
+                "the program is not being asked what stands on a page",
                 "say what stands on a page inside its `tell`, and call `changed` to be asked again",
             ))
         };
@@ -183,9 +205,12 @@ impl Opened {
         let _running = self.start()?;
         // What was asked for outside a walk ends none.
         let _ = self.shared.asked.ending();
-        let shared = Arc::clone(&self.shared);
-        let signals =
-            signals::take(move |signal| shared.end_on(signal)).map_err(Refused::of_the_terminal)?;
+        let (heard, waiting) = (Arc::clone(&self.shared), Arc::clone(&self.shared));
+        let signals = signals::take(
+            move |signal| heard.asked.end(Ending::Signal(signal.unsigned_abs())),
+            move |_| waiting.wait_for_the_close(),
+        )
+        .map_err(Refused::of_the_terminal)?;
         let ended = self.walk_through()?;
         drop(signals);
         Ok(match self.shared.asked.ending() {
@@ -200,7 +225,8 @@ impl Opened {
             &mut stage.drawing,
             &mut next_event,
             &self.painter,
-            &self.name,
+            &self.options.name,
+            &self.options.page,
             self,
             &self.shared.asked,
         );
@@ -211,41 +237,98 @@ impl Opened {
         ended
     }
 
-    fn called(&self, what: &str, status: Option<table::Status>) -> Result<(), Refused> {
+    /// Calls the program with `texts`, in which it may send the user on when `is_heard`.
+    fn call<const COUNT: usize>(
+        &self,
+        what: &str,
+        is_heard: bool,
+        texts: [&str; COUNT],
+        call: impl FnOnce([*const c_char; COUNT]) -> Option<table::Status>,
+    ) -> Result<(), Refused> {
+        let texts = texts.map(Handed::new);
+        self.is_heard.store(is_heard, Ordering::Release);
+        let status = call(texts.each_ref().map(|text| text.0.as_ptr().cast()));
+        self.is_heard.store(false, Ordering::Release);
         if let Some(fault) = held(&self.fault).take() {
             return Err(fault);
         }
         match status {
             Some(OK) => Ok(()),
             _ => Err(Refused::new(
-                format!("the page answered {} to `{what}`", status.unwrap_or(2)),
+                format!("the program answered {} to `{what}`", status.unwrap_or(2)),
                 "answer 0, and say on the page itself what went wrong",
             )),
         }
     }
+
+    /// Whether the program may still be called: not once it closed its pages, or after a panic of the library's own.
+    fn may_be_called(&self) -> bool {
+        held(&self.broken).is_none() && !*held(&self.shared.is_closed)
+    }
 }
 
-impl Page for Opened {
-    fn tell(&self) -> Result<Sheet, Refused> {
+/// A text handed to the program, ended by a NUL, and wiped when it goes since it may be a secret.
+struct Handed(Vec<u8>);
+
+impl Handed {
+    fn new(text: &str) -> Handed {
+        let mut bytes = Vec::with_capacity(text.len() + 1);
+        bytes.extend(text.bytes().filter(|byte| *byte != 0));
+        bytes.push(0);
+        Handed(bytes)
+    }
+}
+
+impl Drop for Handed {
+    fn drop(&mut self) {
+        for byte in &mut self.0 {
+            // SAFETY: a byte of the text's own.
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+    }
+}
+
+/// The caller keeps its table until it closed what it opened, and each text lives until the call returned.
+impl Program for Opened {
+    fn tell(&self, page: &str) -> Result<Sheet, Refused> {
         *held(&self.sheet) = Some(Sheet::default());
-        // SAFETY: the caller keeps its page until it closed what it opened.
-        let status = self
-            .page
-            .tell
-            .map(|tell| unsafe { tell(self.page.context) });
+        let context = self.program.context;
+        let told = self.call("tell", true, [page], |[page]| {
+            self.program.tell.map(|tell| unsafe { tell(context, page) })
+        });
         let sheet = held(&self.sheet).take().unwrap_or_default();
-        self.called("tell", status).map(|()| sheet)
+        told.map(|()| sheet)
     }
 
-    fn chosen(&self, row: &str, key: &str) -> Result<(), Refused> {
-        let texts = CString::new(row).and_then(|row| Ok((row, CString::new(key)?)));
-        let (row, key) = texts.unwrap_or_default();
-        // SAFETY: as in `tell`; both texts live until the call returned.
-        let status = self
-            .page
-            .chosen
-            .map(|chosen| unsafe { chosen(self.page.context, row.as_ptr(), key.as_ptr()) });
-        self.called("chosen", status)
+    fn chosen(&self, page: &str, row: &str, key: &str) -> Result<(), Refused> {
+        let context = self.program.context;
+        self.call("chosen", true, [page, row, key], |[page, row, key]| {
+            let chosen = self.program.chosen;
+            chosen.map(|chosen| unsafe { chosen(context, page, row, key) })
+        })
+    }
+
+    fn filled(&self, page: &str, field: &str, value: &str) -> Result<(), Refused> {
+        let context = self.program.context;
+        self.call(
+            "filled",
+            true,
+            [page, field, value],
+            |[page, field, value]| {
+                let filled = self.program.filled;
+                filled.map(|filled| unsafe { filled(context, page, field, value) })
+            },
+        )
+    }
+
+    fn left(&self, page: &str) -> Result<(), Refused> {
+        if !self.may_be_called() {
+            return Ok(());
+        }
+        let context = self.program.context;
+        self.call("left", false, [page], |[page]| {
+            self.program.left.map(|left| unsafe { left(context, page) })
+        })
     }
 }
 

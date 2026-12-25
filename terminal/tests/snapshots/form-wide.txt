@@ -1,0 +1,24 @@
+┌ Orchard / New tree ──────────────────────────────────────────────────────────┐
+│                                                                              │
+│  What is to be planted?                                                      │
+│                                                                              │
+│› Name                        _                                               │
+│  Fruit                        PEAR  [PLUM]  CHERRY                           │
+│  Trees                       12                                              │
+│                              The field has room for 10.                      │
+│  Code of the gate            ••••••••                                        │
+│                              It stays on this machine.                       │
+│  Water it                    [on]  off                                       │
+│                                                                              │
+│  Plant it                                                                    │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ x clear   esc back

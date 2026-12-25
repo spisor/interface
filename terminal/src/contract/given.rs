@@ -7,9 +7,12 @@ use ratatui::style::Color;
 use super::guard::Why;
 use super::sized;
 use super::table;
-use crate::keys::is_a_key;
+use crate::keys::{SEARCH, is_a_key};
 use crate::refused::Refused;
-use crate::sheet::{Key, Part, Row, Sheet, many_lines, one_line};
+use crate::sheet::{
+    Align, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab, many_lines,
+    one_line,
+};
 use crate::theme::{Palette, Rgb, Role, RoleColour, RoleUse, Scheme, Theme};
 
 const WHAT_A_TEXT_IS_FOR: &str = "name one of the roles that are for text";
@@ -79,6 +82,8 @@ fn role(number: u32) -> Option<Role> {
 
 pub struct Options {
     pub name: String,
+    /// The name of the first page.
+    pub page: String,
     pub theme: Theme,
 }
 
@@ -108,6 +113,7 @@ pub unsafe fn options(callers: *const table::Options, shown: Scheme) -> Result<O
     };
     Ok(Options {
         name: unsafe { line(given.name) },
+        page: unsafe { own_word(given.page) }?.unwrap_or_default(),
         theme,
     })
 }
@@ -190,28 +196,235 @@ pub unsafe fn told(sheet: &mut Sheet, callers: *const c_char, role: u32) -> Resu
     Ok(())
 }
 
+/// The elements the caller counted; NULL beside a count is a fault of the caller's.
+unsafe fn counted<'a, T>(first: *const T, count: usize) -> Result<&'a [T], Why> {
+    match (first.is_null(), count) {
+        (_, 0) => Ok(&[]),
+        (true, _) => Err(Why::Malformed),
+        (false, count) => Ok(unsafe { std::slice::from_raw_parts(first, count) }),
+    }
+}
+
+/// An id nothing of the page has yet.
+unsafe fn own_id(sheet: &Sheet, callers: *const c_char) -> Result<Option<String>, Why> {
+    let id = unsafe { own_word(callers) }?;
+    match id {
+        Some(id) if sheet.has(&id) => Err(Refused::new(
+            format!("two parts of the page have the id {}", one_line(&id)),
+            "give each row to choose, each field and each tab of a page an id of its own",
+        )
+        .into()),
+        id => Ok(id),
+    }
+}
+
+fn number_refused(what: &str, number: u32) -> Why {
+    Refused::new(
+        format!("the {what} {number} is none that is known"),
+        "hand in one of the numbers the contract lists",
+    )
+    .into()
+}
+
+pub unsafe fn heading(sheet: &mut Sheet, callers: *const c_char) {
+    sheet.parts.push(Part::Heading(unsafe { line(callers) }));
+}
+
+/// A column beside the one before it, or the first of new columns.
+pub unsafe fn column(sheet: &mut Sheet, callers: *const table::Column) -> Result<(), Why> {
+    let given = unsafe { sized::read(callers) }.ok_or(Why::Malformed)?;
+    let column = Column {
+        label: unsafe { line(given.label) },
+        align: match given.align {
+            0 => Align::Start,
+            1 => Align::End,
+            other => return Err(number_refused("alignment", other)),
+        },
+        cut: match given.cut {
+            0 => Cut::End,
+            1 => Cut::Start,
+            other => return Err(number_refused("cut", other)),
+        },
+        rank: given.rank,
+    };
+    if let Some(Part::Columns(columns)) = sheet.parts.last_mut() {
+        columns.push(column);
+    } else {
+        sheet.parts.push(Part::Columns(vec![column]));
+    }
+    Ok(())
+}
+
 pub unsafe fn row(sheet: &mut Sheet, callers: *const table::Row) -> Result<(), Why> {
     let given = unsafe { sized::read(callers) }.ok_or(Why::Malformed)?;
     if given.label.is_null() {
         return Err(Why::Malformed);
     }
-    let id = unsafe { own_word(given.id) }?;
-    if let Some(id) = id.as_deref()
-        && sheet.choices().any(|choice| choice == id)
-    {
+    let cells = unsafe { counted(given.cells, given.cell_count) }?
+        .iter()
+        .map(|cell| {
+            Ok(Cell {
+                text: unsafe { line(cell.text) },
+                role: text_role(cell.role)?,
+            })
+        })
+        .collect::<Result<Vec<Cell>, Why>>()?;
+    let about = unsafe { text(given.about) }.unwrap_or_default();
+    let row = Row {
+        id: unsafe { own_id(sheet, given.id) }?,
+        label: unsafe { line(given.label) },
+        cells,
+        about: many_lines(&about),
+    };
+    sheet.parts.push(Part::Row(row));
+    Ok(())
+}
+
+pub unsafe fn bar(sheet: &mut Sheet, callers: *const table::Bar) -> Result<(), Why> {
+    let given = unsafe { sized::read(callers) }.ok_or(Why::Malformed)?;
+    if given.label.is_null() {
+        return Err(Why::Malformed);
+    }
+    if given.is_known != 0 && given.thousandths > 1000 {
         return Err(Refused::new(
-            format!("two rows of the page have the id {}", one_line(id)),
-            "give each row that can be chosen an id of its own",
+            format!(
+                "a bar is full at 1000, and {} was handed in",
+                given.thousandths
+            ),
+            "hand in how much is full of a thousand",
         )
         .into());
     }
-    sheet.parts.push(Part::Row(Row {
-        id,
+    sheet.parts.push(Part::Bar(Bar {
         label: unsafe { line(given.label) },
-        detail: unsafe { line(given.detail) },
+        thousandths: (given.is_known != 0).then_some(given.thousandths),
         role: text_role(given.role)?,
+        detail: unsafe { line(given.detail) },
     }));
     Ok(())
+}
+
+pub unsafe fn field(sheet: &mut Sheet, callers: *const table::Field) -> Result<(), Why> {
+    let given = unsafe { sized::read(callers) }.ok_or(Why::Malformed)?;
+    if given.label.is_null() {
+        return Err(Why::Malformed);
+    }
+    refuse_beside_tabs(!sheet.tabs.is_empty())?;
+    let kind = match given.kind {
+        0 => Kind::Text,
+        1 => Kind::Secret,
+        2 => Kind::Number,
+        3 => Kind::Switch,
+        4 => Kind::Choice,
+        other => return Err(number_refused("kind of field", other)),
+    };
+    let value = unsafe { own_word(given.value) }?.unwrap_or_default();
+    if kind == Kind::Secret && !value.is_empty() {
+        return Err(Refused::new(
+            "a secret was handed in to be shown",
+            "leave `value` out and set `is_held` where the program keeps a secret",
+        )
+        .into());
+    }
+    let choices = unsafe { counted(given.choices, given.choice_count) }?
+        .iter()
+        .map(|choice| {
+            let value = unsafe { own_word(choice.value) }?.unwrap_or_default();
+            let label = unsafe { line(choice.label) };
+            let label = if label.is_empty() {
+                one_line(&value)
+            } else {
+                label
+            };
+            Ok(Choice { value, label })
+        })
+        .collect::<Result<Vec<Choice>, Why>>()?;
+    let field = Field {
+        id: unsafe { own_id(sheet, given.id) }?.ok_or(Why::Malformed)?,
+        label: unsafe { line(given.label) },
+        kind,
+        value,
+        is_held: given.is_held != 0,
+        choices,
+        help: unsafe { line(given.help) },
+        problem: unsafe { line(given.problem) },
+    };
+    sheet.parts.push(Part::Field(field));
+    Ok(())
+}
+
+fn refuse_beside_tabs(has_both: bool) -> Result<(), Why> {
+    if has_both {
+        return Err(Refused::new(
+            "the page has fields and tabs, and the Tab key is for both",
+            "put the fields on a page of their own",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub unsafe fn tab(
+    sheet: &mut Sheet,
+    id: *const c_char,
+    label: *const c_char,
+    is_shown: u32,
+) -> Result<(), Why> {
+    refuse_beside_tabs(sheet.fields().next().is_some())?;
+    let id = unsafe { own_id(sheet, id) }?.ok_or(Why::Malformed)?;
+    if is_shown != 0 && sheet.tabs.iter().any(|tab| tab.is_shown) {
+        return Err(Refused::new(
+            "two tabs of the page are shown",
+            "say of one tab alone that it is shown",
+        )
+        .into());
+    }
+    sheet.tabs.push(Tab {
+        id,
+        label: unsafe { line(label) },
+        is_shown: is_shown != 0,
+    });
+    Ok(())
+}
+
+pub unsafe fn search(sheet: &mut Sheet, callers: *const c_char) -> Result<(), Why> {
+    if sheet.keys.iter().any(|key| is_the_search_key(&key.name)) {
+        return Err(search_key_refused());
+    }
+    sheet.search = Some(unsafe { line(callers) });
+    Ok(())
+}
+
+fn is_the_search_key(name: &str) -> bool {
+    name.chars().eq([SEARCH])
+}
+
+fn search_key_refused() -> Why {
+    Refused::new(
+        format!("the page is searched with {SEARCH} and takes the key for itself"),
+        "name another key",
+    )
+    .into()
+}
+
+pub unsafe fn status(sheet: &mut Sheet, callers: *const c_char, role: u32) -> Result<(), Why> {
+    let text = many_lines(&unsafe { text(callers) }.unwrap_or_default());
+    let role = text_role(role)?;
+    sheet.status = Some(Cell { text, role });
+    Ok(())
+}
+
+pub unsafe fn stand(sheet: &mut Sheet, callers: *const c_char) -> Result<(), Why> {
+    sheet.stand = unsafe { own_word(callers) }?;
+    Ok(())
+}
+
+/// The name of a page, which is any text of the program's own, an empty one too.
+pub unsafe fn page(callers: *const c_char) -> Result<String, Why> {
+    if callers.is_null() {
+        return Err(Why::Malformed);
+    }
+    Ok(unsafe { own_word(callers) }?.unwrap_or_default())
 }
 
 pub unsafe fn key(sheet: &mut Sheet, name: *const c_char, label: *const c_char) -> Result<(), Why> {
@@ -226,6 +439,9 @@ pub unsafe fn key(sheet: &mut Sheet, name: *const c_char, label: *const c_char) 
     };
     if !is_a_key(&name) {
         return Err(refused("is none a page can take").into());
+    }
+    if sheet.search.is_some() && is_the_search_key(&name) {
+        return Err(search_key_refused());
     }
     if sheet.keys.iter().any(|taken| taken.name == name) {
         return Err(refused("is named twice").into());

@@ -11,6 +11,7 @@ pub type Opened = c_void;
 pub struct Options {
     pub size: u32,
     pub name: *const c_char,
+    pub page: *const c_char,
     pub scheme: u32,
     pub colours: *const Colour,
     pub colour_count: usize,
@@ -42,26 +43,84 @@ pub struct Ending {
 }
 
 #[repr(C)]
+pub struct Column {
+    pub size: u32,
+    pub label: *const c_char,
+    pub align: u32,
+    pub cut: u32,
+    pub rank: u32,
+}
+
+#[repr(C)]
 pub struct Row {
     pub size: u32,
     pub id: *const c_char,
     pub label: *const c_char,
-    pub detail: *const c_char,
+    pub cells: *const Cell,
+    pub cell_count: usize,
+    pub about: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Cell {
+    pub text: *const c_char,
     pub role: u32,
 }
 
-/// The program's own table: a page it hands in.
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Page {
+pub struct Bar {
     pub size: u32,
-    pub context: *mut c_void,
-    pub tell: Option<unsafe extern "C" fn(*mut c_void) -> Status>,
-    pub chosen: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> Status>,
+    pub label: *const c_char,
+    pub is_known: u32,
+    pub thousandths: u32,
+    pub role: u32,
+    pub detail: *const c_char,
 }
 
+#[repr(C)]
+pub struct Field {
+    pub size: u32,
+    pub id: *const c_char,
+    pub label: *const c_char,
+    pub kind: u32,
+    pub value: *const c_char,
+    pub is_held: u32,
+    pub choices: *const Choice,
+    pub choice_count: usize,
+    pub help: *const c_char,
+    pub problem: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Choice {
+    pub value: *const c_char,
+    pub label: *const c_char,
+}
+
+pub type ToldPage = unsafe extern "C" fn(*mut c_void, *const c_char) -> Status;
+pub type ToldValue =
+    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char) -> Status;
+
+/// The program's own table, which it hands in.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Program {
+    pub size: u32,
+    pub context: *mut c_void,
+    pub tell: Option<ToldPage>,
+    pub chosen: Option<ToldValue>,
+    pub filled: Option<ToldValue>,
+    pub left: Option<ToldPage>,
+}
+
+type Plain = unsafe extern "C" fn(*mut c_void, *mut Opened) -> Status;
+type OneText = unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char) -> Status;
 type TwoTexts =
     unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char, *const c_char) -> Status;
+type TextInRole = unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char, u32) -> Status;
+type Given<T> = unsafe extern "C" fn(*mut c_void, *mut Opened, *const T) -> Status;
 
 #[repr(C)]
 pub struct Pages {
@@ -70,17 +129,28 @@ pub struct Pages {
     pub open: unsafe extern "C" fn(
         *mut c_void,
         *const Options,
-        *const Page,
+        *const Program,
         *mut *mut Opened,
         *mut Refusal,
     ) -> Status,
     pub run: unsafe extern "C" fn(*mut c_void, *mut Opened, *mut Ending, *mut Refusal) -> Status,
-    pub changed: unsafe extern "C" fn(*mut c_void, *mut Opened) -> Status,
+    pub changed: Plain,
     pub leave: unsafe extern "C" fn(*mut c_void, *mut Opened, u32) -> Status,
+    pub go: OneText,
+    pub back: Plain,
     pub title: TwoTexts,
-    pub text: unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char, u32) -> Status,
-    pub row: unsafe extern "C" fn(*mut c_void, *mut Opened, *const Row) -> Status,
+    pub text: TextInRole,
+    pub heading: OneText,
+    pub column: Given<Column>,
+    pub row: Given<Row>,
+    pub bar: Given<Bar>,
+    pub field: Given<Field>,
+    pub tab:
+        unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char, *const c_char, u32) -> Status,
+    pub search: OneText,
+    pub status: TextInRole,
     pub key: TwoTexts,
+    pub stand: OneText,
     pub close: unsafe extern "C" fn(*mut c_void, *mut Opened),
     pub release_refusal: unsafe extern "C" fn(*mut c_void, *mut Refusal),
 }

@@ -495,24 +495,49 @@ fn write_scales(source: &mut String, colours: &Colours) {
     );
 }
 
+/// The background of the interface's own that the library has no role for.
+const SURFACE: &str = "surface";
+
+fn steps_of(role: &Role, colours: &Colours) -> String {
+    let mut steps = "[".to_owned();
+    for step in &role.steps {
+        let _ = write!(
+            steps,
+            "RoleStep {{ scale: {}, step: {}, ansi16: {} }}, ",
+            scale_of(&step.scale, colours),
+            step.step,
+            ansi16_of(&step.ansi16)
+        );
+    }
+    steps + "]"
+}
+
 /// A role the library knows and the file does not name, or the other way round, does not compile.
 fn write_roles(source: &mut String, roles: &[Role], colours: &Colours) {
+    let (own, known): (Vec<&Role>, Vec<&Role>) =
+        roles.iter().partition(|role| role.name == SURFACE);
+    let [surface] = own.as_slice() else {
+        refuse("role", "names no surface");
+    };
+    if surface.use_variant != "Background" {
+        refuse("role.light.surface", "is no background");
+    }
+    let _ = writeln!(
+        source,
+        "const SURFACE_STEPS: [RoleStep; 2] = {};\n",
+        steps_of(surface, colours)
+    );
     source.push_str("fn role_steps(role: Role) -> [RoleStep; 2] {\n    match role {\n");
-    for role in roles {
-        let _ = write!(source, "        Role::{} => [", variant_name(&role.name));
-        for step in &role.steps {
-            let _ = write!(
-                source,
-                "RoleStep {{ scale: {}, step: {}, ansi16: {} }}, ",
-                scale_of(&step.scale, colours),
-                step.step,
-                ansi16_of(&step.ansi16)
-            );
-        }
-        source.push_str("],\n");
+    for role in &known {
+        let steps = steps_of(role, colours);
+        let _ = writeln!(
+            source,
+            "        Role::{} => {steps},",
+            variant_name(&role.name)
+        );
     }
     source.push_str("    }\n}\n\n");
-    for role in roles {
+    for role in known {
         let _ = writeln!(
             source,
             "const _: () = assert!(matches!(Role::{}.role_use(), RoleUse::{}));",
