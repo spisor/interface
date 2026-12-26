@@ -79,6 +79,17 @@ fn a_library_of_somebody_else_takes_the_writer_in_a_struct_of_its_own() {
     }
 }
 
+/// Programs in C build against the header that library makes from its copy, so a change here has to arrive there too.
+#[test]
+fn the_text_is_the_one_the_pinned_library_offers() {
+    let pinned = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../siblings/library/include/terminal/pages.contracts");
+    let theirs = std::fs::read_to_string(&pinned)
+        .unwrap_or_else(|error| panic!("{} could not be read: {error}", pinned.display()));
+    let ours = include_str!("../library.contracts");
+    assert_eq!(ours.replace('\r', ""), theirs.replace('\r', ""));
+}
+
 #[test]
 fn every_member_lies_where_the_text_says() {
     let mut ours = String::new();
