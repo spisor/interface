@@ -553,3 +553,46 @@ unsafe fn new_key(
     let label = unsafe { line(label) };
     Ok(Key { name, label })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::mem::offset_of;
+    use std::ptr::null;
+
+    use super::{Key, Part, Sheet, row, table};
+
+    /// A row with one key, as a caller has it for whom it is `size` bytes long.
+    fn keys_read_from_a_row_of(size: usize) -> Vec<Key> {
+        let keys = [table::Key {
+            key: c"d".as_ptr(),
+            label: c"shut".as_ptr(),
+        }];
+        let given = table::Row {
+            size: u32::try_from(size).unwrap(),
+            id: c"tap".as_ptr(),
+            label: c"Tap".as_ptr(),
+            cells: null(),
+            cell_count: 0,
+            about: null(),
+            keys: keys.as_ptr(),
+            key_count: keys.len(),
+        };
+        let mut sheet = Sheet::default();
+        // SAFETY: every text ends with a NUL, and all of it outlives the call.
+        assert!(unsafe { row(&mut sheet, &raw const given) }.is_ok());
+        let Some(Part::Row(read)) = sheet.parts.pop() else {
+            panic!("no row was read");
+        };
+        read.keys
+    }
+
+    #[test]
+    fn the_keys_of_a_row_are_read_only_where_its_size_covers_them() {
+        let shut = Key {
+            name: "d".to_owned(),
+            label: "shut".to_owned(),
+        };
+        assert_eq!(keys_read_from_a_row_of(size_of::<table::Row>()), [shut]);
+        assert_eq!(keys_read_from_a_row_of(offset_of!(table::Row, keys)), []);
+    }
+}
