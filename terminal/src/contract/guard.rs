@@ -13,7 +13,7 @@ use crate::refused::Refused;
 
 pub const OK: Status = 0;
 const MALFORMED: Status = 2;
-const REFUSED: Status = 3;
+pub const REFUSED: Status = 3;
 
 /// Why an operation did not do what it was asked.
 pub enum Why {

@@ -5,7 +5,9 @@ with its kinds, and the library carries that text inside. This page says what th
 The id ends in `.0`: the contract is unstable and may still break. Once two programs draw all their pages with it, it is
 frozen as revision 1 of `terminal.pages`.
 
-`weivel-library header library.contracts` writes a C header, `weivel-library layout library.contracts` every offset.
+`weivel-library header library.contracts` writes a C header, `weivel-library layout library.contracts` every offset. That
+header defines `spisor_refusal` itself, so it cannot be included beside `spisor/status.h`, which defines it too. A program
+in C that uses spisor's headers takes `terminal/pages.h` from spisor/library, which has the refusal and the status from there.
 
 ## How it goes
 
@@ -25,9 +27,14 @@ frozen as revision 1 of `terminal.pages`.
 4. `close` gives everything back. The table and what its `context` points at must live until then.
 
 **The writer** is a table with a context of its own, `writer->title(writer->context, ...)`, bound to the terminal it was
-answered with. It holds what a page does and nothing that runs or ends the pages, so a program can hand it to a library that
-makes some of them: as a member of a struct, `const terminal_writer *writer`, beside the prefix its pages take. That library
-answers a `terminal_program` of its own, and the program passes on what it is told of a page with that prefix.
+answered with. It holds what a page does and neither `run` nor `close`, so a program can hand it to a library that makes
+some of them; only `back` on the first page ends the `run`. It is handed over as a member of a struct,
+`const terminal_writer *writer`, beside the prefix its pages take. That library answers a `terminal_program` of its own,
+and the program passes on what it is told of a page with that prefix.
+
+Whoever is handed a writer has not asked for the contract, so its `size` is all that tells what it holds: an operation added
+after `stand` is called only where `size` covers it. A program looks at the `size` of a `terminal_program` it is answered in
+the same way.
 
 ## Rules for every call
 
