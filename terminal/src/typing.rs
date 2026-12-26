@@ -172,7 +172,8 @@ mod tests {
         wipe(&mut text);
         // SAFETY: a text wiped is empty and keeps its memory.
         let left = |place| unsafe { std::slice::from_raw_parts(place, 8) };
-        assert_eq!(left(place), [0; 8]);
+        assert_eq!(text.as_ptr(), place, "the memory it had");
+        assert_eq!(left(text.as_ptr()), [0; 8]);
         let mut shortened = "a secret".to_owned();
         while shortened.pop().is_some() {}
         wipe(&mut shortened);
