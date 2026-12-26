@@ -9,14 +9,14 @@ frozen as revision 1 of `terminal.pages`.
 
 ## How it goes
 
-1. `open` takes the program's name, the name of its first page, its colours and its table `terminal_program`, and answers
-   what every later call is given.
+1. `open` takes the program's name, the name of its first page, its colours and its table `terminal_program`. It answers the
+   terminal, which `run`, `leave` and `close` are given, and a `terminal_writer`, with which its pages are made.
 2. `run` takes the terminal and draws until the pages end. It blocks, and says why they ended.
 3. The program's table serves all its pages, each known by a name:
 
    | The program is | when |
    |---|---|
-   | asked `tell` | the page is opened, after each of the others, and after `changed`. It answers by calling `title`, `text`, `row` and the other parts |
+   | asked `tell` | the page is opened, after each of the others, and after `changed`. It answers by calling the writer's `title`, `text`, `row` and the other parts |
    | told `chosen` | the user pressed Enter on a row, or a key the page takes |
    | told `filled` | the user left a field with another value |
    | asked `draw` | an area of the page is to be filled: after each `tell`, and when the window has another width. Not where the window has no column for it |
@@ -24,12 +24,19 @@ frozen as revision 1 of `terminal.pages`.
 
 4. `close` gives everything back. The table and what its `context` points at must live until then.
 
+**The writer** is a table with a context of its own, `writer->title(writer->context, ...)`, bound to the terminal it was
+answered with. It holds what a page does and nothing that runs or ends the pages, so a program can hand it to a library that
+makes some of them: as a member of a struct, `const terminal_writer *writer`, beside the prefix its pages take. That library
+answers a `terminal_program` of its own, and the program passes on what it is told of a page with that prefix.
+
 ## Rules for every call
 
 - **Threads.** `run` is called on the thread that called `open`, and refuses another. Every call into the program comes
   on that thread, inside `run`. `changed` and `leave` may be called from any thread.
-- **`close` comes last.** No other call but `run` may be running when it begins or be made after it, so a program ends its
-  workers first. What `open` answered is gone afterwards. Only `release_refusal` may still be called.
+- **`close` comes last.** No `leave` may be running when it begins, and the terminal is gone afterwards: of the library's own
+  table only `open` and `release_refusal` may still be called. A program ends its workers first.
+- **A writer outlives its terminal.** After `close` each of its calls does nothing and answers 3, from any thread, also inside
+  the page that closed. It stays for the rest of the process, a few hundred bytes for each `open`, and is not released.
 - **Who frees.** Everything handed in is copied before the call returns, and so must the program do with what it is told.
   The only thing answered that is to be released is a refusal, by `release_refusal`.
 - **Structs that begin with `size`.** The caller sets it to the size it was built with. Only the bytes it covers are read
@@ -49,16 +56,23 @@ that it runs, and is told anew after `changed`.
 
 ## The pages
 
+The program's own, with the terminal:
+
 | Operation | What it does |
 |---|---|
 | `open` | refuses when standard output is no terminal, or when the theme is not whole |
 | `run` | draws the frame with the program's name first, then asks the first page. Afterwards the terminal is as it was, so `run` may be called again, and begins anew |
-| `changed` | has the page seen asked again |
 | `leave` | ends `run`, which answers the `code` given here. Outside a `run` it does nothing, and a signal goes before it |
+| `close` | ends a `run` that is still going on another thread, and returns once the program is called no more. Inside `run` nothing more is told, `left` neither |
+
+The writer's:
+
+| Operation | What it does |
+|---|---|
+| `changed` | has the page seen asked again |
 | `go` | opens a page over the one seen. One that is open already is returned to, and those over it are left |
 | `back` | leaves the page seen, as Esc does. On the first page that ends `run` |
 | `hand_over` | puts the terminal back for another program, below |
-| `close` | ends a `run` that is still going on another thread, and returns once the program is called no more. Inside `run` nothing more is told, `left` neither |
 
 - **A name** is any text of the program's own, the empty one too. The library reads nothing in it, so a page for one thing of
   many has the thing in its name, as `tree/pear`. A program that joins pages of several makers gives each a prefix.
@@ -72,8 +86,9 @@ that it runs, and is told anew after `changed`.
 
 ## The parts of a page
 
-All of them do something only inside `tell`. What is wrong with one is also what `run` refuses with, so a page need not look
-at each answer. The ids of rows, fields and tabs of a page are one set, and none stands twice.
+All of them are the writer's, and do something only inside `tell`. What is wrong with one is also what `run` refuses
+with, so a page need not look at each answer. The ids of rows, fields and tabs of a page are one set, and none stands
+twice.
 
 | Operation | What it is |
 |---|---|

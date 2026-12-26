@@ -8,12 +8,12 @@ pub mod table;
 
 use std::ffi::{c_char, c_void};
 use std::mem::size_of;
-use std::ptr::null_mut;
-use std::sync::Arc;
+use std::ptr::{null, null_mut};
+use std::sync::{Arc, Weak};
 
 use guard::{Answer, Why, answering, catching, meet_a_forced_fault, release_refusal};
 use opened::Opened;
-use table::{Pages, Refusal, Status};
+use table::{Pages, Refusal, Status, Writer};
 
 use crate::paint::Painter;
 use crate::refused::Refused;
@@ -28,15 +28,17 @@ unsafe extern "C" fn open(
     options: *const table::Options,
     program: *const table::Program,
     terminal: *mut *mut table::Opened,
+    writer: *mut *const Writer,
     refusal: *mut Refusal,
 ) -> Status {
     unsafe {
         answering(refusal, || {
             meet_a_forced_fault("open");
-            if terminal.is_null() {
+            if terminal.is_null() || writer.is_null() {
                 return Err(Why::Malformed);
             }
             terminal.write(null_mut());
+            writer.write(null());
             let variable = |name: &str| std::env::var_os(name);
             let options = given::options(options, terminal_scheme(variable))?;
             let program = sized::read(program).ok_or(Why::Malformed)?;
@@ -56,6 +58,7 @@ unsafe extern "C" fn open(
             };
             opened::stay_loaded();
             let opened = Arc::new(Opened::new(options, painter, program));
+            writer.write(writer_of(&opened));
             terminal.write(Arc::into_raw(opened).cast_mut().cast());
             Ok(())
         })
@@ -78,19 +81,49 @@ unsafe fn on_opened(
             let terminal = terminal.cast_const().cast::<Opened>();
             Arc::increment_strong_count(terminal);
             let opened = Arc::from_raw(terminal);
-            if let Some(refused) = opened.refusal_of_a_broken_one() {
-                return Err(refused.into());
-            }
-            catching(|| {
-                meet_a_forced_fault(operation);
-                work(&opened)
-            })
-            .unwrap_or_else(|refused| {
-                opened.break_with(&refused);
-                Err(refused.into())
-            })
+            on_a_whole_one(operation, &opened, work)
         })
     }
+}
+
+/// Runs an operation of a writer on the terminal it is bound to, as long as that is open.
+unsafe fn through_the_writer(
+    operation: &str,
+    context: *mut c_void,
+    work: impl FnOnce(&Opened) -> Answer,
+) -> Status {
+    unsafe {
+        answering(null_mut(), || {
+            let bound = context.cast_const().cast::<Bound>();
+            let bound = bound.as_ref().ok_or(Why::Malformed)?;
+            let is_open = |opened: &Arc<Opened>| !opened.is_closed();
+            let opened = bound.opened.upgrade().filter(is_open).ok_or_else(|| {
+                Refused::new(
+                    "the terminal was closed",
+                    "end the work that writes to it before `close`",
+                )
+            })?;
+            on_a_whole_one(operation, &opened, work)
+        })
+    }
+}
+
+fn on_a_whole_one(
+    operation: &str,
+    opened: &Opened,
+    work: impl FnOnce(&Opened) -> Answer,
+) -> Answer {
+    if let Some(refused) = opened.refusal_of_a_broken_one() {
+        return Err(refused.into());
+    }
+    catching(|| {
+        meet_a_forced_fault(operation);
+        work(opened)
+    })
+    .unwrap_or_else(|refused| {
+        opened.break_with(&refused);
+        Err(refused.into())
+    })
 }
 
 unsafe extern "C" fn run(
@@ -119,9 +152,9 @@ unsafe extern "C" fn run(
     }
 }
 
-unsafe extern "C" fn changed(_: *mut c_void, terminal: *mut table::Opened) -> Status {
+unsafe extern "C" fn changed(context: *mut c_void) -> Status {
     unsafe {
-        on_opened("changed", terminal, null_mut(), |opened| {
+        through_the_writer("changed", context, |opened| {
             opened.change();
             Ok(())
         })
@@ -137,66 +170,45 @@ unsafe extern "C" fn leave(_: *mut c_void, terminal: *mut table::Opened, code: u
     }
 }
 
-unsafe extern "C" fn go(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    page: *const c_char,
-) -> Status {
+unsafe extern "C" fn go(context: *mut c_void, page: *const c_char) -> Status {
     unsafe {
-        on_opened("go", terminal, null_mut(), |opened| {
+        through_the_writer("go", context, |opened| {
             opened.send(Move::Go(given::page(page)?))
         })
     }
 }
 
-unsafe extern "C" fn back(_: *mut c_void, terminal: *mut table::Opened) -> Status {
-    unsafe {
-        on_opened("back", terminal, null_mut(), |opened| {
-            opened.send(Move::Back)
-        })
-    }
+unsafe extern "C" fn back(context: *mut c_void) -> Status {
+    unsafe { through_the_writer("back", context, |opened| opened.send(Move::Back)) }
 }
 
-unsafe extern "C" fn hand_over(_: *mut c_void, terminal: *mut table::Opened) -> Status {
-    unsafe {
-        on_opened("hand_over", terminal, null_mut(), |opened| {
-            opened.hand_over()
-        })
-    }
+unsafe extern "C" fn hand_over(context: *mut c_void) -> Status {
+    unsafe { through_the_writer("hand_over", context, |opened| opened.hand_over()) }
 }
 
-unsafe extern "C" fn area(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    area: *const table::Area,
-) -> Status {
+unsafe extern "C" fn area(context: *mut c_void, area: *const table::Area) -> Status {
     unsafe {
-        on_opened("area", terminal, null_mut(), |opened| {
+        through_the_writer("area", context, |opened| {
             opened.say(|sheet| given::area(sheet, area))
         })
     }
 }
 
-unsafe extern "C" fn put(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    put: *const table::Put,
-) -> Status {
+unsafe extern "C" fn put(context: *mut c_void, put: *const table::Put) -> Status {
     unsafe {
-        on_opened("put", terminal, null_mut(), |opened| {
+        through_the_writer("put", context, |opened| {
             opened.put(|canvas| given::put(canvas, put))
         })
     }
 }
 
 unsafe extern "C" fn title(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
+    context: *mut c_void,
     title: *const c_char,
     beside: *const c_char,
 ) -> Status {
     unsafe {
-        on_opened("title", terminal, null_mut(), |opened| {
+        through_the_writer("title", context, |opened| {
             opened.say(|sheet| {
                 given::title(sheet, title, beside);
                 Ok(())
@@ -205,26 +217,17 @@ unsafe extern "C" fn title(
     }
 }
 
-unsafe extern "C" fn text(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    text: *const c_char,
-    role: u32,
-) -> Status {
+unsafe extern "C" fn text(context: *mut c_void, text: *const c_char, role: u32) -> Status {
     unsafe {
-        on_opened("text", terminal, null_mut(), |opened| {
+        through_the_writer("text", context, |opened| {
             opened.say(|sheet| given::told(sheet, text, role))
         })
     }
 }
 
-unsafe extern "C" fn heading(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    heading: *const c_char,
-) -> Status {
+unsafe extern "C" fn heading(context: *mut c_void, heading: *const c_char) -> Status {
     unsafe {
-        on_opened("heading", terminal, null_mut(), |opened| {
+        through_the_writer("heading", context, |opened| {
             opened.say(|sheet| {
                 given::heading(sheet, heading);
                 Ok(())
@@ -233,113 +236,78 @@ unsafe extern "C" fn heading(
     }
 }
 
-unsafe extern "C" fn column(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    column: *const table::Column,
-) -> Status {
+unsafe extern "C" fn column(context: *mut c_void, column: *const table::Column) -> Status {
     unsafe {
-        on_opened("column", terminal, null_mut(), |opened| {
+        through_the_writer("column", context, |opened| {
             opened.say(|sheet| given::column(sheet, column))
         })
     }
 }
 
-unsafe extern "C" fn row(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    row: *const table::Row,
-) -> Status {
+unsafe extern "C" fn row(context: *mut c_void, row: *const table::Row) -> Status {
     unsafe {
-        on_opened("row", terminal, null_mut(), |opened| {
+        through_the_writer("row", context, |opened| {
             opened.say(|sheet| given::row(sheet, row))
         })
     }
 }
 
-unsafe extern "C" fn bar(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    bar: *const table::Bar,
-) -> Status {
+unsafe extern "C" fn bar(context: *mut c_void, bar: *const table::Bar) -> Status {
     unsafe {
-        on_opened("bar", terminal, null_mut(), |opened| {
+        through_the_writer("bar", context, |opened| {
             opened.say(|sheet| given::bar(sheet, bar))
         })
     }
 }
 
-unsafe extern "C" fn field(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    field: *const table::Field,
-) -> Status {
+unsafe extern "C" fn field(context: *mut c_void, field: *const table::Field) -> Status {
     unsafe {
-        on_opened("field", terminal, null_mut(), |opened| {
+        through_the_writer("field", context, |opened| {
             opened.say(|sheet| given::field(sheet, field))
         })
     }
 }
 
 unsafe extern "C" fn tab(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
+    context: *mut c_void,
     id: *const c_char,
     label: *const c_char,
     is_shown: u32,
 ) -> Status {
     unsafe {
-        on_opened("tab", terminal, null_mut(), |opened| {
+        through_the_writer("tab", context, |opened| {
             opened.say(|sheet| given::tab(sheet, id, label, is_shown))
         })
     }
 }
 
-unsafe extern "C" fn search(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    label: *const c_char,
-) -> Status {
+unsafe extern "C" fn search(context: *mut c_void, label: *const c_char) -> Status {
     unsafe {
-        on_opened("search", terminal, null_mut(), |opened| {
+        through_the_writer("search", context, |opened| {
             opened.say(|sheet| given::search(sheet, label))
         })
     }
 }
 
-unsafe extern "C" fn status(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    status: *const c_char,
-    role: u32,
-) -> Status {
+unsafe extern "C" fn status(context: *mut c_void, status: *const c_char, role: u32) -> Status {
     unsafe {
-        on_opened("status", terminal, null_mut(), |opened| {
+        through_the_writer("status", context, |opened| {
             opened.say(|sheet| given::status(sheet, status, role))
         })
     }
 }
 
-unsafe extern "C" fn key(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    key: *const c_char,
-    label: *const c_char,
-) -> Status {
+unsafe extern "C" fn key(context: *mut c_void, key: *const c_char, label: *const c_char) -> Status {
     unsafe {
-        on_opened("key", terminal, null_mut(), |opened| {
+        through_the_writer("key", context, |opened| {
             opened.say(|sheet| given::key(sheet, key, label))
         })
     }
 }
 
-unsafe extern "C" fn stand(
-    _: *mut c_void,
-    terminal: *mut table::Opened,
-    id: *const c_char,
-) -> Status {
+unsafe extern "C" fn stand(context: *mut c_void, id: *const c_char) -> Status {
     unsafe {
-        on_opened("stand", terminal, null_mut(), |opened| {
+        through_the_writer("stand", context, |opened| {
             opened.say(|sheet| given::stand(sheet, id))
         })
     }
@@ -361,28 +329,48 @@ static PAGES: Pages = Pages {
     context: null_mut(),
     open,
     run,
-    changed,
     leave,
-    go,
-    back,
-    hand_over,
-    title,
-    text,
-    heading,
-    column,
-    row,
-    bar,
-    field,
-    area,
-    put,
-    tab,
-    search,
-    status,
-    key,
-    stand,
     close,
     release_refusal,
 };
+
+/// What the context of a writer points at.
+struct Bound {
+    writer: Writer,
+    opened: Weak<Opened>,
+}
+
+/// A writer for one terminal. It is never freed, a few hundred bytes for each terminal opened: other libraries hold it,
+/// and one that calls after `close` is refused instead of reading what is gone.
+fn writer_of(opened: &Arc<Opened>) -> *const Writer {
+    let bound = Box::leak(Box::new(Bound {
+        writer: Writer {
+            size: size_of::<Writer>() as u32,
+            context: null_mut(),
+            changed,
+            go,
+            back,
+            hand_over,
+            title,
+            text,
+            heading,
+            column,
+            row,
+            bar,
+            field,
+            area,
+            put,
+            tab,
+            search,
+            status,
+            key,
+            stand,
+        },
+        opened: Arc::downgrade(opened),
+    }));
+    bound.writer.context = (&raw mut *bound).cast();
+    &raw const bound.writer
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn terminal_pages_contracts() -> *const c_char {
