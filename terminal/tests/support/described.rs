@@ -1,10 +1,10 @@
 //! The contract bound as a program in any language binds it: every operation, parameter and member found by name, its
 //! place computed by weivel's own tool from the text the library carries. Nothing here knows the library's Rust types.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, CString, OsStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -49,13 +49,18 @@ fn build_the_library() -> PathBuf {
         .join(format!("{DLL_PREFIX}terminal_pages{DLL_SUFFIX}"))
 }
 
-/// weivel's tool, run to its end, with what it printed.
+/// Where `cargo run -p native` gathers what is built from C.
+pub fn native_folder() -> PathBuf {
+    crate_folder().join("..").join("build").join("native")
+}
+
 pub fn weivel_library(arguments: &[&Path]) -> (bool, String) {
-    let program = crate_folder()
-        .join("..")
-        .join("build")
-        .join("native")
-        .join(format!("weivel-library{EXE_SUFFIX}"));
+    weivel_tool("weivel-library", arguments)
+}
+
+/// A tool of weivel's, run to its end, with what it printed.
+pub fn weivel_tool(name: &str, arguments: &[impl AsRef<OsStr>]) -> (bool, String) {
+    let program = native_folder().join(format!("{name}{EXE_SUFFIX}"));
     let answered = Command::new(&program)
         .args(arguments)
         .output()
@@ -80,6 +85,8 @@ pub fn layout() -> String {
 pub struct Described {
     library: Library,
     table: *const u8,
+    /// The table `open` answered for one terminal, zero before.
+    writer: Cell<usize>,
     /// Each operation's place in its table and the names of its parameters after the context.
     operations: HashMap<(String, String), (usize, Vec<String>)>,
     members: HashMap<(String, String), (usize, String)>,
@@ -118,6 +125,7 @@ impl Described {
             let mut described = Described {
                 library,
                 table,
+                writer: Cell::new(0),
                 operations: HashMap::new(),
                 members: HashMap::new(),
                 sizes: HashMap::new(),
@@ -178,21 +186,45 @@ impl Described {
         let mut names: Vec<String> = self
             .operations
             .keys()
-            .filter(|(definition, name)| definition == "terminal_pages" && !called.contains(name))
+            .filter(|(definition, name)| definition != "terminal_program" && !called.contains(name))
             .map(|(_, name)| name.clone())
             .collect();
         names.sort_unstable();
         names
     }
 
-    pub fn parameters(&self, operation: &str) -> &[String] {
-        &self.operations[&("terminal_pages".to_owned(), operation.to_owned())].1
+    /// The parameters of an operation of the library's own table, none for one of the writer's.
+    pub fn parameters(&self, operation: &str) -> Option<&[String]> {
+        let key = ("terminal_pages".to_owned(), operation.to_owned());
+        self.operations.get(&key).map(|(_, names)| names.as_slice())
+    }
+
+    /// Lets `call` find the operations of the writer `open` answered.
+    pub fn take_the_writer(&self, writer: usize) {
+        self.writer.set(writer);
+    }
+
+    pub fn writer(&self) -> usize {
+        self.writer.get()
+    }
+
+    /// The table that has the operation, its place in there, and its parameters.
+    fn found(&self, operation: &str) -> (*const u8, usize, &[String]) {
+        let place = |definition: &str| {
+            let key = (definition.to_owned(), operation.to_owned());
+            self.operations.get(&key)
+        };
+        if let Some((offset, names)) = place("terminal_pages") {
+            return (self.table, *offset, names);
+        }
+        let (offset, names) = place("terminal_writer").expect("one of the two has it");
+        assert_ne!(self.writer.get(), 0, "{operation} is called before `open`");
+        (self.writer.get() as *const u8, *offset, names)
     }
 
     /// Calls an operation with its arguments by name, handed over in the order the text gives them.
     pub fn call(&self, operation: &str, arguments: &[(&str, usize)]) -> u32 {
-        let key = ("terminal_pages".to_owned(), operation.to_owned());
-        let (offset, names) = &self.operations[&key];
+        let (table, offset, names) = self.found(operation);
         self.called.borrow_mut().insert(operation.to_owned());
         assert_eq!(names.len(), arguments.len(), "arguments of {operation}");
         let given: Vec<usize> = names
@@ -207,8 +239,8 @@ impl Described {
             .collect();
         // SAFETY: the offset is the function's, and whole registers carry every kind the contract uses.
         unsafe {
-            let function = self.table.add(*offset).cast::<*const c_void>().read();
-            let context = self.table.add(8).cast::<usize>().read();
+            let function = table.add(offset).cast::<*const c_void>().read();
+            let context = table.add(8).cast::<usize>().read();
             macro_rules! called {
                 ($($at:literal)*) => {
                     std::mem::transmute::<*const c_void, unsafe extern "C" fn(usize $(, called!(@ $at))*) -> u32>(
@@ -218,10 +250,12 @@ impl Described {
                 (@ $at:literal) => { usize };
             }
             match given.len() {
+                0 => called!(),
                 1 => called!(0),
                 2 => called!(0 1),
                 3 => called!(0 1 2),
                 4 => called!(0 1 2 3),
+                5 => called!(0 1 2 3 4),
                 count => panic!("{operation} takes {count} arguments"),
             }
         }

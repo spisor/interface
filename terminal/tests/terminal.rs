@@ -3,10 +3,11 @@
 
 mod support;
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::ffi::{CStr, CString, c_char};
 use std::time::Duration;
 
+use support::beehive::Beehive;
 use support::described::{Described, OK, REFUSED, Struct};
 use support::pseudo::{MODE, Pseudo, note};
 
@@ -25,19 +26,15 @@ struct Orchard {
     told: Cell<usize>,
     /// What the program's pages are made of, none once it freed that.
     data: Cell<Option<&'static str>>,
+    /// The library that makes some of the pages, in one mode.
+    beehive: OnceCell<Beehive>,
 }
 
 impl Orchard {
     fn text(&self, text: &str, role: usize) -> u32 {
         let text = CString::new(text).unwrap();
-        self.described.call(
-            "text",
-            &[
-                ("terminal", self.terminal.get()),
-                ("text", text.as_ptr() as usize),
-                ("role", role),
-            ],
-        )
+        self.described
+            .call("text", &[("text", text.as_ptr() as usize), ("role", role)])
     }
 
     fn two_texts(&self, operation: &str, names: [&str; 2], texts: [&str; 2]) -> u32 {
@@ -45,7 +42,6 @@ impl Orchard {
         self.described.call(
             operation,
             &[
-                ("terminal", self.terminal.get()),
                 (names[0], texts[0].as_ptr() as usize),
                 (names[1], texts[1].as_ptr() as usize),
             ],
@@ -68,24 +64,14 @@ impl Orchard {
     }
 
     fn given(&self, operation: &str, given: &mut Struct) -> u32 {
-        self.described.call(
-            operation,
-            &[
-                ("terminal", self.terminal.get()),
-                (operation, given.address()),
-            ],
-        )
+        self.described
+            .call(operation, &[(operation, given.address())])
     }
 
     fn one_text(&self, operation: &str, name: &str, text: &str) -> u32 {
         let text = CString::new(text).unwrap();
-        self.described.call(
-            operation,
-            &[
-                ("terminal", self.terminal.get()),
-                (name, text.as_ptr() as usize),
-            ],
-        )
+        self.described
+            .call(operation, &[(name, text.as_ptr() as usize)])
     }
 
     fn column(&self, label: &str) -> u32 {
@@ -117,7 +103,6 @@ impl Orchard {
         self.described.call(
             "tab",
             &[
-                ("terminal", self.terminal.get()),
                 ("id", text.as_ptr() as usize),
                 ("label", text.as_ptr() as usize),
                 ("is_shown", is_shown),
@@ -129,11 +114,7 @@ impl Orchard {
         let status = CString::new(status).unwrap();
         self.described.call(
             "status",
-            &[
-                ("terminal", self.terminal.get()),
-                ("status", status.as_ptr() as usize),
-                ("role", 3),
-            ],
+            &[("status", status.as_ptr() as usize), ("role", 3)],
         )
     }
 
@@ -155,6 +136,11 @@ impl Orchard {
             self.status("The ladder is on its way."),
             self.key("n", "new"),
         ]
+    }
+
+    /// The library that makes this page, by the prefix it was given.
+    fn beehive_of(&self, page: &str) -> Option<&Beehive> {
+        self.beehive.get().filter(|_| page.starts_with("hive/"))
     }
 
     fn needs_its_data(&self) {
@@ -220,8 +206,11 @@ impl Orchard {
     }
 
     fn only(&self, operation: &str) -> u32 {
-        self.described
-            .call(operation, &[("terminal", self.terminal.get())])
+        if operation == "close" {
+            let terminal = [("terminal", self.terminal.get())];
+            return self.described.call(operation, &terminal);
+        }
+        self.described.call(operation, &[])
     }
 
     fn leave(&self, code: usize) -> u32 {
@@ -255,18 +244,20 @@ impl Orchard {
         let mut options = self.described.new_struct("terminal_options");
         options.set_text("name", "Orchard");
         options.set_text("page", self.first_page());
-        let mut refusal = self.described.new_struct("terminal_refusal");
-        let mut terminal = 0usize;
+        let mut refusal = self.described.new_struct("spisor_refusal");
+        let (mut terminal, mut writer) = (0usize, 0usize);
         let status = self.described.call(
             "open",
             &[
                 ("options", options.address()),
                 ("program", program.address()),
                 ("terminal", &raw mut terminal as usize),
+                ("writer", &raw mut writer as usize),
                 ("refusal", refusal.address()),
             ],
         );
         self.terminal.set(terminal);
+        self.described.take_the_writer(writer);
         (status, self.detail(status, &mut refusal))
     }
 
@@ -281,6 +272,20 @@ impl Orchard {
         detail
     }
 
+    /// Every operation of the writer once.
+    fn write_everything(&self) -> Vec<u32> {
+        let mut said = self.say_the_table();
+        said.extend(self.say_the_map());
+        said.push(self.secret());
+        let mut put = self.described.new_struct("terminal_put");
+        put.set_text("text", "a tree");
+        said.push(self.given("put", &mut put));
+        said.push(self.text("too late", 0));
+        said.push(self.one_text("go", "page", "trees"));
+        said.extend(["changed", "back", "hand_over"].map(|operation| self.only(operation)));
+        said
+    }
+
     /// Runs with an ending of the first shape and one of a caller that knows more.
     fn run(&self) -> (u32, [usize; 3], String) {
         let first = self.described.first_shape("terminal_ending", "signal");
@@ -290,7 +295,7 @@ impl Orchard {
             first + 16
         };
         let mut ending = self.described.struct_of("terminal_ending", size);
-        let mut refusal = self.described.new_struct("terminal_refusal");
+        let mut refusal = self.described.new_struct("spisor_refusal");
         let status = self.described.call(
             "run",
             &[
@@ -313,6 +318,9 @@ unsafe fn texts<const COUNT: usize>(texts: [*const c_char; COUNT]) -> [&'static 
 unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
     let (orchard, [page]) = unsafe { (&*orchard, texts([page])) };
     orchard.needs_its_data();
+    if let Some(beehive) = orchard.beehive_of(page) {
+        return beehive.tell(page);
+    }
     orchard.told.set(orchard.told.get() + 1);
     match orchard.mode.as_str() {
         "slow" => {
@@ -366,6 +374,7 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
         }
         "closes-inside" => {
             orchard.only("close");
+            note(format!("a change after it {}", orchard.only("changed")));
             return OK;
         }
         "closes-inside-and-is-signalled" => {
@@ -397,6 +406,9 @@ unsafe extern "C" fn chosen(
 ) -> u32 {
     let (orchard, [page, row, key]) = unsafe { (&*orchard, texts([page, row, key])) };
     orchard.needs_its_data();
+    if let Some(beehive) = orchard.beehive_of(page) {
+        return beehive.chosen(page, row, key);
+    }
     note(format!("chosen {page} {row} {key}"));
     let status = match (page, row, key) {
         ("trees", _, "enter") if orchard.mode == "frees-its-data" => {
@@ -415,6 +427,9 @@ unsafe extern "C" fn chosen(
         (_, _, "s") => orchard.leave(7),
         ("home", "trees", "enter") => orchard.one_text("go", "page", "trees"),
         ("trees", _, "n") => orchard.one_text("go", "page", "form"),
+        ("home", "start", "enter") if orchard.beehive.get().is_some() => {
+            orchard.one_text("go", "page", "hive/hives")
+        }
         ("form", "plant", _) => orchard.only("back"),
         _ => OK,
     };
@@ -588,6 +603,7 @@ fn the_program_in_the_terminal() {
         terminal: Cell::new(0),
         told: Cell::new(0),
         data: Cell::new(Some("the orchard")),
+        beehive: OnceCell::new(),
     };
     let mut program = orchard.described.new_struct("terminal_program");
     program.set("context", &raw const orchard as usize);
@@ -690,7 +706,7 @@ fn walk_through(orchard: &Orchard) {
                     ],
                 );
                 note(format!("run on another thread {run}"));
-                described.call("changed", &[("terminal", terminal)])
+                described.call("changed", &[])
             });
             note(format!("run {:?}", orchard.run()));
             note(format!("changed {}", other.join().unwrap()));
@@ -702,6 +718,23 @@ fn walk_through(orchard: &Orchard) {
         "leaves-outside" => {
             note(format!("leave {}", orchard.leave(5)));
             note(format!("run {:?}", orchard.run()));
+        }
+        "joins-pages" => {
+            let beehive = Beehive::open(orchard.described.writer(), c"hive/");
+            assert!(orchard.beehive.set(beehive).is_ok());
+            note(format!("run {:?}", orchard.run()));
+            orchard.beehive.get().unwrap().close();
+        }
+        "writes-after-close" => {
+            orchard.only("close");
+            note(format!("after the close {:?}", orchard.write_everything()));
+            let described = &raw const orchard.described as usize;
+            let other = std::thread::spawn(move || {
+                let described = unsafe { &*(described as *const Described) };
+                described.call("changed", &[])
+            });
+            note(format!("from another thread {}", other.join().unwrap()));
+            return;
         }
         "hands-over-outside" => {
             note(format!("hand_over {}", orchard.only("hand_over")));
@@ -1311,6 +1344,10 @@ fn a_page_may_neither_run_the_pages_again_nor_lose_them_by_closing_them() {
         line(&report, "run (0"),
         format!("run {:?}", (OK, [LEFT, 0, 0], ""))
     );
+    assert_eq!(
+        line(&report, "a change"),
+        format!("a change after it {REFUSED}")
+    );
 }
 
 #[test]
@@ -1324,6 +1361,50 @@ fn a_program_that_freed_its_data_after_closing_is_not_called_again() {
     assert!(status.success(), "{status:?} {report:?}");
     assert_nothing_is_told_after_the_close(&report);
     assert_put_back(&pseudo);
+}
+
+#[test]
+fn a_page_of_another_library_is_made_with_the_writer_alone() {
+    let mut pseudo = Pseudo::start(PROGRAM, "joins-pages", 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["\r"]);
+    pseudo.wait_for("Orchard / Hives");
+    pseudo.wait_for("The hives were told 1 times.");
+    pseudo.press(&["r"]);
+    pseudo.wait_for("The hives were told 2 times.");
+    pseudo.press(&["\r"]);
+    pseudo.wait_for("Orchard / Hives / North");
+    pseudo.wait_for("The bees are asleep.");
+    pseudo.press(&["\u{1b}"]);
+    pseudo.wait_for("North hive");
+    pseudo.press(&["\u{1b}"]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["\u{1b}"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_eq!(
+        line(&report, "run"),
+        format!("run {:?}", (OK, [LEFT, 0, 0], ""))
+    );
+    assert_put_back(&pseudo);
+}
+
+#[test]
+fn a_writer_is_refused_once_its_terminal_was_closed() {
+    let mut pseudo = Pseudo::start(PROGRAM, "writes-after-close", 80, &[]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    let every_one = vec![REFUSED; 25];
+    assert_eq!(
+        line(&report, "after the close"),
+        format!("after the close {every_one:?}")
+    );
+    assert_eq!(
+        line(&report, "from another thread"),
+        format!("from another thread {REFUSED}")
+    );
+    let not_called = "never called [\"leave\", \"run\"]";
+    assert_eq!(line(&report, "never"), not_called);
 }
 
 #[test]

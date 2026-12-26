@@ -137,27 +137,18 @@ pub struct Program {
     pub draw: Option<DrawnArea>,
 }
 
-type Plain = unsafe extern "C" fn(*mut c_void, *mut Opened) -> Status;
-type OneText = unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char) -> Status;
-type TwoTexts =
-    unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char, *const c_char) -> Status;
-type TextInRole = unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char, u32) -> Status;
-type Given<T> = unsafe extern "C" fn(*mut c_void, *mut Opened, *const T) -> Status;
+type Plain = unsafe extern "C" fn(*mut c_void) -> Status;
+type OneText = unsafe extern "C" fn(*mut c_void, *const c_char) -> Status;
+type TwoTexts = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> Status;
+type TextInRole = unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> Status;
+type Given<T> = unsafe extern "C" fn(*mut c_void, *const T) -> Status;
 
+/// What a page is made with, bound to one opened terminal by its context.
 #[repr(C)]
-pub struct Pages {
+pub struct Writer {
     pub size: u32,
     pub context: *mut c_void,
-    pub open: unsafe extern "C" fn(
-        *mut c_void,
-        *const Options,
-        *const Program,
-        *mut *mut Opened,
-        *mut Refusal,
-    ) -> Status,
-    pub run: unsafe extern "C" fn(*mut c_void, *mut Opened, *mut Ending, *mut Refusal) -> Status,
     pub changed: Plain,
-    pub leave: unsafe extern "C" fn(*mut c_void, *mut Opened, u32) -> Status,
     pub go: OneText,
     pub back: Plain,
     pub hand_over: Plain,
@@ -170,12 +161,27 @@ pub struct Pages {
     pub field: Given<Field>,
     pub area: Given<Area>,
     pub put: Given<Put>,
-    pub tab:
-        unsafe extern "C" fn(*mut c_void, *mut Opened, *const c_char, *const c_char, u32) -> Status,
+    pub tab: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32) -> Status,
     pub search: OneText,
     pub status: TextInRole,
     pub key: TwoTexts,
     pub stand: OneText,
+}
+
+#[repr(C)]
+pub struct Pages {
+    pub size: u32,
+    pub context: *mut c_void,
+    pub open: unsafe extern "C" fn(
+        *mut c_void,
+        *const Options,
+        *const Program,
+        *mut *mut Opened,
+        *mut *const Writer,
+        *mut Refusal,
+    ) -> Status,
+    pub run: unsafe extern "C" fn(*mut c_void, *mut Opened, *mut Ending, *mut Refusal) -> Status,
+    pub leave: unsafe extern "C" fn(*mut c_void, *mut Opened, u32) -> Status,
     pub close: unsafe extern "C" fn(*mut c_void, *mut Opened),
     pub release_refusal: unsafe extern "C" fn(*mut c_void, *mut Refusal),
 }

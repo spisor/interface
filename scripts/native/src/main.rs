@@ -3,7 +3,8 @@
 //! shared libraries at its root, runtime and runtime-testing each with its declaration beside it in a folder of its
 //! own, and the library's action fixture, the native language host entry a test runs an action through. Beside them
 //! stands weivel's own tool for the authors of libraries. It is no part of an install, whose pins are one tested set, so
-//! it is fetched here at a commit of its own.
+//! it is fetched here at a commit of its own. With it, the C header of the terminal library is made as somebody else would
+//! make it, and an invented library of theirs is built against that.
 
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
 use std::fs;
@@ -96,11 +97,28 @@ const TOOL_SOURCES: [Fetched; 3] = [
     },
 ];
 
-/// The tool that reads what a library says of itself.
-const DESCRIBING: BuiltLibrary = BuiltLibrary {
-    target: "weivel-library",
-    built: Built::Program,
-    file_stem: "weivel-library",
+/// The tools that read what a library says of itself, and that write it from a header.
+const DESCRIBING: [BuiltLibrary; 2] = [
+    describing_tool("weivel-library"),
+    describing_tool("weivel-describe"),
+];
+
+const fn describing_tool(name: &'static str) -> BuiltLibrary {
+    BuiltLibrary {
+        target: name,
+        built: Built::Program,
+        file_stem: name,
+        built_under: "bin",
+        gathered_under: "",
+        declaration: None,
+    }
+}
+
+/// The invented library whose pages the terminal library's tests show.
+const BEEHIVE: BuiltLibrary = BuiltLibrary {
+    target: "beehive",
+    built: Built::SharedLibrary,
+    file_stem: "beehive",
     built_under: "bin",
     gathered_under: "",
     declaration: None,
@@ -110,6 +128,7 @@ const DESCRIBING: BuiltLibrary = BuiltLibrary {
 const BUILD_NAME: &str = "lib";
 const DESCRIBING_BUILD_NAME: &str = "tool";
 const DESCRIBING_SOURCE_NAME: &str = "tool-source";
+const BEEHIVE_BUILD_NAME: &str = "beehive";
 
 /// The library's own siblings, which its project reads from `siblings/library/siblings`.
 const LIBRARY_SIBLINGS: [&str; 4] = ["core", "standard", "c", "naula"];
@@ -242,14 +261,21 @@ fn fetch(into: &Path, fetched: &Fetched) -> Result<(), String> {
     run_git(&folder, &["checkout", "--quiet", "FETCH_HEAD"]).map(|_| ())
 }
 
-fn build(source: &Path, build_directory: &Path, targets: &[&BuiltLibrary]) -> Result<(), String> {
-    run_cmake(&[
+fn build(
+    source: &Path,
+    build_directory: &Path,
+    targets: &[&BuiltLibrary],
+    settings: &[String],
+) -> Result<(), String> {
+    let mut configure = vec![
         "-S".to_owned(),
         path_text(source),
         "-B".to_owned(),
         path_text(build_directory),
         "-DCMAKE_BUILD_TYPE=Release".to_owned(),
-    ])?;
+    ];
+    configure.extend_from_slice(settings);
+    run_cmake(&configure)?;
     let mut build = vec![
         "--build".to_owned(),
         path_text(build_directory),
@@ -271,6 +297,7 @@ fn build_everything() -> Result<(), String> {
         &library,
         &build_directory,
         &LIBRARIES.iter().collect::<Vec<_>>(),
+        &[],
     )?;
     LIBRARIES
         .iter()
@@ -280,8 +307,47 @@ fn build_everything() -> Result<(), String> {
         .iter()
         .try_for_each(|fetched| fetch(&describing, fetched))?;
     let build_directory = root.join("build").join(DESCRIBING_BUILD_NAME);
-    build(&describing, &build_directory, &[&DESCRIBING])?;
-    gather(&root, &build_directory, &DESCRIBING)
+    build(
+        &describing,
+        &build_directory,
+        &DESCRIBING.iter().collect::<Vec<_>>(),
+        &[],
+    )?;
+    DESCRIBING
+        .iter()
+        .try_for_each(|built| gather(&root, &build_directory, built))?;
+    build_the_beehive(&root, &describing)
+}
+
+/// Writes the terminal library's C header from its text, and answers the folder to include from.
+fn write_the_header(root: &Path) -> Result<PathBuf, String> {
+    let native = root.join("build").join("native");
+    let ran = Command::new(native.join(file_name(&DESCRIBING[0])))
+        .arg("header")
+        .arg(root.join("terminal").join("library.contracts"))
+        .output()
+        .map_err(|error| format!("weivel-library could not be started: {error}"))?;
+    if !ran.status.success() {
+        let said = String::from_utf8_lossy(&ran.stderr);
+        return Err(format!("the terminal's header was not written: {said}"));
+    }
+    let include = native.join("include");
+    let header = include.join("terminal").join("pages.h");
+    fs::create_dir_all(include.join("terminal"))
+        .and_then(|()| fs::write(&header, ran.stdout))
+        .map_err(|error| format!("{} could not be written: {error}", header.display()))?;
+    Ok(include)
+}
+
+fn build_the_beehive(root: &Path, describing: &Path) -> Result<(), String> {
+    let core = describing.join("siblings").join("core").join("include");
+    let headers = [write_the_header(root)?, core]
+        .map(|folder| folder.display().to_string().replace('\\', "/"));
+    let source = root.join("terminal").join("tests").join("beehive");
+    let build_directory = root.join("build").join(BEEHIVE_BUILD_NAME);
+    let setting = format!("-DHEADERS={}", headers.join(";"));
+    build(&source, &build_directory, &[&BEEHIVE], &[setting])?;
+    gather(root, &build_directory, &BEEHIVE)
 }
 
 fn main() -> ExitCode {
