@@ -88,6 +88,8 @@ pub struct Opened {
     is_told_a_choice: AtomicBool,
     /// The signals, kept after a run that one of them ended, so that no other ends the program before it ended its work.
     signals: Mutex<Option<signals::Taken>>,
+    /// What stands beneath the other program's last words until the user pressed a key, none to go on at once.
+    awaited: Mutex<Option<String>>,
     /// While another program has the terminal.
     #[cfg(unix)]
     watch: Mutex<Option<Watch>>,
@@ -130,6 +132,7 @@ impl Opened {
             is_heard: AtomicBool::new(false),
             is_told_a_choice: AtomicBool::new(false),
             signals: Mutex::default(),
+            awaited: Mutex::default(),
             #[cfg(unix)]
             watch: Mutex::default(),
             is_closed_inside: AtomicBool::new(false),
@@ -224,22 +227,38 @@ impl Opened {
     /// Puts the terminal back until the program returned, so that it can start another one in it.
     pub fn hand_over(&self) -> Result<(), Why> {
         if !self.is_on_its_thread() || !self.is_told_a_choice.load(Ordering::Acquire) {
-            let refused = Err(Refused::new(
+            // A program that does not look at the answer would start another one inside its page.
+            return self.refuse_for_good(Refused::new(
                 "the program is not being told what was chosen",
                 "hand the terminal over inside `chosen`, and return once the other program ended",
-            )
-            .into());
-            // A program that does not look at the answer would start another one inside its page.
-            return if self.is_on_its_thread() {
-                self.remember_the_fault_of(refused)
-            } else {
-                refused
-            };
+            ));
         }
         signals::leave_the_keyboard_to_another(true);
         stage::hand_over();
         #[cfg(unix)]
         held(&self.watch).get_or_insert_with(Watch::begin);
+        Ok(())
+    }
+
+    /// Refuses, and ends the walk with it when the program asked on its own thread.
+    fn refuse_for_good(&self, refused: Refused) -> Result<(), Why> {
+        let refused = Err(refused.into());
+        if self.is_on_its_thread() {
+            self.remember_the_fault_of(refused)
+        } else {
+            refused
+        }
+    }
+
+    /// Has the page stay away until the user pressed a key, with `words` beneath what the other program said last.
+    pub fn await_key(&self, words: String) -> Result<(), Why> {
+        if !self.is_on_its_thread() || !stage::is_handed_over() {
+            return self.refuse_for_good(Refused::new(
+                "no other program had the terminal",
+                "call `await_key` inside `chosen`, after `hand_over`",
+            ));
+        }
+        *held(&self.awaited) = Some(words);
         Ok(())
     }
 
@@ -253,7 +272,15 @@ impl Opened {
 
     fn take_back(&self) -> Result<(), Refused> {
         self.watch_no_more();
-        let was_handed_over = stage::take_back().map_err(Refused::of_the_terminal);
+        let awaited = held(&self.awaited).take();
+        let was_handed_over = stage::take_back(|| {
+            let is_ending = || self.shared.asked.is_ending();
+            if let Some(words) = awaited.filter(|_| !is_ending()) {
+                signals::leave_the_keyboard_to_another(false);
+                stage::await_key(&words, &is_ending);
+            }
+        })
+        .map_err(Refused::of_the_terminal);
         signals::leave_the_keyboard_to_another(false);
         if was_handed_over? {
             // What was typed for the other program is not for the page.

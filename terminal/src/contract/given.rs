@@ -61,7 +61,8 @@ unsafe fn own_word(callers: *const c_char) -> Result<Option<String>, Why> {
     Ok((!word.is_empty()).then(|| word.to_owned()))
 }
 
-unsafe fn line(callers: *const c_char) -> String {
+/// The caller's text on one line, with nothing in it a terminal would obey.
+pub unsafe fn line(callers: *const c_char) -> String {
     one_line(&unsafe { text(callers) }.unwrap_or_default())
 }
 

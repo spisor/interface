@@ -186,6 +186,14 @@ unsafe extern "C" fn hand_over(context: *mut c_void) -> Status {
     unsafe { through_the_writer("hand_over", context, |opened| opened.hand_over()) }
 }
 
+unsafe extern "C" fn await_key(context: *mut c_void, words: *const c_char) -> Status {
+    unsafe {
+        through_the_writer("await_key", context, |opened| {
+            opened.await_key(given::line(words))
+        })
+    }
+}
+
 unsafe extern "C" fn area(context: *mut c_void, area: *const table::Area) -> Status {
     unsafe {
         through_the_writer("area", context, |opened| {
@@ -351,6 +359,7 @@ fn writer_of(opened: &Arc<Opened>) -> *const Writer {
             go,
             back,
             hand_over,
+            await_key,
             title,
             text,
             heading,

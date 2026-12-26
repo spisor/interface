@@ -161,6 +161,7 @@ pub struct Writer {
     pub go: OneText,
     pub back: Plain,
     pub hand_over: Plain,
+    pub await_key: OneText,
     pub title: TwoTexts,
     pub text: TextInRole,
     pub heading: OneText,

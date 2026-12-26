@@ -298,6 +298,7 @@ impl Orchard {
         said.push(self.given("put", &mut put));
         said.push(self.text("too late", 0));
         said.push(self.one_text("go", "page", "trees"));
+        said.push(self.one_text("await_key", "words", "Press a key"));
         said.extend(["changed", "back", "hand_over"].map(|operation| self.only(operation)));
         said
     }
@@ -484,11 +485,22 @@ unsafe extern "C" fn chosen(
         }
         (_, _, "s") if orchard.mode.starts_with("hands-over") => {
             let status = orchard.run_another();
+            if orchard.mode.contains("and-waits") {
+                let waits =
+                    orchard.one_text("await_key", "words", "Press a key\u{1b}[2J to go back");
+                note(format!("await_key {waits}"));
+            }
+            if orchard.mode.ends_with("and-leaves") {
+                return orchard.leave(7);
+            }
             if orchard.mode.ends_with("and-closes") {
                 orchard.only("close");
                 return OK;
             }
             status
+        }
+        (_, _, "s") if orchard.mode == "waits-with-nothing-handed-over" => {
+            orchard.one_text("await_key", "words", "Press a key")
         }
         (_, _, "s") => orchard.leave(7),
         ("home", "trees", "enter") => orchard.one_text("go", "page", "trees"),
@@ -621,6 +633,10 @@ fn another_program() {
         return;
     };
     println!("the other program");
+    if mode.starts_with("says-why") {
+        println!("could not sign in: no such door");
+        std::process::exit(0);
+    }
     #[cfg(unix)]
     if mode == "stops-in-a-group-of-its-own" {
         stop_and_read_in_a_group_of_its_own();
@@ -924,7 +940,7 @@ fn every_operation_does_what_the_text_says() {
             "closed".to_owned(),
         ]
     );
-    let not_called = "never called [\"area\", \"changed\", \"hand_over\", \"put\"]";
+    let not_called = "never called [\"area\", \"await_key\", \"changed\", \"hand_over\", \"put\"]";
     assert_eq!(line(&all, "never"), not_called);
     assert_put_back(&pseudo);
 }
@@ -985,6 +1001,77 @@ fn the_terminal_is_handed_over_and_taken_back_however_the_other_program_ends() {
             line(&report, "modes after").replace("after", "before")
         );
     }
+}
+
+/// What another program said last stands until the user pressed a key, which is not for the page.
+#[test]
+fn the_last_words_of_the_other_program_stand_until_a_key_is_pressed() {
+    let mode = "hands-over-to-one-that-says-why-and-waits";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    pseudo.wait_for("Press a key");
+    std::thread::sleep(Duration::from_millis(500));
+    let screen = pseudo.screen();
+    assert!(
+        screen.contains("could not sign in: no such door"),
+        "{screen}"
+    );
+    assert!(!screen.contains("Trees"), "{screen}");
+    pseudo.press(&["x"]);
+    pseudo.wait_for("told 2 times");
+    assert!(!pseudo.screen().contains("no such door"));
+    pseudo.press(&["\u{1b}"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_eq!(line(&report, "await_key"), "await_key 0");
+    assert!(
+        !report
+            .iter()
+            .any(|line| line.starts_with("chosen") && line.ends_with(" x")),
+        "{report:?}"
+    );
+    assert_eq!(
+        line(&report, "run"),
+        format!("run {:?}", (OK, [LEFT, 0, 0], ""))
+    );
+    assert!(
+        !pseudo.screen().contains("Press a key"),
+        "{}",
+        pseudo.screen()
+    );
+    assert_put_back(&pseudo);
+    assert_goes_on_below(&pseudo);
+}
+
+#[test]
+fn no_key_is_waited_for_once_the_pages_end() {
+    let mode = "hands-over-to-one-that-says-why-and-waits-and-leaves";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_eq!(
+        line(&report, "run"),
+        format!("run {:?}", (OK, [ASKED, 7, 0], ""))
+    );
+    assert_put_back(&pseudo);
+}
+
+#[test]
+fn waiting_for_a_key_with_nothing_handed_over_is_refused() {
+    let mode = "waits-with-nothing-handed-over";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    assert_eq!(line(&report, "answered"), "answered 3");
+    assert!(
+        line(&report, "run (3").contains("no other program had the terminal"),
+        "{report:?}"
+    );
 }
 
 /// What the shell says next stands below what stood there before the pages.
@@ -1480,7 +1567,7 @@ fn a_writer_is_refused_once_its_terminal_was_closed() {
     let mut pseudo = Pseudo::start(PROGRAM, "writes-after-close", 80, &[]);
     let (status, report) = pseudo.ended();
     assert!(status.success(), "{status:?} {report:?}");
-    let every_one = vec![REFUSED; 25];
+    let every_one = vec![REFUSED; 26];
     assert_eq!(
         line(&report, "after the close"),
         format!("after the close {every_one:?}")

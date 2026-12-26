@@ -13,8 +13,10 @@ use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPast
 use ratatui::crossterm::execute;
 use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
+
+use crate::paste::drop_the_rest;
 
 pub const NO_TERMINAL: &str =
     "the terminal interface needs a terminal, and standard output is not one";
@@ -24,6 +26,8 @@ use modes::Modes;
 pub(crate) use modes::{from_the_background, on_the_terminal};
 
 pub type Drawing = Terminal<CrosstermBackend<Stdout>>;
+
+const LOOKED_FOR_AN_END_EVERY: Duration = Duration::from_millis(100);
 
 /// How the terminal was before it was taken, none while it is not.
 static BEFORE: Mutex<Option<Modes>> = Mutex::new(None);
@@ -192,12 +196,36 @@ pub fn undo() -> Option<Modes> {
     Some(modes)
 }
 
-/// Takes the terminal again after another program had it, however that one left it; whether it had been handed over.
-pub fn take_back() -> Result<bool, String> {
+pub fn is_handed_over() -> bool {
+    handed_over().is_some()
+}
+
+/// Says `words` beneath what stands on the terminal and waits until the user pressed a key or `is_ending`. The words are
+/// taken away again, since they are no part of what the other program said.
+pub fn await_key(words: &str, is_ending: &dyn Fn() -> bool) {
+    if enable_raw_mode().is_err() {
+        return;
+    }
+    let _ = execute!(stdout(), Print("\r\n"), Print(words));
+    drop_the_rest(&mut next_event);
+    while !is_ending() {
+        match next_event(LOOKED_FOR_AN_END_EVERY) {
+            Ok(Some(Event::Key(key))) if key.is_press() => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = execute!(stdout(), Print("\r"), Clear(ClearType::CurrentLine));
+}
+
+/// Takes the terminal again after another program had it, however that one left it, once `before_it` was done where its
+/// words still stand; whether it had been handed over.
+pub fn take_back(before_it: impl FnOnce()) -> Result<bool, String> {
     let Some(modes) = undo() else {
         return Ok(false);
     };
     *before() = Some(modes);
+    before_it();
     enter().map(|()| true)
 }
 

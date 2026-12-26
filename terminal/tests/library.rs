@@ -117,7 +117,7 @@ fn every_member_lies_where_the_text_says() {
     print_struct!(Pages, "terminal_pages", [size context],
         [open run leave close release_refusal]);
     print_struct!(Writer, "terminal_writer", [size context],
-        [changed go back hand_over title text heading column row bar field area put tab search status key stand]);
+        [changed go back hand_over await_key title text heading column row bar field area put tab search status key stand]);
     print_struct!(Program, "terminal_program", [size context], [tell chosen filled left draw]);
 
     let texts: String = layout()

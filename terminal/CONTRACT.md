@@ -81,6 +81,7 @@ The writer's:
 | `go` | opens a page over the one seen. One that is open already is returned to, and those over it are left |
 | `back` | leaves the page seen, as Esc does. On the first page that ends `run` |
 | `hand_over` | puts the terminal back for another program, below |
+| `await_key` | has the user press a key before the page is drawn over what the other program said last, below |
 
 - **A name** is any text of the program's own, the empty one too. The library reads nothing in it, so a page for one thing of
   many has the thing in its name, as `tree/pear`. A program that joins pages of several makers gives each a prefix.
@@ -144,6 +145,12 @@ It takes the terminal back however it was left, also by a program that was kille
 mouse, the part of the window that scrolls, and on POSIX the foreground, which it never takes from the shell. What was typed
 meanwhile and not read is dropped. A `close` inside that `chosen` leaves the terminal as it was before `run`, and one from
 another thread waits until the other program ended.
+
+**What the other program said last can be read** when the program calls `await_key` with a line of its own, such as "Press a key
+to go back", anywhere between `hand_over` and the end of that `chosen`. Once `chosen` returned, that line stands beneath
+those words, and the page is drawn after the next key, which is for nothing else: not even Ctrl+C does more. A signal, `leave`
+and `close` end the wait. The program decides after the other one ended, so it can wait after a failure alone. It is refused
+where nothing was handed over, and `run` then ends with that refusal.
 
 **Ctrl+Z**, on POSIX: when the other program stops, the library stops the program with it, so the shell has the keyboard, and
 `fg` brings both back; after `bg` the other one runs on until it reads. Where no shell would do that, the other program goes on
