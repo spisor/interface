@@ -91,7 +91,7 @@ pub struct Opened {
     /// While another program has the terminal.
     #[cfg(unix)]
     watch: Mutex<Option<Watch>>,
-    /// Whether a page closed the pages while they are walked through.
+    /// Whether a page closed the pages while they are walked through, from that moment on for good.
     is_closed_inside: AtomicBool,
     is_running: Mutex<bool>,
     ran: Condvar,
@@ -107,7 +107,7 @@ struct Running<'a>(&'a Opened);
 impl Drop for Running<'_> {
     fn drop(&mut self) {
         // A page closed the pages; until now the terminal was taken, and a signal had to find it put back.
-        if self.0.is_closed_inside.swap(false, Ordering::AcqRel) {
+        if self.0.is_closed_inside.load(Ordering::Acquire) {
             self.0.close_for_good();
         }
         *held(&self.0.is_running) = false;
@@ -364,6 +364,10 @@ impl Opened {
         if let Some(fault) = held(&self.fault).take() {
             return Err(fault);
         }
+        // Whoever made the page may pass on what the writer answered, which is a refusal from then on.
+        if self.is_closed() {
+            return Ok(());
+        }
         match status {
             Some(OK) => Ok(()),
             _ => Err(Refused::new(
@@ -504,5 +508,84 @@ unsafe fn pin(inside: *const c_void) {
                 libc::RTLD_NOW | libc::RTLD_NOLOAD | libc::RTLD_NODELETE,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::super::guard::REFUSED;
+    use super::super::table::Writer;
+    use super::super::writer_of;
+    use super::*;
+    use crate::theme::{ColourDepth, Scheme, Theme};
+
+    fn opened_without_a_terminal() -> Arc<Opened> {
+        let theme = || Theme::of_the_terminal(Scheme::Dark);
+        let options = Options {
+            name: "Orchard".to_owned(),
+            page: "home".to_owned(),
+            theme: theme(),
+        };
+        let painter = Painter {
+            theme: theme(),
+            depth: ColourDepth::None,
+        };
+        let program = table::Program {
+            size: 0,
+            context: std::ptr::null_mut(),
+            tell: None,
+            chosen: None,
+            filled: None,
+            left: None,
+            draw: None,
+        };
+        Arc::new(Opened::new(options, painter, program))
+    }
+
+    /// A writer as another library holds it, called from any thread.
+    #[derive(Clone, Copy)]
+    struct Handed(*const Writer);
+
+    unsafe impl Send for Handed {}
+
+    impl Handed {
+        fn changed(self) -> table::Status {
+            // SAFETY: a writer is never freed.
+            unsafe { ((*self.0).changed)((*self.0).context) }
+        }
+    }
+
+    #[test]
+    fn a_writer_reaches_its_terminal_and_is_refused_once_that_is_gone() {
+        let opened = opened_without_a_terminal();
+        let writer = Handed(writer_of(&opened));
+        assert_eq!(writer.changed(), OK);
+        drop(opened);
+        assert_eq!(writer.changed(), REFUSED);
+        assert_eq!(
+            std::thread::spawn(move || writer.changed()).join().unwrap(),
+            REFUSED
+        );
+    }
+
+    #[test]
+    fn a_writer_is_refused_while_the_run_a_page_closed_is_still_ending() {
+        let opened = opened_without_a_terminal();
+        let writer = Handed(writer_of(&opened));
+        let running = opened.start().ok().unwrap();
+        opened.close();
+        let (say, said) = channel();
+        std::thread::scope(|scope| {
+            // Held, it stops the end of the run at the moment before everybody sees that the pages are closed.
+            let not_yet = held(&opened.shared.is_closed);
+            scope.spawn(move || drop(running));
+            std::thread::sleep(Duration::from_millis(100));
+            scope.spawn(move || say.send(writer.changed()));
+            let answered = said.recv_timeout(Duration::from_secs(2));
+            drop(not_yet);
+            assert_eq!(answered, Ok(REFUSED));
+        });
     }
 }

@@ -343,7 +343,7 @@ struct Bound {
 /// A writer for one terminal. It is never freed, a few hundred bytes for each terminal opened: other libraries hold it,
 /// and one that calls after `close` is refused instead of reading what is gone.
 fn writer_of(opened: &Arc<Opened>) -> *const Writer {
-    let bound = Box::leak(Box::new(Bound {
+    let bound = Box::into_raw(Box::new(Bound {
         writer: Writer {
             size: size_of::<Writer>() as u32,
             context: null_mut(),
@@ -368,8 +368,11 @@ fn writer_of(opened: &Arc<Opened>) -> *const Writer {
         },
         opened: Arc::downgrade(opened),
     }));
-    bound.writer.context = (&raw mut *bound).cast();
-    &raw const bound.writer
+    // SAFETY: it was just made, nobody else has it yet, and it is never freed.
+    unsafe {
+        (*bound).writer.context = bound.cast();
+        &raw const (*bound).writer
+    }
 }
 
 #[unsafe(no_mangle)]

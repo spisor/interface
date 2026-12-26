@@ -374,8 +374,9 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
         }
         "closes-inside" => {
             orchard.only("close");
-            note(format!("a change after it {}", orchard.only("changed")));
-            return OK;
+            let status = orchard.only("changed");
+            note(format!("a change after it {status}"));
+            return status;
         }
         "closes-inside-and-is-signalled" => {
             orchard.only("close");
