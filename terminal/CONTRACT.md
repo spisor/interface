@@ -108,7 +108,7 @@ twice.
 | `field` | something the user fills in |
 | `area` | `lines` of the page, 1 to 1000, that the program draws itself, below. It only tells and is never chosen |
 | `tab` | one of two or more views of the page. The Tab key tells `chosen` with the id of the next and the key `tab`, and the program shows that one |
-| `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label and cells, and the program hears nothing of it. While something is typed, every key belongs to the search |
+| `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label, cells and `about`, and the program hears nothing of it. While something is typed, every key belongs to the search |
 | `status` | what runs, was done or failed, kept in sight beneath the page |
 | `key` | a key the page takes, and what it does, shown in the last line in the order given |
 | `stand` | where the cursor stands. It counts when the page is opened, when `go` or `back` returns to it, and after `chosen` and `filled`, until the user presses the next key. So it also reaches a page that is told anew when slow work is done. Otherwise the cursor is the user's, also after Esc. An id that is not there does nothing |

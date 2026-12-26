@@ -561,6 +561,18 @@ fn a_page_come_back_to_with_esc_keeps_its_cursor_and_the_program_that_goes_back_
 }
 
 #[test]
+fn a_search_finds_what_is_told_beneath_a_row() {
+    let program = orchard(trees());
+    let keys = [vec![KeyCode::Char('/')], typed("Other Side")].concat();
+    let found = program.after(WIDE, &keys);
+    assert!(
+        found.contains("\u{203a} old-pear") && found.contains("reached from the other side"),
+        "{found}"
+    );
+    assert!(!found.contains("young-plum"), "{found}");
+}
+
+#[test]
 fn every_key_belongs_to_the_search_while_it_is_typed() {
     let mut sheet = trees();
     sheet.keys.push(key("delete", "fell it"));

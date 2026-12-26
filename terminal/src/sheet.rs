@@ -183,13 +183,17 @@ impl Sheet {
             || self.tabs.iter().any(|tab| tab.id == id)
     }
 
-    /// The page with only those rows that hold `searched` somewhere.
+    /// The page with only those rows that hold `searched` somewhere, also in what is told of them beneath the page.
     pub fn narrowed(&self, searched: &str) -> Sheet {
         let searched = searched.to_lowercase();
         let holds = |text: &str| text.to_lowercase().contains(&searched);
         let mut narrowed = self.clone();
         narrowed.parts.retain(|part| match part {
-            Part::Row(row) => holds(&row.label) || row.cells.iter().any(|cell| holds(&cell.text)),
+            Part::Row(row) => {
+                holds(&row.label)
+                    || holds(&row.about)
+                    || row.cells.iter().any(|cell| holds(&cell.text))
+            }
             _ => true,
         });
         narrowed
