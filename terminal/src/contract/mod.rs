@@ -340,7 +340,7 @@ struct Bound {
     opened: Weak<Opened>,
 }
 
-/// A writer for one terminal. It is never freed, a few hundred bytes for each terminal opened: other libraries hold it,
+/// A writer for one terminal. It is never freed, about 1 KiB for each terminal opened: other libraries hold it,
 /// and one that calls after `close` is refused instead of reading what is gone.
 fn writer_of(opened: &Arc<Opened>) -> *const Writer {
     let bound = Box::into_raw(Box::new(Bound {
