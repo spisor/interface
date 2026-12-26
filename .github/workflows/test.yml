@@ -32,13 +32,24 @@ jobs:
       cargo_test: 'test --profile smallest --test size'
       cargo_args: '--locked'
 
+  # Miri finds undefined behaviour a passing test hides. It comes with nightly Rust only, and opens no terminal.
+  undefined-behaviour:
+    uses: naula/workflows/.github/workflows/test.yml@main
+    with:
+      toolchains: cargo
+      runners: '["ubuntu-24.04"]'
+      cargo_test: ''
+      post_test: >-
+        rustup toolchain install nightly-2026-12-24 --profile minimal --component miri --component rust-src
+        && cargo +nightly-2026-12-24 miri test --locked -p terminal-pages --lib
+
   neutral:
     uses: intisy/workflows/.github/workflows/neutral-core.yml@8d541b061de56d8065952f8b975f619a4eec4ee1
     with:
       commit: 8d541b061de56d8065952f8b975f619a4eec4ee1
 
   promote:
-    needs: [test, size, neutral]
+    needs: [test, size, undefined-behaviour, neutral]
     uses: intisy/workflows/.github/workflows/promote.yml@main
     with:
       neutral: true
