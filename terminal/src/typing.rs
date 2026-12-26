@@ -162,6 +162,14 @@ mod tests {
         assert_eq!(editing.buffer, "https://test");
     }
 
+    /// The first memory of a wiped text, which is empty: only its bytes lend a pointer that reaches further than the text.
+    fn first_memory_of(wiped: String) -> [u8; 8] {
+        let bytes = wiped.into_bytes();
+        assert!(bytes.capacity() >= 8);
+        // SAFETY: that much memory is there, and wiping wrote all of it.
+        unsafe { bytes.as_ptr().cast::<[u8; 8]>().read() }
+    }
+
     #[test]
     fn a_text_is_wiped_when_it_goes_and_never_shown_to_whoever_looks_into_the_program() {
         let mut editing = Editing::new("key".to_owned(), String::new());
@@ -170,13 +178,11 @@ mod tests {
         let mut text = "a secret".to_owned();
         let place = text.as_ptr();
         wipe(&mut text);
-        // SAFETY: a text wiped is empty and keeps its memory.
-        let left = |place| unsafe { std::slice::from_raw_parts(place, 8) };
         assert_eq!(text.as_ptr(), place, "the memory it had");
-        assert_eq!(left(text.as_ptr()), [0; 8]);
+        assert_eq!(first_memory_of(text), [0; 8]);
         let mut shortened = "a secret".to_owned();
         while shortened.pop().is_some() {}
         wipe(&mut shortened);
-        assert_eq!(left(shortened.as_ptr()), [0; 8], "what was taken out too");
+        assert_eq!(first_memory_of(shortened), [0; 8], "what was taken out too");
     }
 }
