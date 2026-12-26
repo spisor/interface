@@ -663,6 +663,20 @@ fn the_last_line_shows_no_key_of_the_page_while_a_search_is_typed() {
 }
 
 #[test]
+fn the_way_out_a_page_names_itself_comes_last_and_is_never_cut_off() {
+    let mut sheet = yard();
+    sheet.keys.insert(0, key("esc", "stop watering"));
+    sheet.search = Some("search every tree there is".to_owned());
+    let program = orchard(sheet);
+    let shown = last_line(&program, &[]);
+    assert!(shown.ends_with("\u{2026}   esc stop watering"), "{shown}");
+    assert_eq!(shown.matches("esc").count(), 1, "{shown}");
+    let searching = last_line(&program, &[KeyCode::Char('/'), KeyCode::Enter]);
+    assert!(searching.ends_with("   esc show all"), "{searching}");
+    assert_eq!(searching.matches("esc").count(), 1, "{searching}");
+}
+
+#[test]
 fn the_last_line_offers_the_search_only_where_its_key_is_not_typed_into_a_field() {
     let program = orchard(Sheet {
         search: Some("search".to_owned()),

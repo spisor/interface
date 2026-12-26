@@ -12,7 +12,7 @@ use crate::wrap::{cut, width_of};
 /// How many rows Page Up and Page Down go over.
 const ROWS_OF_A_PAGE: usize = 10;
 pub const ENTER: &str = "enter";
-const ESCAPE: &str = "esc";
+pub const ESCAPE: &str = "esc";
 const BETWEEN: &str = "   ";
 pub const TAB: &str = "tab";
 pub const SEARCH: char = '/';
@@ -262,14 +262,12 @@ pub fn hints(open: &Open, is_first: bool, is_in_sight: bool, width: usize) -> St
     } else {
         keys_that_count(open, is_in_sight).join(BETWEEN)
     };
-    let Some(escape) = way_out(open, is_first) else {
-        return keys;
-    };
-    if keys.is_empty() {
-        return escape.to_owned();
+    let escape = format!("{ESCAPE} {}", way_out(open, is_first));
+    let room = width.saturating_sub(width_of(&escape) + BETWEEN.len());
+    if keys.is_empty() || room == 0 {
+        return escape;
     }
-    let room = width.saturating_sub(width_of(escape) + BETWEEN.len());
-    cut(&keys, room) + BETWEEN + escape
+    cut(&keys, room) + BETWEEN + &escape
 }
 
 fn keys_that_count(open: &Open, is_in_sight: bool) -> Vec<String> {
@@ -281,7 +279,7 @@ fn keys_that_count(open: &Open, is_in_sight: bool) -> Vec<String> {
         .map(|_| format!("{SPACE} change"));
     let own = open
         .keys()
-        .filter(|key| is_heard(&key.name, kind))
+        .filter(|key| key.name != ESCAPE && is_heard(&key.name, kind))
         .filter(|key| !(is_hidden && is_for_the_row(&key.name, open)))
         .map(|key| format!("{} {}", key.name, key.label));
     let tab = next_tab(sheet, true).and_then(|_| {
@@ -307,17 +305,17 @@ fn is_for_the_row(name: &str, open: &Open) -> bool {
     name == ENTER || open.keys_of_the_row().iter().any(|key| key.name == name)
 }
 
-/// What Esc does, none where the row or the page takes it and says so itself.
-fn way_out(open: &Open, is_first: bool) -> Option<&'static str> {
+/// What Esc does.
+fn way_out(open: &Open, is_first: bool) -> &str {
     if open.search.is_some() {
-        Some("esc show all")
+        "show all"
     } else if open.has_changes() {
-        Some("esc drop what you changed")
-    } else if open.keys().any(|key| key.name == ESCAPE) {
-        None
+        "drop what you changed"
+    } else if let Some(own) = open.sheet.keys.iter().find(|key| key.name == ESCAPE) {
+        &own.label
     } else if is_first {
-        Some("esc leave")
+        "leave"
     } else {
-        Some("esc back")
+        "back"
     }
 }

@@ -8,7 +8,7 @@ use super::guard::Why;
 use super::sized;
 use super::table;
 use crate::canvas::{Canvas, Put};
-use crate::keys::{SEARCH, TAB, is_a_key};
+use crate::keys::{ESCAPE, SEARCH, TAB, is_a_key};
 use crate::refused::Refused;
 use crate::sheet::{
     Align, Area, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
@@ -295,6 +295,7 @@ pub unsafe fn row(sheet: &mut Sheet, callers: *const table::Row) -> Result<(), W
     let mut keys = Vec::new();
     for key in unsafe { counted(given.keys, given.key_count) }? {
         let key = unsafe { new_key(sheet, &keys, key.key, key.label) }?;
+        refuse_the_way_out(key.name == ESCAPE)?;
         keys.push(key);
     }
     if id.is_none() && !keys.is_empty() {
@@ -499,6 +500,17 @@ fn refuse_the_search_key(is_taken: bool) -> Result<(), Why> {
         return Err(Refused::new(
             format!("the page is searched with {SEARCH} and takes the key for itself"),
             "name another key",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn refuse_the_way_out(is_taken: bool) -> Result<(), Why> {
+    if is_taken {
+        return Err(Refused::new(
+            format!("a row takes {ESCAPE}, the way out of the page"),
+            "name another key, or give this one to the page",
         )
         .into());
     }

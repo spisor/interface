@@ -184,8 +184,8 @@ The user changes a switch or a choice with Space, Left and Right, which the last
 ## Keys
 
 A key is one character that can be seen, or `enter`, `esc`, `tab`, `space`, `delete` or `backspace`. A page with tabs keeps
-`tab` for them, and one with a search keeps `/`: naming those is refused, for the page and for a row. `chosen` gets the row
-the cursor is on, empty where none is in sight, and the key's name.
+`tab` for them, and one with a search keeps `/`: naming those is refused, for the page and for a row. `esc` is for the page
+alone and refused for a row. `chosen` gets the row the cursor is on, empty where none is in sight, and the key's name.
 
 **What can be done with one row only is a key of that row**: `terminal_row` takes `keys`, each a `key` and its `label`. They are
 shown and heard while the cursor is on the row, before those of the page, and one the page names too is the row's there. So
@@ -202,10 +202,10 @@ where it is typed in every character, `delete` and `backspace`.
 
 The last line shows the keys that count at that moment. While a search is typed those are only the two that end it.
 
-Enter on a row is always told to the program. Esc leaves the page, unless the row or the page takes it. Ctrl+C always
-ends `run`. Up, Down, Page Up, Page Down, Home, End, `j` and `k` move the cursor, unless the row or the page takes the
-letter; Enter, Tab and Shift+Tab go from field to field. The cursor stays on its row by the id when the page changes. A
-paste goes into a field that is typed in, as one line, and nowhere else.
+Enter on a row is always told to the program. Esc leaves the page, unless the page takes it: the last line then ends with the
+label the page gave it. Ctrl+C always ends `run`. Up, Down, Page Up, Page Down, Home, End, `j` and `k` move the cursor, unless
+the row or the page takes the letter; Enter, Tab and Shift+Tab go from field to field. The cursor stays on its row by the id
+when the page changes. A paste goes into a field that is typed in, as one line, and nowhere else.
 
 A page opens at its beginning. Where no row is left in a direction, or the cursor's own is out of sight, the same keys scroll
 the page. Enter then only brings the row back, so nothing unseen is chosen.
