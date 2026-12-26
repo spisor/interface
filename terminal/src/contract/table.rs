@@ -59,6 +59,15 @@ pub struct Row {
     pub cells: *const Cell,
     pub cell_count: usize,
     pub about: *const c_char,
+    pub keys: *const Key,
+    pub key_count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Key {
+    pub key: *const c_char,
+    pub label: *const c_char,
 }
 
 #[repr(C)]

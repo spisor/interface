@@ -291,11 +291,25 @@ pub unsafe fn row(sheet: &mut Sheet, callers: *const table::Row) -> Result<(), W
         .into());
     }
     let about = unsafe { text(given.about) }.unwrap_or_default();
+    let id = unsafe { own_id(sheet, given.id) }?;
+    let mut keys = Vec::new();
+    for key in unsafe { counted(given.keys, given.key_count) }? {
+        let key = unsafe { new_key(&keys, sheet.search.is_some(), key.key, key.label) }?;
+        keys.push(key);
+    }
+    if id.is_none() && !keys.is_empty() {
+        return Err(Refused::new(
+            "a row without an id has keys, and the cursor never stands on it",
+            "give the row an id, or its keys to the page",
+        )
+        .into());
+    }
     let row = Row {
-        id: unsafe { own_id(sheet, given.id) }?,
+        id,
         label: unsafe { line(given.label) },
         cells,
         about: many_lines(&about),
+        keys,
     };
     sheet.parts.push(Part::Row(row));
     Ok(())
@@ -461,7 +475,12 @@ pub unsafe fn tab(
 }
 
 pub unsafe fn search(sheet: &mut Sheet, callers: *const c_char) -> Result<(), Why> {
-    if sheet.keys.iter().any(|key| is_the_search_key(&key.name)) {
+    let of_the_rows = sheet.parts.iter().flat_map(|part| match part {
+        Part::Row(row) => row.keys.as_slice(),
+        _ => &[],
+    });
+    let mut keys = sheet.keys.iter().chain(of_the_rows);
+    if keys.any(|key| is_the_search_key(&key.name)) {
         return Err(search_key_refused());
     }
     sheet.search = Some(unsafe { line(callers) });
@@ -501,6 +520,18 @@ pub unsafe fn page(callers: *const c_char) -> Result<String, Why> {
 }
 
 pub unsafe fn key(sheet: &mut Sheet, name: *const c_char, label: *const c_char) -> Result<(), Why> {
+    let key = unsafe { new_key(&sheet.keys, sheet.search.is_some(), name, label) }?;
+    sheet.keys.push(key);
+    Ok(())
+}
+
+/// A key beside those `taken` on the same page or row.
+unsafe fn new_key(
+    taken: &[Key],
+    is_searched: bool,
+    name: *const c_char,
+    label: *const c_char,
+) -> Result<Key, Why> {
     let (Some(name), false) = (unsafe { text(name) }, label.is_null()) else {
         return Err(Why::Malformed);
     };
@@ -513,13 +544,12 @@ pub unsafe fn key(sheet: &mut Sheet, name: *const c_char, label: *const c_char) 
     if !is_a_key(&name) {
         return Err(refused("is none a page can take").into());
     }
-    if sheet.search.is_some() && is_the_search_key(&name) {
+    if is_searched && is_the_search_key(&name) {
         return Err(search_key_refused());
     }
-    if sheet.keys.iter().any(|taken| taken.name == name) {
+    if taken.iter().any(|taken| taken.name == name) {
         return Err(refused("is named twice").into());
     }
     let label = unsafe { line(label) };
-    sheet.keys.push(Key { name, label });
-    Ok(())
+    Ok(Key { name, label })
 }

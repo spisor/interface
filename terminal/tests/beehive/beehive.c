@@ -11,6 +11,7 @@ struct beehive_pages_handle {
     const terminal_writer *writer;
     char prefix[LONGEST_NAME];
     int told;
+    char fed[LONGEST_NAME];
 };
 
 static int is_page(const beehive_pages_handle *pages, const char *page, const char *name) {
@@ -20,16 +21,20 @@ static int is_page(const beehive_pages_handle *pages, const char *page, const ch
 
 static weivel_status tell_hives(beehive_pages_handle *pages) {
     const terminal_writer *writer = pages->writer;
+    const terminal_key keys[] = {{"f", "feed them"}};
     char told[LONGEST_NAME];
     terminal_row row = {0};
     snprintf(told, sizeof told, "The hives were told %d times.", ++pages->told);
     row.size = (uint32_t)sizeof row;
     row.id = "north";
     row.label = "North hive";
+    row.keys = keys;
+    row.key_count = sizeof keys / sizeof keys[0];
     writer->title(writer->context, "Hives", "");
     writer->text(writer->context, told, TERMINAL_ROLE_TEXT_MUTED);
     writer->row(writer->context, &row);
     writer->key(writer->context, "r", "look again");
+    writer->status(writer->context, pages->fed, TERMINAL_ROLE_SUCCESS_TEXT);
     return WEIVEL_STATUS_OK;
 }
 
@@ -53,6 +58,10 @@ static weivel_status chosen(void *context, const char *page, const char *row, co
         return WEIVEL_STATUS_OK;
     }
     if (strcmp(key, "r") == 0) {
+        return writer->changed(writer->context);
+    }
+    if (strcmp(key, "f") == 0) {
+        snprintf(pages->fed, sizeof pages->fed, "%s was fed.", row);
         return writer->changed(writer->context);
     }
     snprintf(opened, sizeof opened, "%s%s", pages->prefix, row);

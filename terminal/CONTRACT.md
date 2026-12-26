@@ -103,14 +103,14 @@ twice.
 | `text` | a paragraph in a role for text, broken between words |
 | `heading` | a gap and the name of the group that follows, or the gap alone for an empty text. It ends the columns before it |
 | `column` | one column of the rows that follow, the first for their labels. Called once for each, side by side. A row with more cells than there are columns is refused |
-| `row` | a `label` and `cells`. With an `id` it can be chosen; without one it only tells. `about` is told beneath the page while the cursor is on the row, so it is handed in for every row |
+| `row` | a `label` and `cells`. With an `id` it can be chosen; without one it only tells. `about` is told beneath the page while the cursor is on the row, so it is handed in for every row. `keys` are those that count on this row alone, below |
 | `bar` | how much of something is full, in `thousandths`, 1000 being all. `is_known` 0 shows a bar whose value is not known yet. It looks full only at 1000, and empty only at 0 |
 | `field` | something the user fills in |
 | `area` | `lines` of the page, 1 to 1000, that the program draws itself, below. It only tells and is never chosen |
 | `tab` | one of two or more views of the page. The Tab key tells `chosen` with the id of the next and the key `tab`, and the program shows that one |
 | `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label, cells and `about`, and the program hears nothing of it. While something is typed, every key belongs to the search |
 | `status` | what runs, was done or failed, kept in sight beneath the page |
-| `key` | a key the page takes, and what it does, shown in the last line in the order given |
+| `key` | a key the page takes on every row, and what it does, shown in the last line in the order given |
 | `stand` | where the cursor stands. It counts when the page is opened, when `go` or `back` returns to it, and after `chosen` and `filled`, until the user presses the next key. So it also reaches a page that is told anew when slow work is done. Otherwise the cursor is the user's, also after Esc. An id that is not there does nothing |
 
 **Columns.** `align` 1 puts a column at its right edge, for numbers. `cut` 1 cuts a text at its beginning, for a path. Where the
@@ -185,10 +185,15 @@ The user changes a switch or a choice with Space, Left and Right, which the last
 A key is one character that can be seen, or `enter`, `esc`, `tab`, `space`, `delete` or `backspace`. `chosen` gets the row the
 cursor is on, empty where none is in sight, and the key's name.
 
-Enter on a row is always told to the program. Esc leaves the page, unless the page takes it. Ctrl+C always ends `run`. Up,
-Down, Page Up, Page Down, Home, End, `j` and `k` move the cursor, unless the page takes the letter; Enter, Tab and Shift+Tab go
-from field to field. The cursor stays on its row by the id when the page changes. A paste goes into a field that is typed
-in, as one line, and nowhere else.
+**What can be done with one row only is a key of that row**: `terminal_row` takes `keys`, each a `key` and its `label`. They are
+shown and heard while the cursor is on the row, before those of the page, and one the page names too is the row's there. So
+`d remove` stands on the rows that can be removed, and Enter says on each what it does: `enter sign in` on one, `enter open` on
+the next. A row without an `id` takes none. With the row out of sight they only bring it back, as Enter does.
+
+Enter on a row is always told to the program. Esc leaves the page, unless the row or the page takes it. Ctrl+C always
+ends `run`. Up, Down, Page Up, Page Down, Home, End, `j` and `k` move the cursor, unless the row or the page takes the
+letter; Enter, Tab and Shift+Tab go from field to field. The cursor stays on its row by the id when the page changes. A
+paste goes into a field that is typed in, as one line, and nowhere else.
 
 A page opens at its beginning. Where no row is left in a direction, or the cursor's own is out of sight, the same keys scroll
 the page. Enter then only brings the row back, so nothing unseen is chosen.
@@ -215,7 +220,7 @@ what the system told the program already, so repeated hangups count as one.
 
 - One `run` at a time in a process, since there is one terminal.
 - The library stays loaded once it was opened: the system answers a change of the window's size inside it.
-- The keys in the last line are the page's and cannot depend on the row the cursor is on.
+- A field takes no keys of its own. What can be done with one field only gets a row beside it.
 - The search takes letters as they are stored: one with its accent beside it, as in file names from a Mac, is not found by the
   one written as a single character.
 - Ctrl+Z in another program is seen where that is one the program started itself. A program behind a script, which stops itself

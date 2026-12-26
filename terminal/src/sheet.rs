@@ -18,6 +18,8 @@ pub struct Row {
     pub cells: Vec<Cell>,
     /// What is told beneath the page while the cursor is on the row.
     pub about: String,
+    /// The keys that count while the cursor is on the row, before those of the page.
+    pub keys: Vec<Key>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

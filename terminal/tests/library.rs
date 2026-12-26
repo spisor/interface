@@ -12,8 +12,8 @@ use support::described::{
     weivel_library, weivel_tool,
 };
 use terminal_pages::contract::table::{
-    Area, Bar, Cell, Choice, Colour, Column, Ending, Field, Options, Pages, Program, Put, Refusal,
-    Row, Writer,
+    Area, Bar, Cell, Choice, Colour, Column, Ending, Field, Key, Options, Pages, Program, Put,
+    Refusal, Row, Writer,
 };
 
 #[test]
@@ -105,7 +105,8 @@ fn every_member_lies_where_the_text_says() {
     print_struct!(Refusal, "spisor_refusal", [size detail fix storage], []);
     print_struct!(Ending, "terminal_ending", [size reason code signal], []);
     print_struct!(Column, "terminal_column", [size label align cut rank], []);
-    print_struct!(Row, "terminal_row", [size id label cells cell_count about], []);
+    print_struct!(Row, "terminal_row", [size id label cells cell_count about keys key_count], []);
+    print_struct!(Key, "terminal_key", [key label], []);
     print_struct!(Cell, "terminal_cell", [text role], []);
     print_struct!(Bar, "terminal_bar", [size label is_known thousandths role detail], []);
     print_struct!(Field, "terminal_field",

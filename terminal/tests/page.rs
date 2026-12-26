@@ -22,7 +22,7 @@ fn row(id: Option<&str>, label: &str, detail: &str, role: Role) -> Part {
             text: detail.to_owned(),
             role,
         }],
-        about: String::new(),
+        ..Row::default()
     })
 }
 

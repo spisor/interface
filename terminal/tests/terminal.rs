@@ -52,7 +52,8 @@ impl Orchard {
         let mut cell = self.described.new_struct("terminal_cell");
         cell.set_text("text", detail);
         cell.set("role", role);
-        let mut row = self.described.new_struct("terminal_row");
+        let first = self.described.first_shape("terminal_row", "about");
+        let mut row = self.described.struct_of("terminal_row", first);
         if let Some(id) = id {
             row.set_text("id", id);
         }
@@ -60,6 +61,22 @@ impl Orchard {
         row.set("cells", cell.address());
         row.set("cell_count", 1);
         row.set_text("about", "it is watched");
+        self.given("row", &mut row)
+    }
+
+    /// A row that brings keys, their names alone.
+    fn row_with_keys(&self, id: Option<&str>, keys: &[&CStr]) -> u32 {
+        let pairs: Vec<[usize; 2]> = keys
+            .iter()
+            .map(|key| [key.as_ptr() as usize, c"shut".as_ptr() as usize])
+            .collect();
+        let mut row = self.described.new_struct("terminal_row");
+        if let Some(id) = id {
+            row.set_text("id", id);
+        }
+        row.set_text("label", "Tap");
+        row.set("keys", pairs.as_ptr() as usize);
+        row.set("key_count", pairs.len());
         self.given("row", &mut row)
     }
 
@@ -357,6 +374,29 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
             let column = orchard.column("tree");
             let row = orchard.row(Some("pear"), "Pear", "grows", 0);
             note(format!("{column} {row}"));
+            return OK;
+        }
+        "keys-on-a-row-without-an-id" => {
+            note(format!("{}", orchard.row_with_keys(None, &[c"d"])));
+            return OK;
+        }
+        "a-key-twice-on-a-row" => {
+            let status = orchard.row_with_keys(Some("tap"), &[c"d", c"d"]);
+            note(format!("{status}"));
+            return OK;
+        }
+        "a-row-takes-the-key-of-the-search" => {
+            let row = orchard.row_with_keys(Some("tap"), &[c"/"]);
+            note(format!(
+                "{row} {}",
+                orchard.one_text("search", "label", "search")
+            ));
+            return OK;
+        }
+        "a-searched-row-takes-that-key" => {
+            let search = orchard.one_text("search", "label", "search");
+            let row = orchard.row_with_keys(Some("tap"), &[c"/"]);
+            note(format!("{search} {row}"));
             return OK;
         }
         "answers-7" => return 7,
@@ -1321,6 +1361,13 @@ fn a_page_that_says_something_wrong_ends_the_walk_with_why() {
             "the row has 1 cells and the columns room for 0",
         ),
         ("id-of-other-bytes", "is no UTF-8"),
+        (
+            "keys-on-a-row-without-an-id",
+            "a row without an id has keys",
+        ),
+        ("a-key-twice-on-a-row", "the key d is named twice"),
+        ("a-row-takes-the-key-of-the-search", "is searched with /"),
+        ("a-searched-row-takes-that-key", "is searched with /"),
     ] {
         let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
         let (status, report) = pseudo.ended();
@@ -1373,6 +1420,9 @@ fn a_page_of_another_library_is_made_with_the_writer_alone() {
     pseudo.wait_for("The hives were told 1 times.");
     pseudo.press(&["r"]);
     pseudo.wait_for("The hives were told 2 times.");
+    pseudo.wait_for("f feed them");
+    pseudo.press(&["f"]);
+    pseudo.wait_for("north was fed.");
     pseudo.press(&["\r"]);
     pseudo.wait_for("Orchard / Hives / North");
     pseudo.wait_for("The bees are asleep.");

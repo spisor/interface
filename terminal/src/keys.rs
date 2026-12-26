@@ -1,5 +1,5 @@
-//! What a key does on a page: what is typed goes where the user types, then come the page's own keys, then those every
-//! page has.
+//! What a key does on a page: what is typed goes where the user types, then come the keys of the row the cursor is on and
+//! of the page, then those every page has.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
@@ -76,7 +76,10 @@ pub fn handle(key: &KeyEvent, open: &mut Open) -> (Option<Filled>, Outcome) {
         return (None, Outcome::Nothing);
     }
     let is_hidden = open.cursor.id.is_some() && !open.cursor.is_in_sight;
-    if key.code == KeyCode::Enter && is_hidden {
+    let mut of_the_row = open.keys_of_the_row().iter();
+    let is_for_the_row =
+        key.code == KeyCode::Enter || of_the_row.any(|taken| is_pressed(&taken.name, key));
+    if is_hidden && is_for_the_row {
         open.cursor.view.is_scrolled = false;
         return (None, Outcome::Nothing);
     }
@@ -179,12 +182,7 @@ fn outcome_of(key: &KeyEvent, open: &Open) -> Option<Outcome> {
         .clone()
         .filter(|_| open.cursor.is_in_sight)
         .unwrap_or_default();
-    let taken = open
-        .sheet
-        .keys
-        .iter()
-        .find(|taken| is_pressed(&taken.name, key));
-    if let Some(taken) = taken {
+    if let Some(taken) = open.keys().find(|taken| is_pressed(&taken.name, key)) {
         let key = taken.name.clone();
         return Some(Outcome::Chosen { row, key });
     }
@@ -256,7 +254,7 @@ fn is_heard(name: &str, kind: Option<Kind>) -> bool {
     }
 }
 
-/// The keys the page takes and those it has not named itself, as its last line shows them in `width` columns. The way out
+/// The keys the row and the page take and those neither has named itself, as its last line shows them in `width` columns. The way out
 /// stays in sight however many there are.
 pub fn hints(open: &Open, is_first: bool, width: usize) -> String {
     let sheet = &open.sheet;
@@ -264,9 +262,8 @@ pub fn hints(open: &Open, is_first: bool, width: usize) -> String {
     let change = kind
         .filter(|kind| !kind.is_typed())
         .map(|_| format!("{SPACE} change"));
-    let own = sheet
-        .keys
-        .iter()
+    let own = open
+        .keys()
         .filter(|key| is_heard(&key.name, kind))
         .map(|key| format!("{} {}", key.name, key.label));
     let tab = next_tab(sheet, true).and_then(|_| {
@@ -275,7 +272,7 @@ pub fn hints(open: &Open, is_first: bool, width: usize) -> String {
         Some(format!("{TAB} {}", next.label))
     });
     let search = sheet.search.as_ref().map(|what| format!("{SEARCH} {what}"));
-    let takes_escape = sheet.keys.iter().any(|key| key.name == ESCAPE);
+    let takes_escape = open.keys().any(|key| key.name == ESCAPE);
     let escape = if open.search.is_some() {
         Some("esc show all")
     } else if open.has_changes() {

@@ -32,7 +32,35 @@ fn row(id: &str, label: &str, cells: &[(&str, Role)], about: &str) -> Part {
         label: label.to_owned(),
         cells: cells.iter().map(|(text, role)| cell(text, *role)).collect(),
         about: about.to_owned(),
+        ..Row::default()
     })
+}
+
+/// A row with keys of its own.
+fn keyed(id: &str, keys: &[(&str, &str)]) -> Part {
+    let Part::Row(plain) = row(id, id, &[], "") else {
+        unreachable!("a row is made");
+    };
+    let keys = keys.iter().map(|(name, label)| key(name, label)).collect();
+    Part::Row(Row { keys, ..plain })
+}
+
+/// A tap that can be shut and a wall where nothing can be done but look at it.
+fn yard() -> Sheet {
+    Sheet {
+        title: "Yard".to_owned(),
+        parts: vec![
+            keyed("tap", &[("enter", "turn on"), ("d", "shut"), ("j", "jam")]),
+            row("wall", "wall", &[], ""),
+        ],
+        keys: vec![key("c", "look at all"), key("enter", "open")],
+        ..Sheet::default()
+    }
+}
+
+fn last_line(program: &Told, keys: &[KeyCode]) -> String {
+    let drawn = program.after(WIDE, keys);
+    drawn.lines().last().expect("a last line").to_owned()
 }
 
 fn heading(text: &str) -> Part {
@@ -598,15 +626,65 @@ fn every_key_belongs_to_the_search_while_it_is_typed() {
 #[test]
 fn the_last_line_shows_how_a_field_is_changed_and_no_key_that_is_not_heard() {
     let program = orchard(form());
-    let last = |keys: &[KeyCode]| {
-        let drawn = program.after(WIDE, keys);
-        drawn.lines().last().expect("a last line").to_owned()
-    };
-    assert_eq!(last(&[]), " esc leave");
+    assert_eq!(last_line(&program, &[]), " esc leave");
     assert_eq!(
-        last(&[KeyCode::Down]),
+        last_line(&program, &[KeyCode::Down]),
         " space change   x clear   esc leave"
     );
+}
+
+#[test]
+fn the_last_line_shows_the_keys_of_the_row_the_cursor_is_on_before_the_page_s() {
+    let program = orchard(yard());
+    assert_eq!(
+        last_line(&program, &[]),
+        " enter turn on   d shut   j jam   c look at all   esc leave"
+    );
+    assert_eq!(
+        last_line(&program, &[KeyCode::Down]),
+        " c look at all   enter open   esc leave"
+    );
+}
+
+#[test]
+fn a_key_of_a_row_is_heard_there_alone_and_goes_before_what_every_page_does_with_it() {
+    let program = orchard(yard());
+    let pressed = [
+        KeyCode::Char('d'),
+        KeyCode::Char('j'),
+        KeyCode::Enter,
+        KeyCode::Char('c'),
+        KeyCode::Down,
+        KeyCode::Char('d'),
+        KeyCode::Enter,
+    ];
+    program.after(WIDE, &pressed);
+    assert_eq!(
+        *program.heard.borrow(),
+        ["tap:d", "tap:j", "tap:enter", "tap:c", "wall:enter"]
+    );
+}
+
+#[test]
+fn a_key_of_a_row_out_of_sight_only_brings_the_row_back() {
+    let long = Part::Text {
+        text: "grass\n".repeat(60),
+        role: Role::Text,
+    };
+    let program = orchard(Sheet {
+        parts: vec![keyed("tap", &[("d", "shut")]), long],
+        keys: vec![key("d", "shut all")],
+        ..Sheet::default()
+    });
+    let away = [KeyCode::PageDown, KeyCode::PageDown];
+    let gone = program.after(WIDE, &away);
+    assert!(!gone.contains("tap"), "{gone}");
+    let pressed = [&away[..], &[KeyCode::Char('d')]].concat();
+    let back = program.after(WIDE, &pressed);
+    assert!(back.contains("\u{203a} tap"), "{back}");
+    assert_eq!(*program.heard.borrow(), Vec::<String>::new());
+    program.after(WIDE, &[&pressed[..], &[KeyCode::Char('d')]].concat());
+    assert_eq!(*program.heard.borrow(), ["tap:d"]);
 }
 
 #[test]

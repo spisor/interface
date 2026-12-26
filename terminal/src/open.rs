@@ -3,7 +3,7 @@
 
 use crate::canvas::Canvas;
 use crate::paint::View;
-use crate::sheet::{Choice, Field, Kind, OFF, ON, Row, Sheet};
+use crate::sheet::{Choice, Field, Key, Kind, OFF, ON, Row, Sheet};
 use crate::typing::{Editing, wipe};
 
 /// Where the cursor stands: its place among what can be chosen, the id there, and what is seen of the page.
@@ -192,6 +192,20 @@ impl Open {
 
     pub fn row(&self) -> Option<&Row> {
         self.sheet.row(self.cursor.id.as_deref()?)
+    }
+
+    /// The keys of the row the cursor is on.
+    pub fn keys_of_the_row(&self) -> &[Key] {
+        self.row().map_or(&[], |row| &row.keys)
+    }
+
+    /// The keys that count now: those of the row, then those of the page the row does not name itself.
+    pub fn keys(&self) -> impl Iterator<Item = &Key> {
+        let of_the_row = self.keys_of_the_row();
+        let is_free = |key: &&Key| of_the_row.iter().all(|own| own.name != key.name);
+        of_the_row
+            .iter()
+            .chain(self.sheet.keys.iter().filter(is_free))
     }
 
     /// Begins the draft of the field the cursor is on, and keeps one the user changed.
