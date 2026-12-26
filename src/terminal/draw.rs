@@ -582,7 +582,7 @@ pub fn draw(frame: &mut Frame, model: &Model, cursor: &Cursor, theme: &Themed, d
     let around = Around {
         title: &title_of(model),
         beside: "",
-        keys: keys::hints(model, cursor),
+        keys: &|_| keys::hints(model, cursor).to_owned(),
     };
     let _ = framed(frame, &painter, &around, |width, limit| Content {
         beneath: bottom_lines(&painter, model, width, limit),

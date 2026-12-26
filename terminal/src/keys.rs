@@ -254,44 +254,15 @@ fn is_heard(name: &str, kind: Option<Kind>) -> bool {
     }
 }
 
-/// The keys the row and the page take and those neither has named itself, as its last line shows them in `width` columns. The way out
-/// stays in sight however many there are.
-pub fn hints(open: &Open, is_first: bool, width: usize) -> String {
-    let sheet = &open.sheet;
-    let kind = open.field().map(|field| field.kind);
-    let change = kind
-        .filter(|kind| !kind.is_typed())
-        .map(|_| format!("{SPACE} change"));
-    let own = open
-        .keys()
-        .filter(|key| is_heard(&key.name, kind))
-        .map(|key| format!("{} {}", key.name, key.label));
-    let tab = next_tab(sheet, true).and_then(|_| {
-        let shown = sheet.tabs.iter().position(|tab| tab.is_shown)?;
-        let next = &sheet.tabs[(shown + 1) % sheet.tabs.len()];
-        Some(format!("{TAB} {}", next.label))
-    });
-    let search = sheet.search.as_ref().map(|what| format!("{SEARCH} {what}"));
-    let takes_escape = open.keys().any(|key| key.name == ESCAPE);
-    let escape = if open.search.is_some() {
-        Some("esc show all")
-    } else if open.has_changes() {
-        Some("esc drop what you changed")
-    } else if takes_escape {
-        None
-    } else if is_first {
-        Some("esc leave")
+/// The keys that count now, as the last line shows them in `width` columns. The way out is never cut off.
+pub fn hints(open: &Open, is_first: bool, is_in_sight: bool, width: usize) -> String {
+    let is_typed = open.search.as_ref().is_some_and(|search| search.is_typed);
+    let keys = if is_typed {
+        format!("{ENTER} done")
     } else {
-        Some("esc back")
+        keys_that_count(open, is_in_sight).join(BETWEEN)
     };
-    let keys = change
-        .into_iter()
-        .chain(own)
-        .chain(tab)
-        .chain(search)
-        .collect::<Vec<_>>()
-        .join(BETWEEN);
-    let Some(escape) = escape else {
+    let Some(escape) = way_out(open, is_first) else {
         return keys;
     };
     if keys.is_empty() {
@@ -299,4 +270,54 @@ pub fn hints(open: &Open, is_first: bool, width: usize) -> String {
     }
     let room = width.saturating_sub(width_of(escape) + BETWEEN.len());
     cut(&keys, room) + BETWEEN + escape
+}
+
+fn keys_that_count(open: &Open, is_in_sight: bool) -> Vec<String> {
+    let sheet = &open.sheet;
+    let kind = open.field().map(|field| field.kind);
+    let is_hidden = open.cursor.id.is_some() && !is_in_sight;
+    let change = kind
+        .filter(|kind| !kind.is_typed())
+        .map(|_| format!("{SPACE} change"));
+    let own = open
+        .keys()
+        .filter(|key| is_heard(&key.name, kind))
+        .filter(|key| !(is_hidden && is_for_the_row(&key.name, open)))
+        .map(|key| format!("{} {}", key.name, key.label));
+    let tab = next_tab(sheet, true).and_then(|_| {
+        let shown = sheet.tabs.iter().position(|tab| tab.is_shown)?;
+        let next = &sheet.tabs[(shown + 1) % sheet.tabs.len()];
+        Some(format!("{TAB} {}", next.label))
+    });
+    let search = sheet
+        .search
+        .as_ref()
+        .filter(|_| !kind.is_some_and(Kind::is_typed))
+        .map(|what| format!("{SEARCH} {what}"));
+    change
+        .into_iter()
+        .chain(own)
+        .chain(tab)
+        .chain(search)
+        .collect()
+}
+
+/// Whether the key does something with the row the cursor is on, and so only brings that row back when it is out of sight.
+fn is_for_the_row(name: &str, open: &Open) -> bool {
+    name == ENTER || open.keys_of_the_row().iter().any(|key| key.name == name)
+}
+
+/// What Esc does, none where the row or the page takes it and says so itself.
+fn way_out(open: &Open, is_first: bool) -> Option<&'static str> {
+    if open.search.is_some() {
+        Some("esc show all")
+    } else if open.has_changes() {
+        Some("esc drop what you changed")
+    } else if open.keys().any(|key| key.name == ESCAPE) {
+        None
+    } else if is_first {
+        Some("esc leave")
+    } else {
+        Some("esc back")
+    }
 }

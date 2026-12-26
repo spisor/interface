@@ -195,11 +195,11 @@ pub struct Content {
     pub beneath: Vec<Line<'static>>,
 }
 
-/// The words around a page: its title, what stands beside it, and its keys.
+/// The words around a page: its title, what stands beside it, and the keys that count with what is seen of it.
 pub struct Around<'a> {
     pub title: &'a str,
     pub beside: &'a str,
-    pub keys: &'a str,
+    pub keys: &'a dyn Fn(Seen) -> String,
 }
 
 fn frame_of(painter: &Painter, around: &Around, width: usize) -> Block<'static> {
@@ -264,7 +264,10 @@ pub fn framed(
         };
         frame.render_widget(Paragraph::new(beneath), area);
     }
-    let keys = cut(around.keys, usize::from(area.width).saturating_sub(1));
+    let keys = cut(
+        &(around.keys)(seen),
+        usize::from(area.width).saturating_sub(1),
+    );
     let keys = painter.muted(format!(" {keys}"), Role::Background);
     frame.render_widget(Paragraph::new(Line::from(keys)), footer);
     seen

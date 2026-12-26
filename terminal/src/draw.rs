@@ -361,14 +361,11 @@ fn beneath(painter: &Painter, open: &Open, width: usize, limit: usize) -> Vec<Li
 
 /// Draws the page that is open into the whole frame, titled `path`, and tells its cursor what is seen of it.
 pub fn draw(frame: &mut Frame, painter: &Painter, path: &str, is_first: bool, open: &mut Open) {
+    let room = usize::from(frame.area().width).saturating_sub(1);
     let around = Around {
         title: path,
         beside: &open.sheet.beside,
-        keys: &hints(
-            open,
-            is_first,
-            usize::from(frame.area().width).saturating_sub(1),
-        ),
+        keys: &|seen| hints(open, is_first, seen.is_selected_in_sight, room),
     };
     let seen = framed(frame, painter, &around, |width, limit| Content {
         lines: lines_of(painter, open, width),

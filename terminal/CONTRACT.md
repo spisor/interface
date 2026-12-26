@@ -47,7 +47,8 @@ the same way.
 - **Who frees.** Everything handed in is copied before the call returns, and so must the program do with what it is told.
   The only thing answered that is to be released is a refusal, by `release_refusal`.
 - **Structs that begin with `size`.** The caller sets it to the size it was built with. Only the bytes it covers are read
-  or written. One below the first shape is malformed.
+  or written. One below the first shape is malformed. **A program zeroes the whole struct first**, so that a member it does not
+  set is none and not whatever lay there.
 - **Texts** are UTF-8 and end with a NUL. Other bytes are shown as unknown characters. Control characters become spaces,
   so no text can command the terminal; `text`, `status` and `about` keep their line breaks. An id, the name of a page and a
   value come back unchanged, so other bytes are refused there.
@@ -108,7 +109,7 @@ twice.
 | `field` | something the user fills in |
 | `area` | `lines` of the page, 1 to 1000, that the program draws itself, below. It only tells and is never chosen |
 | `tab` | one of two or more views of the page. The Tab key tells `chosen` with the id of the next and the key `tab`, and the program shows that one |
-| `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label, cells and `about`, and the program hears nothing of it. While something is typed, every key belongs to the search |
+| `search` | lets the user search the rows, and names what for. `/` begins it, the library narrows the rows by their label, cells and `about`, and the program hears nothing of it. While something is typed, every key belongs to the search, but for those that go through the rows |
 | `status` | what runs, was done or failed, kept in sight beneath the page |
 | `key` | a key the page takes on every row, and what it does, shown in the last line in the order given |
 | `stand` | where the cursor stands. It counts when the page is opened, when `go` or `back` returns to it, and after `chosen` and `filled`, until the user presses the next key. So it also reaches a page that is told anew when slow work is done. Otherwise the cursor is the user's, also after Esc. An id that is not there does nothing |
@@ -182,13 +183,24 @@ The user changes a switch or a choice with Space, Left and Right, which the last
 
 ## Keys
 
-A key is one character that can be seen, or `enter`, `esc`, `tab`, `space`, `delete` or `backspace`. `chosen` gets the row the
-cursor is on, empty where none is in sight, and the key's name.
+A key is one character that can be seen, or `enter`, `esc`, `tab`, `space`, `delete` or `backspace`. A page with tabs keeps
+`tab` for them, and one with a search keeps `/`: naming those is refused, for the page and for a row. `chosen` gets the row
+the cursor is on, empty where none is in sight, and the key's name.
 
 **What can be done with one row only is a key of that row**: `terminal_row` takes `keys`, each a `key` and its `label`. They are
 shown and heard while the cursor is on the row, before those of the page, and one the page names too is the row's there. So
 `d remove` stands on the rows that can be removed, and Enter says on each what it does: `enter sign in` on one, `enter open` on
-the next. A row without an `id` takes none. With the row out of sight they only bring it back, as Enter does.
+the next. A row without an `id` takes none. With the row out of sight the last line leaves them out, and they only bring it
+back, as Enter does.
+
+**A key can meet a row the user has not seen.** Between what they read and what they press, the row under the cursor can go away
+and the next one stand there, or its key can mean something else by then. So what cannot be undone asks on a page of its own,
+and opposite actions get different keys: not `d` for "turn on" and "turn off".
+
+A key of the page counts with no row in sight too, and on fields, but for those a field keeps: Enter, Tab and Space on each, and
+where it is typed in every character, `delete` and `backspace`.
+
+The last line shows the keys that count at that moment. While a search is typed those are only the two that end it.
 
 Enter on a row is always told to the program. Esc leaves the page, unless the row or the page takes it. Ctrl+C always
 ends `run`. Up, Down, Page Up, Page Down, Home, End, `j` and `k` move the cursor, unless the row or the page takes the
@@ -229,5 +241,5 @@ what the system told the program already, so repeated hangups count as one.
 - A window closed in the very moment a key is read may leave the program running without a window, on one processor:
   crossterm 0.29 never returns from reading a terminal that is gone. The library looks before it lets it read, so the
   moment is short.
-- The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "space change", "on", "off",
+- The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "enter done", "space change", "on", "off",
   "This is not a number.", "What you pasted has several lines, and this takes one.", "Nothing here has that in it.".

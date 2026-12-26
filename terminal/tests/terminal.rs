@@ -52,8 +52,7 @@ impl Orchard {
         let mut cell = self.described.new_struct("terminal_cell");
         cell.set_text("text", detail);
         cell.set("role", role);
-        let first = self.described.first_shape("terminal_row", "about");
-        let mut row = self.described.struct_of("terminal_row", first);
+        let mut row = self.described.new_struct("terminal_row");
         if let Some(id) = id {
             row.set_text("id", id);
         }
@@ -391,6 +390,28 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
                 "{row} {}",
                 orchard.one_text("search", "label", "search")
             ));
+            return OK;
+        }
+        "a-row-takes-the-key-of-the-tabs" => {
+            let row = orchard.row_with_keys(Some("tap"), &[c"tab"]);
+            note(format!("{row} {}", orchard.tab("all", 1)));
+            return OK;
+        }
+        "a-row-beside-tabs-takes-that-key" => {
+            let tab = orchard.tab("all", 1);
+            let row = orchard.row_with_keys(Some("tap"), &[c"tab"]);
+            note(format!("{tab} {row}"));
+            return OK;
+        }
+        "a-page-takes-the-key-of-the-tabs" => {
+            let key = orchard.two_texts("key", ["key", "label"], ["tab", "next"]);
+            note(format!("{key} {}", orchard.tab("all", 1)));
+            return OK;
+        }
+        "a-page-with-tabs-takes-that-key" => {
+            let tab = orchard.tab("all", 1);
+            let key = orchard.two_texts("key", ["key", "label"], ["tab", "next"]);
+            note(format!("{tab} {key}"));
             return OK;
         }
         "a-searched-row-takes-that-key" => {
@@ -1349,6 +1370,8 @@ fn leave_forced_to_fail_ends_the_walk_with_why() {
     assert_put_back(&pseudo);
 }
 
+const TABS_HAVE_THE_KEY: &str = "has tabs and goes through them with the Tab key";
+
 #[test]
 fn a_page_that_says_something_wrong_ends_the_walk_with_why() {
     for (mode, why) in [
@@ -1368,6 +1391,10 @@ fn a_page_that_says_something_wrong_ends_the_walk_with_why() {
         ("a-key-twice-on-a-row", "the key d is named twice"),
         ("a-row-takes-the-key-of-the-search", "is searched with /"),
         ("a-searched-row-takes-that-key", "is searched with /"),
+        ("a-row-takes-the-key-of-the-tabs", TABS_HAVE_THE_KEY),
+        ("a-row-beside-tabs-takes-that-key", TABS_HAVE_THE_KEY),
+        ("a-page-takes-the-key-of-the-tabs", TABS_HAVE_THE_KEY),
+        ("a-page-with-tabs-takes-that-key", TABS_HAVE_THE_KEY),
     ] {
         let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
         let (status, report) = pseudo.ended();

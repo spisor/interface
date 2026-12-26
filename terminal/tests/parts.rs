@@ -647,6 +647,39 @@ fn the_last_line_shows_the_keys_of_the_row_the_cursor_is_on_before_the_page_s() 
 }
 
 #[test]
+fn the_last_line_shows_no_key_of_the_page_while_a_search_is_typed() {
+    let program = orchard(Sheet {
+        search: Some("search".to_owned()),
+        tabs: vec![tab("here", "here", true), tab("all", "all", false)],
+        ..yard()
+    });
+    let typing = [KeyCode::Char('/'), KeyCode::Char('a')];
+    assert_eq!(last_line(&program, &typing), " enter done   esc show all");
+    let done = [&typing[..], &[KeyCode::Enter]].concat();
+    assert_eq!(
+        last_line(&program, &done),
+        " enter turn on   d shut   j jam   c look at all   tab all   / se\u{2026}   esc show all"
+    );
+}
+
+#[test]
+fn the_last_line_offers_the_search_only_where_its_key_is_not_typed_into_a_field() {
+    let program = orchard(Sheet {
+        search: Some("search".to_owned()),
+        parts: vec![
+            Part::Field(field("name", "Name", Kind::Text, "")),
+            Part::Field(field("water", "Water", Kind::Switch, "off")),
+        ],
+        ..Sheet::default()
+    });
+    assert_eq!(last_line(&program, &[]), " esc leave");
+    assert_eq!(
+        last_line(&program, &[KeyCode::Down]),
+        " space change   / search   esc leave"
+    );
+}
+
+#[test]
 fn a_key_of_a_row_is_heard_there_alone_and_goes_before_what_every_page_does_with_it() {
     let program = orchard(yard());
     let pressed = [
@@ -673,15 +706,19 @@ fn a_key_of_a_row_out_of_sight_only_brings_the_row_back() {
     };
     let program = orchard(Sheet {
         parts: vec![keyed("tap", &[("d", "shut")]), long],
-        keys: vec![key("d", "shut all")],
+        keys: vec![key("d", "shut all"), key("enter", "open"), key("c", "look")],
         ..Sheet::default()
     });
     let away = [KeyCode::PageDown, KeyCode::PageDown];
     let gone = program.after(WIDE, &away);
     assert!(!gone.contains("tap"), "{gone}");
+    assert_eq!(last_line(&program, &away), " c look   esc leave");
     let pressed = [&away[..], &[KeyCode::Char('d')]].concat();
     let back = program.after(WIDE, &pressed);
     assert!(back.contains("\u{203a} tap"), "{back}");
+    let shown = " d shut   enter open   c look   esc leave";
+    assert_eq!(last_line(&program, &pressed), shown);
+    assert_eq!(last_line(&program, &[]), shown, "in the first picture too");
     assert_eq!(*program.heard.borrow(), Vec::<String>::new());
     program.after(WIDE, &[&pressed[..], &[KeyCode::Char('d')]].concat());
     assert_eq!(*program.heard.borrow(), ["tap:d"]);

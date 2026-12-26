@@ -8,7 +8,7 @@ use super::guard::Why;
 use super::sized;
 use super::table;
 use crate::canvas::{Canvas, Put};
-use crate::keys::{SEARCH, is_a_key};
+use crate::keys::{SEARCH, TAB, is_a_key};
 use crate::refused::Refused;
 use crate::sheet::{
     Align, Area, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
@@ -294,7 +294,7 @@ pub unsafe fn row(sheet: &mut Sheet, callers: *const table::Row) -> Result<(), W
     let id = unsafe { own_id(sheet, given.id) }?;
     let mut keys = Vec::new();
     for key in unsafe { counted(given.keys, given.key_count) }? {
-        let key = unsafe { new_key(&keys, sheet.search.is_some(), key.key, key.label) }?;
+        let key = unsafe { new_key(sheet, &keys, key.key, key.label) }?;
         keys.push(key);
     }
     if id.is_none() && !keys.is_empty() {
@@ -458,6 +458,7 @@ pub unsafe fn tab(
     is_shown: u32,
 ) -> Result<(), Why> {
     refuse_beside_tabs(sheet.fields().next().is_some())?;
+    refuse_the_tab_key(keys_of_all(sheet).any(|key| key.name == TAB))?;
     let id = unsafe { own_id(sheet, id) }?.ok_or(Why::Malformed)?;
     if is_shown != 0 && sheet.tabs.iter().any(|tab| tab.is_shown) {
         return Err(Refused::new(
@@ -475,28 +476,44 @@ pub unsafe fn tab(
 }
 
 pub unsafe fn search(sheet: &mut Sheet, callers: *const c_char) -> Result<(), Why> {
+    refuse_the_search_key(keys_of_all(sheet).any(|key| is_the_search_key(&key.name)))?;
+    sheet.search = Some(unsafe { line(callers) });
+    Ok(())
+}
+
+/// The keys of the page and of each of its rows.
+fn keys_of_all(sheet: &Sheet) -> impl Iterator<Item = &Key> {
     let of_the_rows = sheet.parts.iter().flat_map(|part| match part {
         Part::Row(row) => row.keys.as_slice(),
         _ => &[],
     });
-    let mut keys = sheet.keys.iter().chain(of_the_rows);
-    if keys.any(|key| is_the_search_key(&key.name)) {
-        return Err(search_key_refused());
-    }
-    sheet.search = Some(unsafe { line(callers) });
-    Ok(())
+    sheet.keys.iter().chain(of_the_rows)
 }
 
 fn is_the_search_key(name: &str) -> bool {
     name.chars().eq([SEARCH])
 }
 
-fn search_key_refused() -> Why {
-    Refused::new(
-        format!("the page is searched with {SEARCH} and takes the key for itself"),
-        "name another key",
-    )
-    .into()
+fn refuse_the_search_key(is_taken: bool) -> Result<(), Why> {
+    if is_taken {
+        return Err(Refused::new(
+            format!("the page is searched with {SEARCH} and takes the key for itself"),
+            "name another key",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn refuse_the_tab_key(is_taken: bool) -> Result<(), Why> {
+    if is_taken {
+        return Err(Refused::new(
+            "the page has tabs and goes through them with the Tab key",
+            "name another key",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 pub unsafe fn status(sheet: &mut Sheet, callers: *const c_char, role: u32) -> Result<(), Why> {
@@ -520,15 +537,15 @@ pub unsafe fn page(callers: *const c_char) -> Result<String, Why> {
 }
 
 pub unsafe fn key(sheet: &mut Sheet, name: *const c_char, label: *const c_char) -> Result<(), Why> {
-    let key = unsafe { new_key(&sheet.keys, sheet.search.is_some(), name, label) }?;
+    let key = unsafe { new_key(sheet, &sheet.keys, name, label) }?;
     sheet.keys.push(key);
     Ok(())
 }
 
 /// A key beside those `taken` on the same page or row.
 unsafe fn new_key(
+    sheet: &Sheet,
     taken: &[Key],
-    is_searched: bool,
     name: *const c_char,
     label: *const c_char,
 ) -> Result<Key, Why> {
@@ -544,9 +561,8 @@ unsafe fn new_key(
     if !is_a_key(&name) {
         return Err(refused("is none a page can take").into());
     }
-    if is_searched && is_the_search_key(&name) {
-        return Err(search_key_refused());
-    }
+    refuse_the_search_key(sheet.search.is_some() && is_the_search_key(&name))?;
+    refuse_the_tab_key(!sheet.tabs.is_empty() && name == TAB)?;
     if taken.iter().any(|taken| taken.name == name) {
         return Err(refused("is named twice").into());
     }
@@ -559,10 +575,10 @@ mod tests {
     use std::mem::offset_of;
     use std::ptr::null;
 
-    use super::{Key, Part, Sheet, row, table};
+    use super::{Key, Part, Sheet, Why, row, table};
 
-    /// A row with one key, as a caller has it for whom it is `size` bytes long.
-    fn keys_read_from_a_row_of(size: usize) -> Vec<Key> {
+    /// Hands in a row with one key, as a caller has it for whom it is `size` bytes long.
+    fn hand_in_a_row_of(size: usize, sheet: &mut Sheet) -> Result<(), Why> {
         let keys = [table::Key {
             key: c"d".as_ptr(),
             label: c"shut".as_ptr(),
@@ -577,22 +593,23 @@ mod tests {
             keys: keys.as_ptr(),
             key_count: keys.len(),
         };
-        let mut sheet = Sheet::default();
         // SAFETY: every text ends with a NUL, and all of it outlives the call.
-        assert!(unsafe { row(&mut sheet, &raw const given) }.is_ok());
-        let Some(Part::Row(read)) = sheet.parts.pop() else {
-            panic!("no row was read");
-        };
-        read.keys
+        unsafe { row(sheet, &raw const given) }
     }
 
     #[test]
-    fn the_keys_of_a_row_are_read_only_where_its_size_covers_them() {
+    fn a_row_is_read_with_its_keys_and_one_that_ends_before_them_is_malformed() {
+        let mut sheet = Sheet::default();
+        assert!(hand_in_a_row_of(size_of::<table::Row>(), &mut sheet).is_ok());
+        let Some(Part::Row(read)) = sheet.parts.pop() else {
+            panic!("no row was read");
+        };
         let shut = Key {
             name: "d".to_owned(),
             label: "shut".to_owned(),
         };
-        assert_eq!(keys_read_from_a_row_of(size_of::<table::Row>()), [shut]);
-        assert_eq!(keys_read_from_a_row_of(offset_of!(table::Row, keys)), []);
+        assert_eq!(read.keys, [shut]);
+        let short = hand_in_a_row_of(offset_of!(table::Row, keys), &mut sheet);
+        assert!(matches!(short, Err(Why::Malformed)));
     }
 }

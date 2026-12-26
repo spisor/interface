@@ -28,7 +28,7 @@ first_shape!(Options, colour_count: usize);
 first_shape!(Refusal, storage: *mut u8);
 first_shape!(Ending, signal: u32);
 first_shape!(Column, rank: u32);
-first_shape!(Row, about: *const u8);
+first_shape!(Row, key_count: usize);
 first_shape!(Bar, detail: *const u8);
 first_shape!(Field, problem: *const u8);
 first_shape!(Area, lines: u32);
