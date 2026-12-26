@@ -517,7 +517,7 @@ mod tests {
 
     use super::super::guard::REFUSED;
     use super::super::table::Writer;
-    use super::super::writer_of;
+    use super::super::{Bound, writer_of};
     use super::*;
     use crate::theme::{ColourDepth, Scheme, Theme};
 
@@ -552,8 +552,14 @@ mod tests {
 
     impl Handed {
         fn changed(self) -> table::Status {
-            // SAFETY: a writer is never freed.
+            // SAFETY: a test gives it back only when nobody calls it any more.
             unsafe { ((*self.0).changed)((*self.0).context) }
+        }
+
+        /// Miri takes what stays for the whole process for a leak, and is to find those nobody meant.
+        fn give_back(self) {
+            // SAFETY: the context is the box the writer was made in, and nobody calls it any more.
+            drop(unsafe { Box::from_raw((*self.0).context.cast::<Bound>()) });
         }
     }
 
@@ -568,6 +574,7 @@ mod tests {
             std::thread::spawn(move || writer.changed()).join().unwrap(),
             REFUSED
         );
+        writer.give_back();
     }
 
     #[test]
@@ -587,5 +594,6 @@ mod tests {
             drop(not_yet);
             assert_eq!(answered, Ok(REFUSED));
         });
+        writer.give_back();
     }
 }

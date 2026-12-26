@@ -43,7 +43,7 @@ the same way.
 - **`close` comes last.** No `leave` may be running when it begins, and the terminal is gone afterwards: of the library's own
   table only `open` and `release_refusal` may still be called. A program ends its workers first.
 - **A writer outlives its terminal.** After `close` each of its calls does nothing and answers 3, from any thread, also inside
-  the page that closed. It stays for the rest of the process, a few hundred bytes for each `open`, and is not released.
+  the page that closed. It stays for the rest of the process, about 1 KiB for each `open`, and is not released.
 - **Who frees.** Everything handed in is copied before the call returns, and so must the program do with what it is told.
   The only thing answered that is to be released is a refusal, by `release_refusal`.
 - **Structs that begin with `size`.** The caller sets it to the size it was built with. Only the bytes it covers are read
