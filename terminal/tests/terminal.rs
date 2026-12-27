@@ -498,8 +498,13 @@ unsafe extern "C" fn chosen(
         (_, _, "s") if orchard.mode.starts_with("hands-over") => {
             let status = orchard.run_another();
             if orchard.mode.contains("and-waits") {
-                let waits =
-                    orchard.one_text("await_key", "words", "Press a key\u{1b}[2J to go back");
+                let long = "Press a key to see the page again, ".repeat(4) + "please";
+                let words = if orchard.mode.ends_with("with-many-words") {
+                    &long
+                } else {
+                    "Press a key\u{1b}[2J to go back"
+                };
+                let waits = orchard.one_text("await_key", "words", words);
                 note(format!("await_key {waits}"));
             }
             if orchard.mode.ends_with("and-leaves") {
@@ -1053,6 +1058,26 @@ fn the_last_words_of_the_other_program_stand_until_a_key_is_pressed() {
         pseudo.screen()
     );
     assert_put_back(&pseudo);
+    assert_goes_on_below(&pseudo);
+}
+
+#[test]
+fn words_wider_than_the_window_are_taken_away_whole() {
+    let mode = "hands-over-to-one-that-says-why-and-waits-with-many-words";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    pseudo.wait_for("please");
+    // What is typed while the words come is dropped with what was meant for the other program.
+    std::thread::sleep(Duration::from_millis(500));
+    pseudo.press(&["x"]);
+    pseudo.wait_for("told 2 times");
+    pseudo.press(&["\u{1b}"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    let screen = pseudo.screen();
+    assert!(!screen.contains("Press a key"), "{screen}");
+    assert!(screen.contains("no such door"), "{screen}");
     assert_goes_on_below(&pseudo);
 }
 

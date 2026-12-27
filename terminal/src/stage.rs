@@ -8,15 +8,17 @@ use std::time::Duration;
 
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::crossterm::cursor::Show;
+use ratatui::crossterm::cursor::{MoveUp, Show};
 use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{
-    Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
+    enable_raw_mode,
 };
 
 use crate::paste::drop_the_rest;
+use crate::wrap::wrapped;
 
 pub const NO_TERMINAL: &str =
     "the terminal interface needs a terminal, and standard output is not one";
@@ -206,7 +208,9 @@ pub fn await_key(words: &str, is_ending: &dyn Fn() -> bool) {
     if enable_raw_mode().is_err() {
         return;
     }
-    let _ = execute!(stdout(), Print("\r\n"), Print(words));
+    let columns = terminal::size().map_or(80, |(columns, _)| usize::from(columns));
+    let lines = wrapped(words, columns.saturating_sub(1));
+    let _ = execute!(stdout(), Print("\r\n"), Print(lines.join("\r\n")));
     drop_the_rest(&mut next_event);
     while !is_ending() {
         match next_event(LOOKED_FOR_AN_END_EVERY) {
@@ -215,7 +219,12 @@ pub fn await_key(words: &str, is_ending: &dyn Fn() -> bool) {
             Err(_) => break,
         }
     }
-    let _ = execute!(stdout(), Print("\r"), Clear(ClearType::CurrentLine));
+    let above = u16::try_from(lines.len().saturating_sub(1)).unwrap_or(u16::MAX);
+    let _ = execute!(stdout(), Print("\r"));
+    if above > 0 {
+        let _ = execute!(stdout(), MoveUp(above));
+    }
+    let _ = execute!(stdout(), Clear(ClearType::FromCursorDown));
 }
 
 /// Takes the terminal again after another program had it, however that one left it, once `before_it` was done where its
