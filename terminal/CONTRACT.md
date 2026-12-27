@@ -207,7 +207,11 @@ and opposite actions get different keys: not `d` for "turn on" and "turn off".
 A key of the page counts with no row in sight too, and on fields, but for those a field keeps: Enter, Tab and Space on each, and
 where it is typed in every character, `delete` and `backspace`.
 
-The last line shows the keys that count at that moment. While a search is typed those are only the two that end it.
+The last line shows the keys that count at that moment. While a search is typed those are only the two that end it. **Where not
+all have room it shows whole ones in the order given, then `? all keys` and the way out**, so a program names the keys used most
+first and need not know how wide the window is. `?` shows every key that counts, those of the row, of the page and of every page
+apart, and Esc or `?` goes back to the page as it was. The program hears nothing of it. It is the library's on every page and
+refused as a key, however wide the window is; where the user types it is a character like any other.
 
 Enter on a row is always told to the program. Esc leaves the page, unless the page takes it: the last line then ends with the
 label the page gave it. Ctrl+C always ends `run`. Up, Down, Page Up, Page Down, Home, End, `j` and `k` move the cursor, unless
@@ -248,5 +252,5 @@ what the system told the program already, so repeated hangups count as one.
 - A window closed in the very moment a key is read may leave the program running without a window, on one processor:
   crossterm 0.29 never returns from reading a terminal that is gone. The library looks before it lets it read, so the
   moment is short.
-- The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "enter done", "space change", "on", "off",
+- The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "enter done", "space change", "? all keys" and what stands in that list, "on", "off",
   "This is not a number.", "What you pasted has several lines, and this takes one.", "Nothing here has that in it.".

@@ -8,7 +8,7 @@ use super::guard::Why;
 use super::sized;
 use super::table;
 use crate::canvas::{Canvas, Put};
-use crate::keys::{ESCAPE, SEARCH, TAB, is_a_key};
+use crate::keys::{ALL_KEYS, ESCAPE, SEARCH, TAB, is_a_key};
 use crate::refused::Refused;
 use crate::sheet::{
     Align, Area, Bar, Cell, Choice, Column, Cut, Field, Key, Kind, Part, Row, Sheet, Tab,
@@ -507,6 +507,17 @@ fn refuse_the_search_key(is_taken: bool) -> Result<(), Why> {
     Ok(())
 }
 
+fn refuse_the_key_for_all_keys(is_taken: bool) -> Result<(), Why> {
+    if is_taken {
+        return Err(Refused::new(
+            format!("{ALL_KEYS} shows all keys on every page"),
+            "name another key",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn refuse_the_way_out(is_taken: bool) -> Result<(), Why> {
     if is_taken {
         return Err(Refused::new(
@@ -574,6 +585,7 @@ unsafe fn new_key(
     if !is_a_key(&name) {
         return Err(refused("is none a page can take").into());
     }
+    refuse_the_key_for_all_keys(name.chars().eq([ALL_KEYS]))?;
     refuse_the_search_key(sheet.search.is_some() && is_the_search_key(&name))?;
     refuse_the_tab_key(!sheet.tabs.is_empty() && name == TAB)?;
     if taken.iter().any(|taken| taken.name == name) {

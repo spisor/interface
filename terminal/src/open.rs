@@ -114,6 +114,8 @@ pub struct Open {
     pub cursor: Cursor,
     pub draft: Option<Draft>,
     pub search: Option<Search>,
+    /// What is seen of the list of all keys while it stands in place of the page.
+    pub all_keys: Option<View>,
     /// Whether the program says where the cursor stands: once the page was opened or come back to by the program, and
     /// after something was handed over, until the user presses a key.
     may_stand: bool,
@@ -199,13 +201,16 @@ impl Open {
         self.row().map_or(&[], |row| &row.keys)
     }
 
-    /// The keys that count now: those of the row, then those of the page the row does not name itself.
-    pub fn keys(&self) -> impl Iterator<Item = &Key> {
+    /// The keys of the page the row the cursor is on does not name itself.
+    pub fn keys_of_the_page(&self) -> impl Iterator<Item = &Key> {
         let of_the_row = self.keys_of_the_row();
         let is_free = |key: &&Key| of_the_row.iter().all(|own| own.name != key.name);
-        of_the_row
-            .iter()
-            .chain(self.sheet.keys.iter().filter(is_free))
+        self.sheet.keys.iter().filter(is_free)
+    }
+
+    /// The keys the program named that count now, those of the row first.
+    pub fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.keys_of_the_row().iter().chain(self.keys_of_the_page())
     }
 
     /// Begins the draft of the field the cursor is on, and keeps one the user changed.
@@ -295,6 +300,9 @@ impl Open {
 
     /// Puts what was pasted where the user types, as one line; nothing where nobody types.
     pub fn paste(&mut self, text: &str) {
+        if self.all_keys.is_some() {
+            return;
+        }
         let line = text.trim_matches(['\r', '\n']);
         let has_several = line.contains(['\r', '\n']);
         let mut typed = String::with_capacity(line.len());

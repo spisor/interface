@@ -4,14 +4,14 @@ use ratatui::Frame;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-use crate::keys::hints;
+use crate::keys::{Hint, all_keys, hints};
 use crate::open::{Draft, Open};
-use crate::paint::{Around, Content, Lines, Painter, UNSELECTED_MARKER, framed, value_width};
+use crate::paint::{Around, Content, Lines, Painter, UNSELECTED_MARKER, View, framed, value_width};
 use crate::sheet::{Area, Bar, Choice, Column, Field, Kind, ON, Part, Row, Sheet, Tab};
 use crate::table::Table;
 use crate::theme::Role;
 use crate::typing::{EDITING_CARET, SECRET_MASK};
-use crate::wrap::{cut, width_of, wrapped};
+use crate::wrap::{column, cut, width_of, wrapped};
 
 /// What stands between a row's texts where the page has no columns.
 const BETWEEN: &str = "   ";
@@ -74,6 +74,20 @@ impl Drawing<'_> {
             let style = self.painter.style(Role::AccentText, Role::Background);
             self.lines
                 .told(heading, style.add_modifier(Modifier::BOLD), self.width);
+        }
+    }
+
+    /// A key and what it does, which begins at the column `at` in each line.
+    fn hint(&mut self, hint: &Hint, at: usize) {
+        let room = self.width.saturating_sub(at + UNSELECTED_MARKER.len() + 1);
+        let mut key = hint.key.as_str();
+        for does in wrapped(&hint.does, room.max(1)) {
+            let key = column(std::mem::take(&mut key), at);
+            let spans = vec![
+                self.painter.span(key, Role::Text),
+                self.painter.muted(does, Role::Background),
+            ];
+            self.lines.row(self.painter, false, spans);
         }
     }
 
@@ -266,6 +280,38 @@ fn rows_of(parts: &[Part], at: usize) -> impl Iterator<Item = &Row> {
         })
 }
 
+/// The list of all keys, which stands in place of the page while the user looks at it.
+fn lines_of_all_keys(
+    painter: &Painter,
+    open: &Open,
+    view: View,
+    is_first: bool,
+    width: usize,
+) -> Lines {
+    let mut drawing = Drawing {
+        painter,
+        open,
+        width,
+        lines: Lines {
+            view,
+            ..Lines::default()
+        },
+    };
+    let groups = all_keys(open, is_first);
+    let hints = groups.iter().flat_map(|(_, hints)| hints);
+    let widest = hints.map(|hint| width_of(&hint.key)).max().unwrap_or(0);
+    for (heading, hints) in groups {
+        if hints.is_empty() {
+            continue;
+        }
+        drawing.heading(heading);
+        for hint in hints {
+            drawing.hint(&hint, widest + BETWEEN.len());
+        }
+    }
+    drawing.lines
+}
+
 fn lines_of(painter: &Painter, open: &Open, width: usize) -> Lines {
     let sheet = &open.sheet;
     let mut drawing = Drawing {
@@ -367,6 +413,17 @@ pub fn draw(frame: &mut Frame, painter: &Painter, path: &str, is_first: bool, op
         beside: &open.sheet.beside,
         keys: &|seen| hints(open, is_first, seen.is_selected_in_sight, room),
     };
+    if let Some(view) = open.all_keys {
+        let seen = framed(frame, painter, &around, |width, _| Content {
+            lines: lines_of_all_keys(painter, open, view, is_first, width),
+            beneath: Vec::new(),
+        });
+        open.all_keys = Some(View {
+            top: seen.top,
+            ..view
+        });
+        return;
+    }
     let seen = framed(frame, painter, &around, |width, limit| Content {
         lines: lines_of(painter, open, width),
         beneath: beneath(painter, open, width, limit),

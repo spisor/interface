@@ -8,6 +8,7 @@ use std::rc::Rc;
 use ratatui::crossterm::event::{Event, KeyCode};
 use support::told::{Told, assert_snapshot, painter, press, typed};
 use terminal_pages::canvas::Put;
+use terminal_pages::keys::handle;
 use terminal_pages::open::Open;
 use terminal_pages::paint::Painter;
 use terminal_pages::sheet::{
@@ -157,7 +158,7 @@ fn home() -> Sheet {
                 "",
             ),
         ],
-        keys: vec![key("enter", "open"), key("s", "start"), key("?", "help")],
+        keys: vec![key("enter", "open"), key("s", "start"), key("h", "help")],
         ..Sheet::default()
     }
 }
@@ -658,7 +659,7 @@ fn the_last_line_shows_no_key_of_the_page_while_a_search_is_typed() {
     let done = [&typing[..], &[KeyCode::Enter]].concat();
     assert_eq!(
         last_line(&program, &done),
-        " enter turn on   d shut   j jam   c look at all   tab all   / se\u{2026}   esc show all"
+        " enter turn on   d shut   j jam   c look at all   ? all keys   esc show all"
     );
 }
 
@@ -669,11 +670,127 @@ fn the_way_out_a_page_names_itself_comes_last_and_is_never_cut_off() {
     sheet.search = Some("search every tree there is".to_owned());
     let program = orchard(sheet);
     let shown = last_line(&program, &[]);
-    assert!(shown.ends_with("\u{2026}   esc stop watering"), "{shown}");
+    assert!(
+        shown.ends_with("   ? all keys   esc stop watering"),
+        "{shown}"
+    );
     assert_eq!(shown.matches("esc").count(), 1, "{shown}");
     let searching = last_line(&program, &[KeyCode::Char('/'), KeyCode::Enter]);
     assert!(searching.ends_with("   esc show all"), "{searching}");
     assert_eq!(searching.matches("esc").count(), 1, "{searching}");
+}
+
+/// A yard whose tap has more keys than a narrow window shows.
+fn busy_yard() -> Sheet {
+    let mut sheet = yard();
+    sheet.search = Some("search".to_owned());
+    sheet.keys.push(key("p", "paint the fence"));
+    sheet
+}
+
+#[test]
+fn keys_without_room_are_left_out_whole_and_the_last_line_says_how_to_see_them() {
+    let program = orchard(busy_yard());
+    let last = |width| {
+        let drawn = program.after((width, 24), &[]);
+        drawn.lines().last().expect("a last line").to_owned()
+    };
+    let all = " enter turn on   d shut   j jam   c look at all   p paint the fence   / search   esc leave";
+    assert_eq!(last(90), all);
+    let fewer = " enter turn on   d shut   j jam   c look at all   ? all keys   esc leave";
+    assert_eq!(last(89), fewer);
+    assert_eq!(last(40), " enter turn on   ? all keys   esc leave");
+    assert_eq!(last(30), " ? all keys   esc leave");
+    assert_eq!(last(12), " esc leave");
+}
+
+#[test]
+fn all_keys_are_shown_on_request_and_the_page_is_then_as_it_was() {
+    let program = orchard(busy_yard());
+    let shown = program.after(NARROW, &[KeyCode::Char('?')]);
+    let shown_words = shown
+        .split_whitespace()
+        .filter(|word| *word != "\u{2502}")
+        .collect::<Vec<_>>()
+        .join(" ");
+    for part in [
+        "On this row",
+        "enter turn on",
+        "d shut",
+        "On this page",
+        "c look at all",
+        "p paint the fence",
+        "/ search",
+        "On every page",
+        "up, down, k move",
+        "esc leave",
+        "ctrl+c leave all pages",
+    ] {
+        assert!(shown_words.contains(part), "{part} is not in {shown}");
+    }
+    assert!(!shown_words.contains("enter open"), "{shown}");
+    assert_eq!(shown.lines().last(), Some(" esc back"));
+    assert_snapshot("keys-narrow.txt", &shown);
+    let down = [KeyCode::Down];
+    let before = program.after(NARROW, &down);
+    for back in [KeyCode::Char('?'), KeyCode::Esc] {
+        let meanwhile = [
+            KeyCode::Down,
+            KeyCode::Char('?'),
+            KeyCode::Up,
+            KeyCode::Char('c'),
+            KeyCode::Enter,
+            back,
+        ];
+        assert_eq!(program.after(NARROW, &meanwhile), before);
+    }
+    assert_eq!(*program.heard.borrow(), Vec::<String>::new());
+}
+
+#[test]
+fn a_long_list_of_keys_is_gone_through() {
+    let program = orchard(busy_yard());
+    let low = (80, 8);
+    let first = program.after(low, &[KeyCode::Char('?')]);
+    assert!(
+        first.contains("turn on") && !first.contains("ctrl+c"),
+        "{first}"
+    );
+    let end = program.after(low, &[KeyCode::Char('?'), KeyCode::End]);
+    assert!(end.contains("ctrl+c") && !end.contains("turn on"), "{end}");
+    let up = program.after(low, &[KeyCode::Char('?'), KeyCode::End, KeyCode::PageUp]);
+    assert!(!up.contains("ctrl+c"), "{up}");
+}
+
+#[test]
+fn a_question_mark_goes_where_the_user_types() {
+    let program = orchard(Sheet {
+        search: Some("search".to_owned()),
+        parts: vec![Part::Field(field("name", "Name", Kind::Text, ""))],
+        ..Sheet::default()
+    });
+    let typed = program.after(WIDE, &[KeyCode::Char('?')]);
+    assert!(typed.contains("?_"), "{typed}");
+    let program = orchard(busy_yard());
+    let searched = program.after(WIDE, &[KeyCode::Char('/'), KeyCode::Char('?')]);
+    assert!(searched.contains("/ ?_"), "{searched}");
+}
+
+#[test]
+fn nothing_is_pasted_into_a_field_behind_the_list_of_keys() {
+    let mut open = Open::new(String::new());
+    open.tell(yard());
+    let Event::Key(asks) = press(KeyCode::Char('?')) else {
+        unreachable!("a key is pressed");
+    };
+    handle(&asks, &mut open);
+    open.tell(Sheet {
+        parts: vec![Part::Field(field("code", "Code", Kind::Secret, ""))],
+        ..Sheet::default()
+    });
+    open.paste("s3cret");
+    let draft = open.draft.expect("the cursor is on the field");
+    assert_eq!(draft.editing.buffer, "");
 }
 
 #[test]

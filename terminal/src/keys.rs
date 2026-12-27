@@ -4,10 +4,11 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::open::{Filled, Open, Stays};
+use crate::paint::View;
 use crate::paste::types_a_character;
-use crate::sheet::{Kind, Sheet};
+use crate::sheet::{Key, Kind, Sheet};
 use crate::typing::Editing;
-use crate::wrap::{cut, width_of};
+use crate::wrap::width_of;
 
 /// How many rows Page Up and Page Down go over.
 const ROWS_OF_A_PAGE: usize = 10;
@@ -16,6 +17,7 @@ pub const ESCAPE: &str = "esc";
 const BETWEEN: &str = "   ";
 pub const TAB: &str = "tab";
 pub const SEARCH: char = '/';
+pub const ALL_KEYS: char = '?';
 const SPACE: &str = "space";
 const NAMED: [(&str, KeyCode); 6] = [
     (ENTER, KeyCode::Enter),
@@ -72,7 +74,14 @@ pub fn handle(key: &KeyEvent, open: &mut Open) -> (Option<Filled>, Outcome) {
         };
         return (None, outcome);
     }
+    if is_in_all_keys(key, open) {
+        return (None, Outcome::Nothing);
+    }
     if is_searched(key, open) || is_edited(key, open) || is_dropped(key, open) {
+        return (None, Outcome::Nothing);
+    }
+    if key.code == KeyCode::Char(ALL_KEYS) {
+        open.all_keys = Some(View::default());
         return (None, Outcome::Nothing);
     }
     let is_hidden = open.cursor.id.is_some() && !open.cursor.is_in_sight;
@@ -94,6 +103,19 @@ pub fn handle(key: &KeyEvent, open: &mut Open) -> (Option<Filled>, Outcome) {
         None if key.code == KeyCode::Esc => (None, Outcome::Back),
         None => (moved(key.code, open), Outcome::Nothing),
     }
+}
+
+/// Whether the list of all keys is shown, where a key moves the list or closes it and does nothing else.
+fn is_in_all_keys(key: &KeyEvent, open: &mut Open) -> bool {
+    let Some(view) = &mut open.all_keys else {
+        return false;
+    };
+    if matches!(key.code, KeyCode::Esc | KeyCode::Char(ALL_KEYS)) {
+        open.all_keys = None;
+    } else if let Some(top) = stepped(key.code, view.top).filter(|_| !is_next_field(key.code)) {
+        view.top = top;
+    }
+    true
 }
 
 /// Whether `key` went into the search.
@@ -211,9 +233,8 @@ fn next_tab(sheet: &Sheet, is_next: bool) -> Option<Outcome> {
     })
 }
 
-/// Moves the cursor, or the page where no row is left that way or the cursor's own is out of sight. A field that is left
-/// hands over what the user gave it.
-fn moved(code: KeyCode, open: &mut Open) -> Option<Filled> {
+/// Where `code` leads from `place`, none for a key that does not move.
+fn stepped(code: KeyCode, place: usize) -> Option<usize> {
     let (is_down, steps) = match code {
         KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => (false, 1),
         KeyCode::Down | KeyCode::Char('j') | KeyCode::Enter | KeyCode::Tab => (true, 1),
@@ -223,17 +244,20 @@ fn moved(code: KeyCode, open: &mut Open) -> Option<Filled> {
         KeyCode::End => (true, usize::MAX),
         _ => return None,
     };
-    let from = |place: usize| {
-        if is_down {
-            place.saturating_add(steps)
-        } else {
-            place.saturating_sub(steps)
-        }
-    };
+    Some(if is_down {
+        place.saturating_add(steps)
+    } else {
+        place.saturating_sub(steps)
+    })
+}
+
+/// Moves the cursor, or the page where no row is left that way or the cursor's own is out of sight. A field that is left
+/// hands over what the user gave it.
+fn moved(code: KeyCode, open: &mut Open) -> Option<Filled> {
     let last = open.sheet.choices().count().saturating_sub(1);
-    let place = from(open.cursor.place).min(last);
+    let place = stepped(code, open.cursor.place)?.min(last);
     if !open.cursor.is_in_sight || place == open.cursor.place {
-        open.cursor.scroll_to(from(open.cursor.view.top));
+        open.cursor.scroll_to(stepped(code, open.cursor.view.top)?);
         return None;
     }
     let filled = open.hand_over().ok()?;
@@ -254,50 +278,125 @@ fn is_heard(name: &str, kind: Option<Kind>) -> bool {
     }
 }
 
-/// The keys that count now, as the last line shows them in `width` columns. The way out is never cut off.
-pub fn hints(open: &Open, is_first: bool, is_in_sight: bool, width: usize) -> String {
-    let is_typed = open.search.as_ref().is_some_and(|search| search.is_typed);
-    let keys = if is_typed {
-        format!("{ENTER} done")
-    } else {
-        keys_that_count(open, is_in_sight).join(BETWEEN)
-    };
-    let escape = format!("{ESCAPE} {}", way_out(open, is_first));
-    let room = width.saturating_sub(width_of(&escape) + BETWEEN.len());
-    if keys.is_empty() || room == 0 {
-        return escape;
-    }
-    cut(&keys, room) + BETWEEN + &escape
+/// A key as the user is told of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hint {
+    pub key: String,
+    pub does: String,
 }
 
-fn keys_that_count(open: &Open, is_in_sight: bool) -> Vec<String> {
-    let sheet = &open.sheet;
+fn hint(key: impl ToString, does: &str) -> Hint {
+    Hint {
+        key: key.to_string(),
+        does: does.to_owned(),
+    }
+}
+
+/// The keys that count now, whole ones as many as `width` columns have room for, and how to see the others. The way out
+/// is never left out for them.
+pub fn hints(open: &Open, is_first: bool, is_in_sight: bool, width: usize) -> String {
+    if open.all_keys.is_some() {
+        return shown(&hint(ESCAPE, "back"));
+    }
+    let escape = shown(&hint(ESCAPE, way_out(open, is_first)));
+    let is_typed = open.search.as_ref().is_some_and(|search| search.is_typed);
+    let keys = if is_typed {
+        vec![hint(ENTER, "done")]
+    } else {
+        [
+            keys_on_the_row(open, is_in_sight),
+            keys_on_the_page(open, is_in_sight),
+        ]
+        .concat()
+    };
+    let keys: Vec<String> = keys.iter().map(shown).collect();
+    let everything = joined(&keys, &[&escape]);
+    if width_of(&everything) <= width {
+        return everything;
+    }
+    let types = is_typed || open.field().is_some_and(|field| field.kind.is_typed());
+    let all = shown(&hint(ALL_KEYS, "all keys"));
+    let end = if types {
+        vec![escape.as_str()]
+    } else {
+        vec![all.as_str(), escape.as_str()]
+    };
+    (0..keys.len())
+        .rev()
+        .map(|count| joined(&keys[..count], &end))
+        .find(|line| width_of(line) <= width)
+        .unwrap_or(escape)
+}
+
+fn shown(hint: &Hint) -> String {
+    format!("{} {}", hint.key, hint.does)
+}
+
+fn joined(keys: &[String], end: &[&str]) -> String {
+    let keys = keys.iter().map(String::as_str);
+    keys.chain(end.iter().copied())
+        .collect::<Vec<_>>()
+        .join(BETWEEN)
+}
+
+/// Every key that counts now, under what it counts on.
+pub fn all_keys(open: &Open, is_first: bool) -> [(&'static str, Vec<Hint>); 3] {
+    let is_in_sight = open.cursor.is_in_sight;
+    [
+        ("On this row", keys_on_the_row(open, is_in_sight)),
+        ("On this page", keys_on_the_page(open, is_in_sight)),
+        ("On every page", keys_of_every_page(open, is_first)),
+    ]
+}
+
+/// The keys of `named` that are heard and do what they say.
+fn counting<'a>(named: impl Iterator<Item = &'a Key>, open: &Open, is_in_sight: bool) -> Vec<Hint> {
     let kind = open.field().map(|field| field.kind);
     let is_hidden = open.cursor.id.is_some() && !is_in_sight;
-    let change = kind
-        .filter(|kind| !kind.is_typed())
-        .map(|_| format!("{SPACE} change"));
-    let own = open
-        .keys()
+    named
         .filter(|key| key.name != ESCAPE && is_heard(&key.name, kind))
         .filter(|key| !(is_hidden && is_for_the_row(&key.name, open)))
-        .map(|key| format!("{} {}", key.name, key.label));
+        .map(|key| hint(&key.name, &key.label))
+        .collect()
+}
+
+fn keys_on_the_row(open: &Open, is_in_sight: bool) -> Vec<Hint> {
+    let change = open
+        .field()
+        .filter(|field| !field.kind.is_typed())
+        .map(|_| hint(SPACE, "change"));
+    let own = counting(open.keys_of_the_row().iter(), open, is_in_sight);
+    change.into_iter().chain(own).collect()
+}
+
+fn keys_on_the_page(open: &Open, is_in_sight: bool) -> Vec<Hint> {
+    let sheet = &open.sheet;
+    let own = counting(open.keys_of_the_page(), open, is_in_sight);
     let tab = next_tab(sheet, true).and_then(|_| {
         let shown = sheet.tabs.iter().position(|tab| tab.is_shown)?;
         let next = &sheet.tabs[(shown + 1) % sheet.tabs.len()];
-        Some(format!("{TAB} {}", next.label))
+        Some(hint(TAB, &next.label))
     });
-    let search = sheet
-        .search
-        .as_ref()
-        .filter(|_| !kind.is_some_and(Kind::is_typed))
-        .map(|what| format!("{SEARCH} {what}"));
-    change
+    let types = open.field().is_some_and(|field| field.kind.is_typed());
+    let search = sheet.search.as_ref().filter(|_| !types);
+    let search = search.map(|what| hint(SEARCH, what));
+    own.into_iter().chain(tab).chain(search).collect()
+}
+
+fn keys_of_every_page(open: &Open, is_first: bool) -> Vec<Hint> {
+    let is_free = |name: &&str| open.keys().all(|key| key.name != *name);
+    let moving: Vec<&str> = ["up", "down", "k", "j"]
         .into_iter()
-        .chain(own)
-        .chain(tab)
-        .chain(search)
-        .collect()
+        .filter(is_free)
+        .collect();
+    let next = open.field().map(|_| hint("enter, tab", "next field"));
+    let mut hints = vec![hint(moving.join(", "), "move")];
+    hints.extend(next);
+    hints.push(hint("page up, page down", "move further"));
+    hints.push(hint("home, end", "first and last"));
+    hints.push(hint(ESCAPE, way_out(open, is_first)));
+    hints.push(hint("ctrl+c", "leave all pages"));
+    hints
 }
 
 /// Whether the key does something with the row the cursor is on, and so only brings that row back when it is out of sight.

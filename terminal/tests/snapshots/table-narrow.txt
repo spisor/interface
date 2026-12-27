@@ -21,4 +21,4 @@
 │  the ladder is brought there.                  │
 │  The ladder is on its way.                     │
 └────────────────────────────────────────────────┘
- enter look at it   c stop   tab this …   esc back
+ enter look at it   c stop   ? all keys   esc back

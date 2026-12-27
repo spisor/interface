@@ -13,4 +13,4 @@
 │    14 baskets, one of them with an error that  │
 │    takes more than one line to be told whole   │
 └────────────────────────────────────────────────┘
- enter open   s start   ? help   esc leave
+ enter open   s start   h help   esc leave

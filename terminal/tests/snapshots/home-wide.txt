@@ -21,4 +21,4 @@
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- enter open   s start   ? help   esc leave
+ enter open   s start   h help   esc leave

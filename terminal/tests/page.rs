@@ -54,7 +54,7 @@ fn orchard() -> Sheet {
                 Role::Text,
             ),
         ],
-        keys: vec![key("enter", "open"), key("s", "start"), key("?", "help")],
+        keys: vec![key("enter", "open"), key("s", "start"), key("h", "help")],
         ..Sheet::default()
     }
 }
@@ -77,7 +77,7 @@ fn a_row_is_chosen_with_enter_or_a_key_of_the_page_s_and_what_only_tells_is_pass
         KeyCode::Char('s'),
         KeyCode::Char('S'),
         KeyCode::Up,
-        KeyCode::Char('?'),
+        KeyCode::Char('h'),
         KeyCode::Home,
         KeyCode::Enter,
         KeyCode::End,
@@ -90,7 +90,7 @@ fn a_row_is_chosen_with_enter_or_a_key_of_the_page_s_and_what_only_tells_is_pass
         [
             "harvest:enter",
             "harvest:s",
-            "trees:?",
+            "trees:h",
             "start:enter",
             "harvest:enter"
         ]

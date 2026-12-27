@@ -1,0 +1,24 @@
+┌ Orchard Yard ──────────────────────────────────┐
+│                                                │
+│  On this row                                   │
+│  enter                turn on                  │
+│  d                    shut                     │
+│  j                    jam                      │
+│                                                │
+│  On this page                                  │
+│  c                    look at all              │
+│  p                    paint the fence          │
+│  /                    search                   │
+│                                                │
+│  On every page                                 │
+│  up, down, k          move                     │
+│  page up, page down   move further             │
+│  home, end            first and last           │
+│  esc                  leave                    │
+│  ctrl+c               leave all pages          │
+│                                                │
+│                                                │
+│                                                │
+│                                                │
+└────────────────────────────────────────────────┘
+ esc back

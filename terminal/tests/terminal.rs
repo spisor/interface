@@ -397,6 +397,18 @@ unsafe extern "C" fn tell(orchard: *const Orchard, page: *const c_char) -> u32 {
             note(orchard.row_with_keys(Some("tap"), &[c"esc"]).to_string());
             return OK;
         }
+        "a-page-takes-the-key-for-all-keys" => {
+            note(
+                orchard
+                    .two_texts("key", ["key", "label"], ["?", "help"])
+                    .to_string(),
+            );
+            return OK;
+        }
+        "a-row-takes-the-key-for-all-keys" => {
+            note(orchard.row_with_keys(Some("tap"), &[c"?"]).to_string());
+            return OK;
+        }
         "a-row-takes-the-key-of-the-tabs" => {
             let row = orchard.row_with_keys(Some("tap"), &[c"tab"]);
             note(format!("{row} {}", orchard.tab("all", 1)));
@@ -1486,6 +1498,8 @@ fn a_page_that_says_something_wrong_ends_the_walk_with_why() {
             "a-row-takes-the-way-out",
             "a row takes esc, the way out of the page",
         ),
+        ("a-page-takes-the-key-for-all-keys", "? shows all keys"),
+        ("a-row-takes-the-key-for-all-keys", "? shows all keys"),
         ("a-row-takes-the-key-of-the-tabs", TABS_HAVE_THE_KEY),
         ("a-row-beside-tabs-takes-that-key", TABS_HAVE_THE_KEY),
         ("a-page-takes-the-key-of-the-tabs", TABS_HAVE_THE_KEY),
