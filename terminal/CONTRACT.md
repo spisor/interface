@@ -207,11 +207,13 @@ and opposite actions get different keys: not `d` for "turn on" and "turn off".
 A key of the page counts with no row in sight too, and on fields, but for those a field keeps: Enter, Tab and Space on each, and
 where it is typed in every character, `delete` and `backspace`.
 
-The last line shows the keys that count at that moment. While a search is typed those are only the two that end it. **Where not
-all have room it shows whole ones in the order given, then `? all keys` and the way out**, so a program names the keys used most
-first and need not know how wide the window is. `?` shows every key that counts, those of the row, of the page and of every page
-apart, and Esc or `?` goes back to the page as it was. The program hears nothing of it. It is the library's on every page and
-refused as a key, however wide the window is; where the user types it is a character like any other.
+The last line shows the keys that count at that moment. While a search is typed those are only the two that end it. **Where
+not all have room it shows whole ones in the order given, then `? all keys` and the way out**, so a program names the keys
+used most first and need not know how wide the window is. `?` shows every key that counts, those of the row, of the page and
+of every page apart, and Esc or `?` goes back to the page as it was. The program hears nothing of it. Meanwhile the list
+stands in place of the whole page, so a `status` told then is seen only once the user is back, and a paste goes nowhere. `?`
+is the library's on every page and refused as a key, however wide the window is; where the user types it is a character like
+any other.
 
 Enter on a row is always told to the program. Esc leaves the page, unless the page takes it: the last line then ends with the
 label the page gave it. Ctrl+C always ends `run`. Up, Down, Page Up, Page Down, Home, End, `j` and `k` move the cursor, unless
