@@ -652,6 +652,11 @@ fn another_program() {
     println!("the other program");
     if mode.starts_with("says-why") {
         println!("could not sign in: no such door");
+        if mode.contains("above-its-own-text") {
+            (1..=14).for_each(|line| println!("step {line} of 14"));
+            print!("\u{1b}[14A");
+            std::io::Write::flush(&mut std::io::stdout()).unwrap();
+        }
         std::process::exit(0);
     }
     #[cfg(unix)]
@@ -1079,6 +1084,25 @@ fn words_wider_than_the_window_are_taken_away_whole() {
     assert!(!screen.contains("Press a key"), "{screen}");
     assert!(screen.contains("no such door"), "{screen}");
     assert_goes_on_below(&pseudo);
+}
+
+#[test]
+fn what_the_other_program_left_beneath_its_cursor_stays() {
+    let mode = "hands-over-to-one-that-says-why-above-its-own-text-and-waits-with-many-words";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    pseudo.wait_for("please");
+    std::thread::sleep(Duration::from_millis(500));
+    pseudo.press(&["x"]);
+    pseudo.wait_for("told 2 times");
+    pseudo.press(&["\u{1b}"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+    let screen = pseudo.screen();
+    assert!(screen.contains("step 14 of 14"), "{screen}");
+    assert!(!screen.contains("Press a key"), "{screen}");
+    assert!(!screen.contains("key to see"), "{screen}");
 }
 
 #[test]

@@ -202,14 +202,18 @@ pub fn is_handed_over() -> bool {
     handed_over().is_some()
 }
 
+fn columns_of(size: std::io::Result<(u16, u16)>) -> usize {
+    let known = size.ok().filter(|(columns, _)| *columns > 0);
+    known.map_or(80, |(columns, _)| usize::from(columns))
+}
+
 /// Says `words` beneath what stands on the terminal and waits until the user pressed a key or `is_ending`. The words are
 /// taken away again, since they are no part of what the other program said.
 pub fn await_key(words: &str, is_ending: &dyn Fn() -> bool) {
     if enable_raw_mode().is_err() {
         return;
     }
-    let columns = terminal::size().map_or(80, |(columns, _)| usize::from(columns));
-    let lines = wrapped(words, columns.saturating_sub(1));
+    let lines = wrapped(words, columns_of(terminal::size()) - 1);
     let _ = execute!(stdout(), Print("\r\n"), Print(lines.join("\r\n")));
     drop_the_rest(&mut next_event);
     while !is_ending() {
@@ -219,12 +223,11 @@ pub fn await_key(words: &str, is_ending: &dyn Fn() -> bool) {
             Err(_) => break,
         }
     }
-    let above = u16::try_from(lines.len().saturating_sub(1)).unwrap_or(u16::MAX);
-    let _ = execute!(stdout(), Print("\r"));
-    if above > 0 {
-        let _ = execute!(stdout(), MoveUp(above));
+    // The other program may have left its cursor above words of its own, so only these lines are cleared.
+    let _ = execute!(stdout(), Print("\r"), Clear(ClearType::CurrentLine));
+    for _ in 1..lines.len() {
+        let _ = execute!(stdout(), MoveUp(1), Clear(ClearType::CurrentLine));
     }
-    let _ = execute!(stdout(), Clear(ClearType::FromCursorDown));
 }
 
 /// Takes the terminal again after another program had it, however that one left it, once `before_it` was done where its
@@ -385,5 +388,17 @@ mod modes {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::columns_of;
+
+    #[test]
+    fn a_terminal_that_does_not_know_its_width_is_taken_for_one_of_80_columns() {
+        assert_eq!(columns_of(Ok((120, 30))), 120);
+        assert_eq!(columns_of(Ok((0, 0))), 80);
+        assert_eq!(columns_of(Err(std::io::ErrorKind::Other.into())), 80);
     }
 }
