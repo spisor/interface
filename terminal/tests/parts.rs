@@ -758,8 +758,98 @@ fn a_long_list_of_keys_is_gone_through() {
     );
     let end = program.after(low, &[KeyCode::Char('?'), KeyCode::End]);
     assert!(end.contains("ctrl+c") && !end.contains("turn on"), "{end}");
+    for list in [&first, &end] {
+        let last = list.lines().last();
+        assert_eq!(last, Some(" up, down move   esc back"));
+    }
     let up = program.after(low, &[KeyCode::Char('?'), KeyCode::End, KeyCode::PageUp]);
     assert!(!up.contains("ctrl+c"), "{up}");
+}
+
+/// The words of the list of all keys once `keys` were pressed on the page.
+fn listed(sheet: Sheet, keys: &[KeyCode]) -> String {
+    let keys = [keys, &[KeyCode::Char('?')]].concat();
+    let shown = orchard(sheet).after(WIDE, &keys);
+    let words = shown.split_whitespace().filter(|word| *word != "\u{2502}");
+    words.collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_list_has_the_keys_nobody_named_too() {
+    let wall = || Sheet {
+        parts: vec![row("wall", "wall", &[], "")],
+        tabs: vec![
+            tab("here", "here", true),
+            tab("there", "there", false),
+            tab("all", "everything", false),
+        ],
+        ..Sheet::default()
+    };
+    let list = listed(wall(), &[]);
+    for part in [
+        "On this row enter choose On this page",
+        "tab there",
+        "shift+tab everything",
+    ] {
+        assert!(list.contains(part), "{part} is not in {list}");
+    }
+    let mut named = wall();
+    named.keys.push(key("enter", "look"));
+    let list = listed(named, &[]);
+    assert!(
+        list.contains("enter look") && !list.contains("choose"),
+        "{list}"
+    );
+    let switch = Sheet {
+        parts: vec![Part::Field(field("water", "Water", Kind::Switch, "off"))],
+        ..Sheet::default()
+    };
+    let list = listed(switch, &[]);
+    for part in [
+        "space change",
+        "left, right the one before or after",
+        "enter, tab next field",
+        "shift+tab field before",
+    ] {
+        assert!(list.contains(part), "{part} is not in {list}");
+    }
+    assert!(!list.contains("choose"), "{list}");
+}
+
+#[test]
+fn tab_is_for_the_fields_where_the_cursor_is_on_one() {
+    let sheet = Sheet {
+        parts: vec![Part::Field(field("water", "Water", Kind::Switch, "off"))],
+        tabs: vec![tab("here", "here", true), tab("there", "there", false)],
+        ..Sheet::default()
+    };
+    let program = orchard(sheet.clone());
+    assert_eq!(last_line(&program, &[]), " space change   esc leave");
+    assert!(!listed(sheet, &[]).contains("tab there"));
+}
+
+#[test]
+fn a_page_the_program_left_with_its_list_open_is_seen_again_without_it() {
+    let told = RefCell::new(0);
+    let program = Told::new([yard()])
+        .with("trees", [trees()])
+        .then(move |heard, asked| {
+            if heard != "tell " {
+                return;
+            }
+            *told.borrow_mut() += 1;
+            match *told.borrow() {
+                1 | 2 => asked.change(),
+                3 => asked.send(Move::Go("trees".to_owned())),
+                _ => {}
+            }
+        });
+    let back = program.after(WIDE, &[KeyCode::Char('?'), KeyCode::Up, KeyCode::Esc]);
+    assert_eq!(*program.left.borrow(), ["trees", ""], "{back}");
+    assert!(
+        back.contains("wall") && !back.contains("On this row"),
+        "{back}"
+    );
 }
 
 #[test]

@@ -411,7 +411,7 @@ pub fn draw(frame: &mut Frame, painter: &Painter, path: &str, is_first: bool, op
     let around = Around {
         title: path,
         beside: &open.sheet.beside,
-        keys: &|seen| hints(open, is_first, seen.is_selected_in_sight, room),
+        keys: &|seen| hints(open, is_first, seen, room),
     };
     if let Some(view) = open.all_keys {
         let seen = framed(frame, painter, &around, |width, _| Content {

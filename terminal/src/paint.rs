@@ -104,6 +104,8 @@ impl View {
 pub struct Seen {
     pub top: usize,
     pub is_selected_in_sight: bool,
+    /// Not all lines have room.
+    pub is_longer: bool,
 }
 
 /// Lines with the first one of the row the cursor is on, none where there is no row to choose.
@@ -278,6 +280,7 @@ fn draw_lines(frame: &mut Frame, painter: &Painter, content: Lines, area: Rect) 
     let selected = content
         .selected
         .map(|line| (line, content.selected_to.unwrap_or(line)));
+    let is_longer = content.lines.len() > height;
     let first = content.view.first(selected, content.lines.len(), height);
     let shown: Vec<Line<'static>> = content.lines.into_iter().skip(first).collect();
     frame.render_widget(Paragraph::new(shown), area);
@@ -297,5 +300,6 @@ fn draw_lines(frame: &mut Frame, painter: &Painter, content: Lines, area: Rect) 
     Seen {
         top: first,
         is_selected_in_sight: selected.is_some(),
+        is_longer,
     }
 }

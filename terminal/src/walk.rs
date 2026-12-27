@@ -160,6 +160,7 @@ impl Walk<'_> {
 
     fn go(&mut self, name: String) -> Result<(), Refused> {
         self.seen().is_the_users();
+        self.seen().all_keys = None;
         if let Some(place) = self.open.iter().position(|open| open.name == name) {
             while self.open.len() > place + 1 {
                 self.leave()?;

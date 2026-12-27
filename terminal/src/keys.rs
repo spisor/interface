@@ -4,7 +4,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use crate::open::{Filled, Open, Stays};
-use crate::paint::View;
+use crate::paint::{Seen, View};
 use crate::paste::types_a_character;
 use crate::sheet::{Key, Kind, Sheet};
 use crate::typing::Editing;
@@ -16,6 +16,7 @@ pub const ENTER: &str = "enter";
 pub const ESCAPE: &str = "esc";
 const BETWEEN: &str = "   ";
 pub const TAB: &str = "tab";
+const BACK_TAB: &str = "shift+tab";
 pub const SEARCH: char = '/';
 pub const ALL_KEYS: char = '?';
 const SPACE: &str = "space";
@@ -219,14 +220,15 @@ fn outcome_of(key: &KeyEvent, open: &Open) -> Option<Outcome> {
     }
 }
 
-fn next_tab(sheet: &Sheet, is_next: bool) -> Option<Outcome> {
+fn place_of_the_next_tab(sheet: &Sheet, is_next: bool) -> Option<usize> {
     let count = sheet.tabs.len();
     let shown = sheet.tabs.iter().position(|tab| tab.is_shown)?;
-    let place = if is_next {
-        shown + 1
-    } else {
-        shown + count - 1
-    } % count;
+    let steps = if is_next { 1 } else { count - 1 };
+    Some((shown + steps) % count)
+}
+
+fn next_tab(sheet: &Sheet, is_next: bool) -> Option<Outcome> {
+    let place = place_of_the_next_tab(sheet, is_next)?;
     Some(Outcome::Chosen {
         row: sheet.tabs[place].id.clone(),
         key: TAB.to_owned(),
@@ -294,10 +296,11 @@ fn hint(key: impl ToString, does: &str) -> Hint {
 
 /// The keys that count now, whole ones as many as `width` columns have room for, and how to see the others. The way out
 /// is never left out for them.
-pub fn hints(open: &Open, is_first: bool, is_in_sight: bool, width: usize) -> String {
+pub fn hints(open: &Open, is_first: bool, seen: Seen, width: usize) -> String {
     if open.all_keys.is_some() {
-        return shown(&hint(ESCAPE, "back"));
+        return hints_of_the_list(seen.is_longer, width);
     }
+    let is_in_sight = seen.is_selected_in_sight;
     let escape = shown(&hint(ESCAPE, way_out(open, is_first)));
     let is_typed = open.search.as_ref().is_some_and(|search| search.is_typed);
     let keys = if is_typed {
@@ -328,6 +331,16 @@ pub fn hints(open: &Open, is_first: bool, is_in_sight: bool, width: usize) -> St
         .unwrap_or(escape)
 }
 
+fn hints_of_the_list(is_longer: bool, width: usize) -> String {
+    let back = shown(&hint(ESCAPE, "back"));
+    let moves = joined(&[shown(&hint("up, down", "move"))], &[&back]);
+    if is_longer && width_of(&moves) <= width {
+        moves
+    } else {
+        back
+    }
+}
+
 fn shown(hint: &Hint) -> String {
     format!("{} {}", hint.key, hint.does)
 }
@@ -342,9 +355,15 @@ fn joined(keys: &[String], end: &[&str]) -> String {
 /// Every key that counts now, under what it counts on.
 pub fn all_keys(open: &Open, is_first: bool) -> [(&'static str, Vec<Hint>); 3] {
     let is_in_sight = open.cursor.is_in_sight;
+    let on_the_row = [
+        keys_on_the_row(open, is_in_sight),
+        unnamed_on_the_row(open, is_in_sight),
+    ];
+    let mut on_the_page = keys_on_the_page(open, is_in_sight);
+    on_the_page.extend(tab_hint(open, false));
     [
-        ("On this row", keys_on_the_row(open, is_in_sight)),
-        ("On this page", keys_on_the_page(open, is_in_sight)),
+        ("On this row", on_the_row.concat()),
+        ("On this page", on_the_page),
         ("On every page", keys_of_every_page(open, is_first)),
     ]
 }
@@ -372,15 +391,31 @@ fn keys_on_the_row(open: &Open, is_in_sight: bool) -> Vec<Hint> {
 fn keys_on_the_page(open: &Open, is_in_sight: bool) -> Vec<Hint> {
     let sheet = &open.sheet;
     let own = counting(open.keys_of_the_page(), open, is_in_sight);
-    let tab = next_tab(sheet, true).and_then(|_| {
-        let shown = sheet.tabs.iter().position(|tab| tab.is_shown)?;
-        let next = &sheet.tabs[(shown + 1) % sheet.tabs.len()];
-        Some(hint(TAB, &next.label))
-    });
+    let tab = tab_hint(open, true);
     let types = open.field().is_some_and(|field| field.kind.is_typed());
     let search = sheet.search.as_ref().filter(|_| !types);
     let search = search.map(|what| hint(SEARCH, what));
     own.into_iter().chain(tab).chain(search).collect()
+}
+
+/// What Tab, or Shift+Tab, shows next, none where it goes through the fields.
+fn tab_hint(open: &Open, is_next: bool) -> Option<Hint> {
+    if open.field().is_some() {
+        return None;
+    }
+    let place = place_of_the_next_tab(&open.sheet, is_next)?;
+    let key = if is_next { TAB } else { BACK_TAB };
+    Some(hint(key, &open.sheet.tabs[place].label))
+}
+
+/// What the row takes though nobody named it, which the last line has no room for.
+fn unnamed_on_the_row(open: &Open, is_in_sight: bool) -> Vec<Hint> {
+    let is_named = open.keys().any(|key| key.name == ENTER);
+    let choose = open.row().filter(|_| is_in_sight && !is_named);
+    let choose = choose.map(|_| hint(ENTER, "choose"));
+    let turn = open.field().filter(|field| !field.kind.is_typed());
+    let turn = turn.map(|_| hint("left, right", "the one before or after"));
+    choose.into_iter().chain(turn).collect()
 }
 
 fn keys_of_every_page(open: &Open, is_first: bool) -> Vec<Hint> {
@@ -389,9 +424,11 @@ fn keys_of_every_page(open: &Open, is_first: bool) -> Vec<Hint> {
         .into_iter()
         .filter(is_free)
         .collect();
-    let next = open.field().map(|_| hint("enter, tab", "next field"));
     let mut hints = vec![hint(moving.join(", "), "move")];
-    hints.extend(next);
+    if open.field().is_some() {
+        hints.push(hint("enter, tab", "next field"));
+        hints.push(hint(BACK_TAB, "field before"));
+    }
     hints.push(hint("page up, page down", "move further"));
     hints.push(hint("home, end", "first and last"));
     hints.push(hint(ESCAPE, way_out(open, is_first)));
