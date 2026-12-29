@@ -43,7 +43,7 @@ struct Reading {
     input: File,
     records: Records,
     last_came: Instant,
-    /// Since when keys may be the rest of a paste whose end was lost.
+    /// Since when keys may be the rest of a paste whose end was lost, or that began before the console marked any.
     unsure_since: Option<Instant>,
     /// Whether the console marks its pastes as soon as it says that it can.
     is_to_mark: bool,
@@ -201,6 +201,7 @@ impl Reading {
         if is_late {
             while self.take(Duration::ZERO)? {}
             self.records.mark_from_now_on();
+            self.note_whether_it_is_unsure();
         } else {
             self.records.are_pastes_marked = true;
         }

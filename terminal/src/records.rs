@@ -396,13 +396,14 @@ impl Records {
         }
     }
 
-    /// The console marks its pastes from now on. It marked none of what is read already.
+    /// The console marks its pastes from now on. It marked none of what is read already, and what
+    /// comes next may be the rest of it.
     pub fn mark_from_now_on(&mut self) {
         let is_key = |came: &Came| matches!(came.event, Event::Key(_));
         let (keys, others) = self.came.drain(..).partition(is_key);
         self.came = others;
         self.unsure = Some(keys.into());
-        self.trust_the_keys_again();
+        self.hand_over_what_came_at_once();
         self.are_pastes_marked = true;
     }
 
@@ -941,8 +942,9 @@ mod tests {
         );
     }
 
+    /// A paste may still stream in when the console says that it marks them, and its rest has no mark before it.
     #[test]
-    fn what_came_before_the_console_marks_is_told_by_its_pace() {
+    fn what_comes_around_the_first_mark_is_told_by_its_pace() {
         let mut records = Records::new(|_| None);
         let by_number = Record {
             key: ALT_KEY,
@@ -962,7 +964,12 @@ mod tests {
         assert_eq!(told(&mut records), [Event::Paste("\n\u{e9}".to_owned())]);
         records.take(&enter);
         records.take(&enter);
-        assert_eq!(told(&mut records), [KeyCode::Enter; 2].map(plain));
+        assert!(told(&mut records).is_empty());
+        records.hand_over_what_came_at_once();
+        assert_eq!(told(&mut records), [Event::Paste("\n\n".to_owned())]);
+        records.take(&enter);
+        records.hand_over_what_came_at_once();
+        assert_eq!(told(&mut records), [plain(KeyCode::Enter)]);
     }
 
     #[test]

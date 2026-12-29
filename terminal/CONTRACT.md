@@ -253,12 +253,13 @@ what the system told the program already, so repeated hangups count as one.
   they send it SIGCONT from another window. Start the program itself, or let the script end in `exec`.
 - A Windows console is asked whether it marks a paste, and counts as one that does not until it says yes. Nothing tells a
   paste from typed keys on one that does not: there, keys read within 20 milliseconds of each other are taken for a paste,
-  so keys typed while a page is busy can be lost.
+  so keys typed while a page is busy can be lost. A paste during which the console first says yes arrives as two.
 - A pseudo console of Windows reads its input 4096 bytes at a time and spoils a mark that two reads cut. Where the end
   of a paste is spoiled, the paste is over once nothing came for 2 seconds, or with Ctrl+C or Esc pressed after a pause of
   300 milliseconds; any other key typed before that goes into it. For 7 seconds from then on, keys that come within 20
   milliseconds of each other count as its rest, and so does a key right before a late mark. A paste that pauses longer is
-  told no more. **Where the beginning is spoiled, nothing tells the paste, and its text acts as keys.**
+  told no more. An arrow among characters that came at once in those 7 seconds is told after them. **Where the
+  beginning is spoiled, nothing tells the paste, and its text acts as keys.**
 - Keys typed ahead on Windows go to the program the terminal is handed to. A paste nobody read yet is dropped, but on a console
   that marks none it goes there as keys.
 - A program that is killed outright on Windows leaves the console telling keys as text (`ESC [ ? 9001 h` and the input's own
