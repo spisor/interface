@@ -3,7 +3,6 @@
 use std::fs::File;
 use std::io::{self, stdout};
 use std::os::windows::io::AsRawHandle;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -22,15 +21,17 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-use crate::records::{Answered, Record, Records};
+use crate::paste::pause_within;
+use crate::records::{Known, Record, Records};
 
-/// How long a console may take to say what it can do. One that knows neither says nothing, and is waited for in vain.
+/// How long a console is waited for that is asked for the first time what it can do.
 const LONGEST_ANSWER: Duration = Duration::from_millis(500);
-/// How long nothing may come before a paste counts as over whose end the console spoiled. The rest of one that only comes
-/// slowly is no longer known for a paste.
+/// How long nothing may come before a paste counts as over whose end the console spoiled.
 const END_IS_LOST: Duration = Duration::from_secs(2);
-/// How long nothing may come before the keys behind such a paste are typed ones for sure.
-const REST_IS_OVER: Duration = Duration::from_secs(7);
+/// How long nothing came before a key that a hand presses and no paste brings.
+const PAUSE_OF_A_HAND: Duration = Duration::from_millis(300);
+/// How long after such a paste keys may be the rest of it.
+const REST_MAY_COME: Duration = Duration::from_secs(7);
 /// Asks for marks around a paste and for whole records.
 const QUESTIONS: &str = "\u{1b}[?2004$p\u{1b}[?9001$p";
 const RECORDS_AT_ONCE: usize = 128;
@@ -42,10 +43,13 @@ struct Reading {
     input: File,
     records: Records,
     last_came: Instant,
+    /// Since when keys may be the rest of a paste whose end was lost.
+    unsure_since: Option<Instant>,
+    /// Whether the console marks its pastes as soon as it says that it can.
+    is_to_mark: bool,
 }
 
-/// Whether the event handed over last may be the rest of a paste whose end was lost.
-static MAY_BE_PASTED: AtomicBool = AtomicBool::new(false);
+static KNOWN: Mutex<Known> = Mutex::new(Known::Nothing);
 
 static READING: Mutex<Option<Reading>> = Mutex::new(None);
 
@@ -79,6 +83,8 @@ impl Reading {
             input: open_input()?,
             records: Records::new(written_on),
             last_came: Instant::now(),
+            unsure_since: None,
+            is_to_mark: false,
         })
     }
 
@@ -121,7 +127,7 @@ impl Reading {
             KEY_EVENT => {
                 // SAFETY: its type says which of them it is.
                 let key = unsafe { record.Event.KeyEvent };
-                self.last_came = Instant::now();
+                self.look_at_the_time();
                 self.records.take(&Record {
                     is_down: key.bKeyDown != 0,
                     key: key.wVirtualKeyCode,
@@ -131,29 +137,54 @@ impl Reading {
                     state: key.dwControlKeyState,
                     repeats: key.wRepeatCount,
                 });
+                self.note_whether_it_is_unsure();
             }
             WINDOW_BUFFER_SIZE_EVENT => {
                 // SAFETY: as above.
                 let size = unsafe { record.Event.WindowBufferSizeEvent.dwSize };
                 let [columns, lines] = [size.X, size.Y].map(|one| one.try_into().unwrap_or(0));
-                self.records.push(Event::Resize(columns, lines), None);
+                self.records.push(Event::Resize(columns, lines), Vec::new());
             }
             _ => {}
         }
     }
 
-    /// Asks the console whether it can tell a paste, and keeps what the user types meanwhile.
-    fn ask(&mut self) -> io::Result<Answered> {
+    /// Asks the console whether it can tell a paste, and keeps what the user types meanwhile. One that said nothing once is
+    /// asked again and not waited for.
+    fn ask(&mut self) -> io::Result<()> {
+        let known = *held(&KNOWN);
+        if known.is_settled() {
+            return Ok(());
+        }
         execute!(stdout(), Print(QUESTIONS))?;
         let began = Instant::now();
-        while !self.records.answered.is_whole() && began.elapsed() < LONGEST_ANSWER {
+        while known == Known::Nothing
+            && !self.records.answered.is_whole()
+            && began.elapsed() < LONGEST_ANSWER
+        {
             self.take(LONGEST_ANSWER.saturating_sub(began.elapsed()))?;
         }
-        Ok(self.records.answered)
+        Ok(())
+    }
+
+    /// Has the console mark its pastes once it is known to be able to, which it may say late.
+    fn hear_the_answer(&mut self, is_late: bool) -> io::Result<()> {
+        if !self.is_to_mark || self.records.are_pastes_marked {
+            return Ok(());
+        }
+        let known = {
+            let mut known = held(&KNOWN);
+            *known = known.after(&self.records.answered);
+            *known
+        };
+        if known == Known::CanTellAPaste {
+            self.mark_pastes(is_late)?;
+        }
+        Ok(())
     }
 
     /// Has the console mark its pastes from now on, and write every key as its whole record.
-    fn mark_pastes(&mut self) -> io::Result<()> {
+    fn mark_pastes(&mut self, is_late: bool) -> io::Result<()> {
         let mut mode = 0;
         // SAFETY: the handle is open, and the mode is written into the local.
         if unsafe { GetConsoleMode(self.handle(), &raw mut mode) } == 0 {
@@ -167,28 +198,65 @@ impl Reading {
             stop_marking();
             return Err(refused);
         }
-        self.records.are_pastes_marked = true;
+        if is_late {
+            while self.take(Duration::ZERO)? {}
+            self.records.mark_from_now_on();
+        } else {
+            self.records.are_pastes_marked = true;
+        }
         Ok(())
+    }
+
+    /// What the time says of the key that comes now.
+    fn look_at_the_time(&mut self) {
+        if self.last_came.elapsed() >= PAUSE_OF_A_HAND {
+            self.records.is_after_a_pause = true;
+        }
+        self.last_came = Instant::now();
+        if self
+            .unsure_since
+            .is_some_and(|since| since.elapsed() >= REST_MAY_COME)
+        {
+            self.records.trust_the_keys_again();
+        }
+    }
+
+    fn note_whether_it_is_unsure(&mut self) {
+        self.unsure_since = self
+            .records
+            .is_unsure()
+            .then(|| self.unsure_since.unwrap_or_else(Instant::now));
+    }
+
+    /// After how long a silence something is over, none when nothing is begun.
+    fn longest_silence(&self) -> Option<Duration> {
+        let within = self.records.held_back().map(pause_within);
+        within.or_else(|| self.records.is_half_told().then_some(END_IS_LOST))
     }
 
     /// Looks at how long nothing came, once nothing waits to be read.
     fn hear_the_silence(&mut self) {
         let silence = self.last_came.elapsed();
-        if self.records.is_half_told() && silence >= END_IS_LOST {
+        if self
+            .longest_silence()
+            .is_none_or(|longest| silence < longest)
+        {
+            return;
+        }
+        if self.records.held_back().is_some() {
+            self.records.hand_over_what_came_at_once();
+        } else {
             self.records.end_what_was_begun();
         }
-        if silence >= REST_IS_OVER {
-            self.records.trust_the_keys_again();
-        }
+        self.note_whether_it_is_unsure();
     }
 
-    /// How long to wait at most, as something begun may have lost its end.
+    /// How long to wait at most, as something begun may be over before.
     fn patience(&self, left: Duration) -> Duration {
-        if self.records.is_half_told() {
-            left.min(END_IS_LOST.saturating_sub(self.last_came.elapsed()))
-        } else {
-            left
-        }
+        let longest = self.longest_silence();
+        longest.map_or(left, |longest| {
+            left.min(longest.saturating_sub(self.last_came.elapsed()))
+        })
     }
 
     /// Puts keys back into the input for whoever reads next.
@@ -223,20 +291,15 @@ fn input_record(key: &Record) -> INPUT_RECORD {
 /// read as it is.
 pub fn begin() -> io::Result<()> {
     let mut reading = Reading::begin()?;
-    if reading.ask()?.can_tell_a_paste() {
-        reading.mark_pastes()?;
-    }
+    reading.is_to_mark = true;
+    reading.ask()?;
+    reading.hear_the_answer(false)?;
     *held(&READING) = Some(reading);
     Ok(())
 }
 
 pub fn are_pastes_marked() -> bool {
     held(&MODE_BEFORE).is_some()
-}
-
-/// Whether the event handed over last may be pasted without a mark.
-pub fn may_be_pasted() -> bool {
-    !are_pastes_marked() || MAY_BE_PASTED.load(Ordering::Acquire)
 }
 
 /// Has the console tell its keys as before; whether it had been asked for more.
@@ -288,11 +351,11 @@ pub fn next_event(wait: Duration) -> io::Result<Option<Event>> {
     let mut began = Instant::now();
     loop {
         if let Some(came) = reading.records.came.pop_front() {
-            MAY_BE_PASTED.store(came.may_be_pasted, Ordering::Release);
             return Ok(Some(came.event));
         }
         let left = wait.saturating_sub(began.elapsed());
         if reading.take(reading.patience(left))? {
+            reading.hear_the_answer(true)?;
             if reading.records.is_in_a_paste() {
                 began = Instant::now();
             }

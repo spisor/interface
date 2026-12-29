@@ -251,14 +251,16 @@ what the system told the program already, so repeated hangups count as one.
 - Ctrl+Z in another program is seen where that is one the program started itself. A program behind a script, which stops itself
   alone and not the script with it, is not seen: the system tells it to the script only. The user then has no prompt until
   they send it SIGCONT from another window. Start the program itself, or let the script end in `exec`.
-- A Windows console is asked whether it marks a paste. Nothing tells a paste from typed keys on one that does not: there, keys
-  read within 20 milliseconds of each other are taken for a paste, so keys typed while a page is busy can be lost.
-- A pseudo console of Windows reads its input 4096 bytes at a time and spoils a mark that crosses that border. Where the end of
-  a paste is spoiled, the paste counts as over once nothing came for 2 seconds, and what is typed before that goes into it,
-  Ctrl+C too. Keys behind it are then told from a paste by their pace, as above, until the next mark or 7 seconds of silence.
-  **Where the beginning is spoiled, nothing tells the paste, and its text acts as keys.** So does the rest of a paste that
-  paused for longer than those 7 seconds.
-- On Windows a paste nobody read yet when the terminal is handed over is dropped. Keys typed ahead go to the other program.
+- A Windows console is asked whether it marks a paste, and counts as one that does not until it says yes. Nothing tells a
+  paste from typed keys on one that does not: there, keys read within 20 milliseconds of each other are taken for a paste,
+  so keys typed while a page is busy can be lost.
+- A pseudo console of Windows reads its input 4096 bytes at a time and spoils a mark that two reads cut. Where the end
+  of a paste is spoiled, the paste is over once nothing came for 2 seconds, or with Ctrl+C or Esc pressed after a pause of
+  300 milliseconds; any other key typed before that goes into it. For 7 seconds from then on, keys that come within 20
+  milliseconds of each other count as its rest, and so does a key right before a late mark. A paste that pauses longer is
+  told no more. **Where the beginning is spoiled, nothing tells the paste, and its text acts as keys.**
+- Keys typed ahead on Windows go to the program the terminal is handed to. A paste nobody read yet is dropped, but on a console
+  that marks none it goes there as keys.
 - A program that is killed outright on Windows leaves the console telling keys as text (`ESC [ ? 9001 h` and the input's own
   mode), so what is typed next in that window may be unreadable. A new window ends it.
 - A window closed in the very moment a key is read may leave the program running without a window, on one processor:

@@ -1505,6 +1505,68 @@ fn a_paste_whose_end_the_console_spoiled_swallows_no_later_key() {
     }
 }
 
+/// A page behind a paste whose end the console spoiled.
+#[cfg(windows)]
+fn behind_a_spoiled_end() -> Pseudo {
+    let pseudo = Pseudo::start(PROGRAM, "home", 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&[&format!("\u{1b}[200~{}\u{1b}[201~", "a".repeat(4085))]);
+    pseudo
+}
+
+#[cfg(windows)]
+#[test]
+fn the_rest_of_a_paste_that_paused_belongs_to_it_up_to_its_mark() {
+    for rest in ["\r", "\rs\ref\r"] {
+        let mut pseudo = Pseudo::start(PROGRAM, "home", 80, &[]);
+        pseudo.wait_for("Trees");
+        pseudo.press(&["\u{1b}[200~ab"]);
+        std::thread::sleep(Duration::from_millis(2600));
+        pseudo.press(&[&format!("{rest}\u{1b}[201~"), "\r", "s"]);
+        let (_, report) = pseudo.ended();
+        assert_eq!(
+            chosen_of(&report),
+            ["chosen home start enter", "chosen home start s"],
+            "{rest:?}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn the_way_out_is_open_behind_a_paste_whose_end_was_spoiled() {
+    let mut pseudo = behind_a_spoiled_end();
+    let has_left = |pseudo: &Pseudo| pseudo.report().iter().any(|line| line.starts_with("run"));
+    let pressed = (0..5).take_while(|_| {
+        std::thread::sleep(Duration::from_millis(850));
+        let is_open = !has_left(&pseudo);
+        if is_open {
+            pseudo.press(&["\u{1b}"]);
+        }
+        is_open
+    });
+    assert!(pressed.count() < 5, "{:?}", pseudo.report());
+    let (_, report) = pseudo.ended();
+    assert_eq!(chosen_of(&report), [""; 0]);
+}
+
+#[cfg(windows)]
+#[test]
+fn whoever_types_on_behind_a_spoiled_end_is_believed_again() {
+    let mut pseudo = behind_a_spoiled_end();
+    std::thread::sleep(Duration::from_millis(2500));
+    for _ in 0..3 {
+        pseudo.press(&["jk"]);
+        std::thread::sleep(Duration::from_millis(2850));
+    }
+    pseudo.press(&["\rs"]);
+    let (_, report) = pseudo.ended();
+    assert_eq!(
+        chosen_of(&report),
+        ["chosen home start enter", "chosen home start s"]
+    );
+}
+
 #[test]
 fn a_paste_stays_one_after_a_program_that_left_answers_of_the_terminal_unread() {
     let mode = "hands-over-to-one-that-asks-the-terminal-and-reads-no-answer";
@@ -1524,7 +1586,7 @@ fn keys_typed_ahead_are_for_the_program_the_terminal_is_handed_to_and_a_paste_is
     let mode = "hands-over-to-one-that-reads-what-was-typed";
     let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
     pseudo.wait_for("Trees");
-    pseudo.press(&["sx\u{1b}[B\u{1b}[200~quit\r\u{1b}[201~Y\r"]);
+    pseudo.press(&["sx\u{1f600}\u{1b}[B\u{1b}[200~quit\r\u{1b}[201~Y\r"]);
     pseudo.wait_for("told 2 times");
     pseudo.press(&["\u{1b}"]);
     let (_, report) = pseudo.ended();
@@ -1533,6 +1595,7 @@ fn keys_typed_ahead_are_for_the_program_the_terminal_is_handed_to_and_a_paste_is
         .filter_map(|line| line.strip_prefix("other hears "));
     let expected = [
         "Char('x') KeyModifiers(0x0)",
+        "Char('\u{1f600}') KeyModifiers(0x0)",
         "Down KeyModifiers(0x0)",
         "Char('Y') KeyModifiers(SHIFT)",
         "Enter KeyModifiers(0x0)",

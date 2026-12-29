@@ -116,11 +116,10 @@ fn enter() -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the key handed over last may be pasted: every key of a Windows console that marks no paste, and what comes
-/// behind a paste whose end was lost.
+/// Whether what is pasted comes as keys, as a Windows console hands it over that marks no paste.
 pub fn has_pastes_as_keys() -> bool {
     #[cfg(windows)]
-    return crate::console::may_be_pasted();
+    return !crate::console::are_pastes_marked();
     #[cfg(unix)]
     false
 }

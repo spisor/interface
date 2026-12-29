@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 
+use crate::paste::typed;
 use crate::typing::{make_room, wipe};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -59,9 +60,8 @@ impl Record {
         }
     }
 
-    /// One that is read as `key`, which came without a record.
-    fn of_key(key: &KeyEvent) -> Record {
-        let mut unit = [0; 2];
+    /// Those that are read as `key`, which came without a record: one for each unit of its character.
+    fn of_key(key: &KeyEvent) -> Vec<Record> {
         let character = match key.code {
             KeyCode::Char(character) => character,
             KeyCode::Enter => '\r',
@@ -70,14 +70,12 @@ impl Record {
             KeyCode::Esc => '\u{1b}',
             _ => '\0',
         };
-        character.encode_utf16(&mut unit);
         let state = STATES
             .iter()
             .filter(|(_, held)| key.modifiers.contains(*held))
             .fold(0, |state, (keys, _)| state | (keys & keys.wrapping_neg()));
-        let mut record = Record {
+        let record = Record {
             is_down: true,
-            unit: unit[0],
             state,
             repeats: 1,
             ..Record::default()
@@ -89,8 +87,24 @@ impl Record {
             };
             named.named() == Some(key.code)
         };
-        record.key = (1..=0xff).find(is_it).unwrap_or(0);
-        record
+        let number = (1..=0xff).find(is_it).unwrap_or(0);
+        let of_unit = |unit: &mut u16| Record {
+            key: number,
+            unit: *unit,
+            ..record
+        };
+        character
+            .encode_utf16(&mut [0; 2])
+            .iter_mut()
+            .map(of_unit)
+            .collect()
+    }
+
+    /// Whether it is Ctrl+C or Esc, by which a user leaves whatever goes on.
+    fn is_the_way_out(&self) -> bool {
+        const LETTER_C: u16 = 0x43;
+        let is_control_c = self.key == LETTER_C && self.modifiers() == KeyModifiers::CONTROL;
+        self.is_down && (is_control_c || self.key == ESCAPE)
     }
 
     /// Whether it ends a character typed by its number while Alt was held.
@@ -274,6 +288,10 @@ impl Answered {
         self.marks_pastes.is_some() && self.writes_records.is_some()
     }
 
+    fn knows_neither(&self) -> bool {
+        self.marks_pastes == Some(false) && self.writes_records == Some(false)
+    }
+
     pub fn can_tell_a_paste(&self) -> bool {
         self.marks_pastes == Some(true) && self.writes_records == Some(true)
     }
@@ -289,6 +307,35 @@ impl Answered {
     }
 }
 
+/// What is known of the console for as long as the process runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    Nothing,
+    /// It was asked and said nothing in time, which is no answer: it may be slow.
+    IsSilent,
+    CanTellAPaste,
+    CannotTellAPaste,
+}
+
+impl Known {
+    pub fn is_settled(self) -> bool {
+        [Known::CanTellAPaste, Known::CannotTellAPaste].contains(&self)
+    }
+
+    /// What is known once the console was waited for or said something.
+    pub fn after(self, answered: &Answered) -> Known {
+        if answered.can_tell_a_paste() {
+            Known::CanTellAPaste
+        } else if self == Known::CanTellAPaste {
+            self
+        } else if answered.knows_neither() {
+            Known::CannotTellAPaste
+        } else {
+            Known::IsSilent
+        }
+    }
+}
+
 /// What stands on a key by its number, none for one that gives no character.
 pub type Written = fn(u16) -> Option<char>;
 
@@ -296,10 +343,22 @@ pub type Written = fn(u16) -> Option<char>;
 #[derive(Debug)]
 pub struct Came {
     pub event: Event,
-    /// The record a key came as, none for one a terminal wrote as text.
-    record: Option<Record>,
-    /// Whether it came behind a paste whose end was never marked, so that it may be the rest of it.
-    pub may_be_pasted: bool,
+    /// The records a key came as, none for one a terminal wrote as text.
+    records: Vec<Record>,
+}
+
+impl Came {
+    fn is_typed_by_number(&self) -> bool {
+        self.records.last().is_some_and(Record::is_typed_by_number)
+    }
+
+    /// The character it gives a paste.
+    fn typed(&self) -> Option<char> {
+        match &self.event {
+            Event::Key(key) if key.is_press() || self.is_typed_by_number() => typed(key),
+            _ => None,
+        }
+    }
 }
 
 /// Makes events of a console's records, in their order.
@@ -313,8 +372,11 @@ pub struct Records {
     /// Of the characters that come as records of their own, as the marks do.
     inner: Sequences,
     pasted: Option<String>,
-    half: Option<u16>,
-    may_be_pasted: bool,
+    half: Option<Record>,
+    /// Keys behind a paste whose end was lost, until it is known whether they are its rest; none where every key is typed.
+    unsure: Option<Vec<Came>>,
+    /// Whether nothing came for a while before what comes now, as before a key a hand presses.
+    pub is_after_a_pause: bool,
     pub came: VecDeque<Came>,
 }
 
@@ -328,9 +390,20 @@ impl Records {
             inner: Sequences::default(),
             pasted: None,
             half: None,
-            may_be_pasted: false,
+            unsure: None,
+            is_after_a_pause: false,
             came: VecDeque::new(),
         }
+    }
+
+    /// The console marks its pastes from now on. It marked none of what is read already.
+    pub fn mark_from_now_on(&mut self) {
+        let is_key = |came: &Came| matches!(came.event, Event::Key(_));
+        let (keys, others) = self.came.drain(..).partition(is_key);
+        self.came = others;
+        self.unsure = Some(keys.into());
+        self.trust_the_keys_again();
+        self.are_pastes_marked = true;
     }
 
     /// Whether a paste has begun whose end did not come yet.
@@ -357,32 +430,80 @@ impl Records {
                 .map(str::len)
                 .find(|length| text.ends_with(&PASTE_ENDS[PASTE_ENDS.len() - length..]));
             text.truncate(text.len() - spoiled.unwrap_or(0));
-            self.push(Event::Paste(text), None);
-            self.may_be_pasted = true;
+            self.push(Event::Paste(text), Vec::new());
+            self.unsure = Some(Vec::new());
         }
     }
 
-    pub fn trust_the_keys_again(&mut self) {
-        self.may_be_pasted = false;
+    pub fn is_unsure(&self) -> bool {
+        self.unsure.is_some()
     }
 
-    pub fn push(&mut self, event: Event, record: Option<Record>) {
-        self.came.push_back(Came {
-            event,
-            record,
-            may_be_pasted: self.may_be_pasted,
-        });
+    /// How many characters came at once that may be pasted, none where nothing is held back.
+    pub fn held_back(&self) -> Option<usize> {
+        let unsure = self.unsure.as_ref().filter(|unsure| !unsure.is_empty())?;
+        Some(unsure.iter().filter_map(Came::typed).count())
+    }
+
+    /// Hands over what was held back, since nothing more comes with it: one character alone was typed.
+    pub fn hand_over_what_came_at_once(&mut self) {
+        let is_pasted = self.held_back() > Some(1);
+        self.settle(is_pasted);
+    }
+
+    pub fn trust_the_keys_again(&mut self) {
+        self.hand_over_what_came_at_once();
+        self.unsure = None;
+    }
+
+    /// Hands over what was held back, its characters as one paste where they are one.
+    fn settle(&mut self, is_pasted: bool) {
+        let Some(unsure) = self.unsure.as_mut() else {
+            return;
+        };
+        let came = std::mem::take(unsure);
+        if !is_pasted {
+            self.came.extend(came);
+            return;
+        }
+        let mut text = String::new();
+        let mut others = Vec::new();
+        for one in came {
+            match one.typed() {
+                Some(character) => {
+                    make_room(&mut text, character.len_utf8());
+                    text.push(character);
+                }
+                None => others.push(one),
+            }
+        }
+        if !text.is_empty() {
+            self.came.push_back(Came {
+                event: Event::Paste(text),
+                records: Vec::new(),
+            });
+        }
+        self.came.extend(others);
+    }
+
+    pub fn push(&mut self, event: Event, records: Vec<Record>) {
+        let is_key = matches!(event, Event::Key(_));
+        let came = Came { event, records };
+        match self.unsure.as_mut().filter(|_| is_key) {
+            Some(unsure) => unsure.push(came),
+            None => self.came.push_back(came),
+        }
     }
 
     /// The keys nobody read, as a program without marks reads them. A paste is not among them: it was meant for what
     /// was on the screen then, and would act as keys.
     pub fn take_unread_keys(&mut self) -> Vec<Record> {
+        self.trust_the_keys_again();
         let mut keys = Vec::new();
         for came in self.came.drain(..) {
             match came.event {
-                Event::Key(key) if !came.may_be_pasted => {
-                    keys.push(came.record.unwrap_or_else(|| Record::of_key(&key)));
-                }
+                Event::Key(key) if came.records.is_empty() => keys.extend(Record::of_key(&key)),
+                Event::Key(_) => keys.extend(came.records),
                 Event::Paste(mut text) => wipe(&mut text),
                 _ => {}
             }
@@ -414,13 +535,15 @@ impl Records {
                 }
             }
             Said::Sequence(parameters, '~') if parameters == "200" => {
-                self.may_be_pasted = false;
+                self.trust_the_keys_again();
+                self.is_after_a_pause = false;
                 self.pasted.get_or_insert_default();
             }
             Said::Sequence(parameters, '~') if parameters == "201" => {
-                self.may_be_pasted = false;
+                self.settle(true);
+                self.unsure = None;
                 if let Some(text) = self.pasted.take() {
-                    self.push(Event::Paste(text), None);
+                    self.push(Event::Paste(text), Vec::new());
                 }
             }
             Said::Sequence(parameters, last) if parameters.starts_with('?') => {
@@ -428,7 +551,7 @@ impl Records {
             }
             Said::Sequence(parameters, last) if self.pasted.is_none() => {
                 if let Some(key) = key_of_sequence(&parameters, last) {
-                    self.push(Event::Key(key), None);
+                    self.push(Event::Key(key), Vec::new());
                 }
             }
             Said::Sequence(..) => {}
@@ -437,26 +560,40 @@ impl Records {
 
     /// Puts the character that ends with `unit` into the paste, or takes it for the key that `typed` makes of it.
     fn take_character(&mut self, unit: u16, typed: fn(char) -> KeyEvent) {
-        let Some(character) = self.whole(unit) else {
+        let record = Record {
+            unit,
+            ..Record::default()
+        };
+        let Some((character, _)) = self.whole(&record) else {
             return;
         };
         if self.pasted.is_some() {
             self.paste(character);
         } else {
-            self.push(Event::Key(typed(character)), None);
+            self.push(Event::Key(typed(character)), Vec::new());
         }
     }
 
     fn take_key(&mut self, record: &Record) {
+        if self.pasted.is_some() && self.is_after_a_pause && record.is_the_way_out() {
+            self.is_after_a_pause = false;
+            self.end_what_was_begun();
+            let code = record.named().unwrap_or(KeyCode::Char('c'));
+            self.came.push_back(Came {
+                event: Event::Key(KeyEvent::new(code, record.modifiers())),
+                records: vec![*record],
+            });
+            return;
+        }
         if self.pasted.is_some() {
             if record.gives_its_unit()
-                && let Some(character) = self.whole(record.unit)
+                && let Some((character, _)) = self.whole(record)
             {
                 self.paste(character);
             }
             return;
         }
-        let Some(code) = self.code_of(record) else {
+        let Some((code, first)) = self.code_of(record) else {
             return;
         };
         let is_typed_by_number = self.are_pastes_marked && record.is_typed_by_number();
@@ -467,59 +604,61 @@ impl Records {
         };
         let key = KeyEvent::new_with_kind(code, record.modifiers(), kind);
         // Where it is guessed what a paste is, a key held down would look like one.
-        let count = if self.are_pastes_marked && !self.may_be_pasted && record.is_down {
+        let count = if self.are_pastes_marked && !self.is_unsure() && record.is_down {
             record.repeats.max(1)
         } else {
             1
         };
         for _ in 0..count {
-            self.push(
-                Event::Key(key),
-                Some(Record {
-                    repeats: 1,
-                    ..*record
-                }),
-            );
+            let last = Record {
+                repeats: 1,
+                ..*record
+            };
+            self.push(Event::Key(key), first.into_iter().chain([last]).collect());
         }
     }
 
-    fn code_of(&mut self, record: &Record) -> Option<KeyCode> {
+    /// The key it is, and the record of the first half of its character where that has two.
+    fn code_of(&mut self, record: &Record) -> Option<(KeyCode, Option<Record>)> {
+        let character = |(character, first)| (KeyCode::Char(character), first);
         if record.is_typed_by_number() {
-            return self.whole(record.unit).map(KeyCode::Char);
+            return self.whole(record).map(character);
         }
         if [SHIFT_KEY, CONTROL_KEY, ALT_KEY].contains(&record.key) || record.is_of_a_number() {
             return None;
         }
         if let Some(named) = record.named() {
-            return Some(named);
+            return Some((named, None));
         }
         if record.unit < ' ' as u16 {
             let written = (self.written)(record.key)?;
-            return Some(KeyCode::Char(record.with_control(written)));
+            return Some((KeyCode::Char(record.with_control(written)), None));
         }
         // A character of two units comes as two keys pressed and let go.
         let is_half = (0xd800..0xe000).contains(&record.unit);
         if is_half && !record.is_down {
             return None;
         }
-        self.whole(record.unit).map(KeyCode::Char)
+        self.whole(record).map(character)
     }
 
-    /// The character that ends with `unit`, none when only its first half came.
-    fn whole(&mut self, unit: u16) -> Option<char> {
+    /// The character that ends with the record's unit and the record of its first half, none when only that came.
+    fn whole(&mut self, record: &Record) -> Option<(char, Option<Record>)> {
         let first = self.half.take();
-        if (0xd800..0xdc00).contains(&unit) {
-            self.half = Some(unit);
+        if (0xd800..0xdc00).contains(&record.unit) {
+            self.half = Some(*record);
             return None;
         }
-        let units = first.into_iter().chain([unit]);
-        char::decode_utf16(units).last()?.ok()
+        let units = first.iter().map(|first| first.unit).chain([record.unit]);
+        let character = char::decode_utf16(units).last()?.ok()?;
+        Some((character, first))
     }
 
     fn paste(&mut self, character: char) {
         let Some(text) = self.pasted.as_mut() else {
             return;
         };
+        self.is_after_a_pause = false;
         make_room(text, character.len_utf8());
         text.push(if character == '\r' { '\n' } else { character });
     }
@@ -601,6 +740,10 @@ mod tests {
         for record in character_records(text) {
             records.take(&record);
         }
+        told(records)
+    }
+
+    fn told(records: &mut Records) -> Vec<Event> {
         let is_let_go = |event: &Event| matches!(event, Event::Key(key) if key.is_release());
         records
             .came
@@ -767,21 +910,79 @@ mod tests {
         assert!(events_of(&mut records, "\u{1b}[200~ab").is_empty());
         assert!(events_of(&mut records, "1~").is_empty());
         records.end_what_was_begun();
-        for record in character_records("c") {
+        assert_eq!(told(&mut records), [Event::Paste("ab".to_owned())]);
+        assert!(events_of(&mut records, "c").is_empty());
+        records.hand_over_what_came_at_once();
+        assert_eq!(told(&mut records), [plain(KeyCode::Char('c'))]);
+        assert!(events_of(&mut records, "d\u{1b}[Be").is_empty());
+        records.hand_over_what_came_at_once();
+        let expected = [Event::Paste("de".to_owned()), plain(KeyCode::Down)];
+        assert_eq!(told(&mut records), expected);
+        let rest = [&typed(ENTER, 13), "\u{1b}[201~x"].concat();
+        let expected = [Event::Paste("\n".to_owned()), plain(KeyCode::Char('x'))];
+        assert_eq!(events_of(&mut records, &rest), expected);
+    }
+
+    #[test]
+    fn the_way_out_ends_a_paste_only_after_a_pause() {
+        let mut records = records();
+        let control_c = typed_with(0x43, 3, 0x0008);
+        assert!(events_of(&mut records, "\u{1b}[200~").is_empty());
+        records.is_after_a_pause = true;
+        let begun = ["a", &control_c].concat();
+        assert!(events_of(&mut records, &begun).is_empty());
+        records.is_after_a_pause = true;
+        assert_eq!(
+            events_of(&mut records, &control_c),
+            [
+                Event::Paste("a\u{3}".to_owned()),
+                pressed(KeyCode::Char('c'), KeyModifiers::CONTROL)
+            ]
+        );
+    }
+
+    #[test]
+    fn what_came_before_the_console_marks_is_told_by_its_pace() {
+        let mut records = Records::new(|_| None);
+        let by_number = Record {
+            key: ALT_KEY,
+            unit: 0xe9,
+            ..Record::default()
+        };
+        let enter = Record {
+            is_down: true,
+            key: ENTER,
+            unit: 13,
+            ..Record::default()
+        };
+        for record in [enter, by_number] {
             records.take(&record);
         }
-        let came: Vec<_> = records.came.drain(..).collect();
-        assert_eq!(came[0].event, Event::Paste("ab".to_owned()));
-        assert_eq!(came[1].event, plain(KeyCode::Char('c')));
-        assert!(came[1].may_be_pasted);
-        records.trust_the_keys_again();
-        records.take(&character_records("t")[0]);
-        assert!(!records.came.pop_front().expect("a key").may_be_pasted);
-        assert!(events_of(&mut records, "\u{1b}[201~").is_empty());
-        for record in character_records("d") {
-            records.take(&record);
-        }
-        assert!(!records.came[0].may_be_pasted);
+        records.mark_from_now_on();
+        assert_eq!(told(&mut records), [Event::Paste("\n\u{e9}".to_owned())]);
+        records.take(&enter);
+        records.take(&enter);
+        assert_eq!(told(&mut records), [KeyCode::Enter; 2].map(plain));
+    }
+
+    #[test]
+    fn silence_is_no_answer_and_a_yes_is_heard_whenever_it_comes() {
+        let answer = |text: &str| {
+            let mut records = records();
+            assert!(events_of(&mut records, text).is_empty());
+            records.answered
+        };
+        let (silence, yes, no) = (
+            answer(""),
+            answer("\u{1b}[?2004;2$y\u{1b}[?9001;2$y"),
+            answer("\u{1b}[?2004;0$y\u{1b}[?9001;0$y"),
+        );
+        let silent = Known::Nothing.after(&silence);
+        assert_eq!(silent, Known::IsSilent);
+        assert!(!silent.is_settled());
+        assert_eq!(silent.after(&yes), Known::CanTellAPaste);
+        assert_eq!(silent.after(&no), Known::CannotTellAPaste);
+        assert_eq!(Known::CanTellAPaste.after(&no), Known::CanTellAPaste);
     }
 
     #[test]
@@ -798,6 +999,8 @@ mod tests {
         let mut records = records();
         let sent = [
             typed_with(0x43, 3, 0x0008),
+            typed(0xe7, 0xd83d),
+            typed(0xe7, 0xde00),
             "\u{1b}[200~q\u{1b}[201~\u{1b}[1;5B".to_owned(),
         ];
         for record in character_records(&sent.concat()) {
@@ -806,6 +1009,8 @@ mod tests {
         let expected = [
             (0x43, true, 3, 0x0008),
             (0x43, false, 3, 0x0008),
+            (0xe7, true, 0xd83d, 0),
+            (0xe7, true, 0xde00, 0),
             (DOWN, true, 0, 0x0004),
         ];
         let keys = records.take_unread_keys();

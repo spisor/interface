@@ -53,8 +53,9 @@ with the session, and what can be done with an account comes from what the plugi
 **A paste is one text on every page** and goes into a field alone, as one line: line breaks at its end are dropped, one
 within is refused. A Windows console records a pasted key just as a typed one, so there `terminal/src/console.rs` asks it to
 mark its pastes and to write every key out as its whole record, which `terminal/src/records.rs` reads: keys that queued up
-while a page was busy stay keys, and a paste is never taken for keys. A console that answers it cannot do that is read as it
-is, and there `terminal/src/paste.rs` still takes keys that come sooner after each other than a hand types them as one paste. What
+while a page was busy stay keys, and a paste is never taken for keys. A console is read as it is
+until it says that it can do that, and there `terminal/src/paste.rs` still takes keys that come sooner after each other than
+a hand types them as one paste. What
 still comes when the interface is left is dropped, so no part of it reaches the shell. Control with Alt is a character,
 since that is how a Windows console tells of AltGr.
 

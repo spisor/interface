@@ -54,7 +54,7 @@ impl Pasted {
 /// The terminal's events in their order.
 #[derive(Debug)]
 pub struct Arrivals {
-    /// Asked for every key, since a terminal may be another one once it was handed over and taken back.
+    /// Asked for every key, since a console may say late that it marks its pastes.
     has_pastes_as_keys: fn() -> bool,
     left_over: VecDeque<Event>,
     pressed: Vec<char>,
@@ -64,7 +64,8 @@ fn lowercase(character: char) -> char {
     character.to_lowercase().next().unwrap_or(character)
 }
 
-fn typed(key: &KeyEvent) -> Option<char> {
+/// The character `key` gives where it is part of a paste.
+pub(crate) fn typed(key: &KeyEvent) -> Option<char> {
     match key.code {
         KeyCode::Char('j') if key.modifiers == KeyModifiers::CONTROL => Some('\n'),
         KeyCode::Char(character) if types_a_character(key) => Some(character),
@@ -132,15 +133,19 @@ impl Drop for Gathered {
     }
 }
 
+/// How long to wait for more of what may be a paste, of which `count` characters came.
+pub(crate) fn pause_within(count: usize) -> Duration {
+    if count < SURELY_PASTED {
+        NEXT_PASTED
+    } else {
+        PASTE_PAUSE
+    }
+}
+
 /// How long to wait for more of `text`, none once its end was marked.
 fn patience(text: &str) -> Option<Duration> {
-    if text.starts_with(PASTE_BEGINS) && text.ends_with(PASTE_ENDS) {
-        None
-    } else if text.chars().count() < SURELY_PASTED {
-        Some(NEXT_PASTED)
-    } else {
-        Some(PASTE_PAUSE)
-    }
+    let is_marked = text.starts_with(PASTE_BEGINS) && text.ends_with(PASTE_ENDS);
+    (!is_marked).then(|| pause_within(text.chars().count()))
 }
 
 fn without_marks(text: &str) -> &str {
