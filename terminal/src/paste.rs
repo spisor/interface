@@ -1,5 +1,5 @@
-//! What the terminal hands over, with a paste taken as one text also where it comes as keys, as a Windows console
-//! gives it.
+//! What the terminal hands over, with a paste taken as one text also where it comes as keys, as an older Windows
+//! console gives it. Nothing tells the two apart there, so keys that queued up are taken for a paste.
 
 use std::collections::VecDeque;
 use std::io;

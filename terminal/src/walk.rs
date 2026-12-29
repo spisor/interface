@@ -16,6 +16,7 @@ use crate::paint::{AROUND_THE_LINES, Painter};
 use crate::paste::{Arrivals, Arrived, Source};
 use crate::refused::Refused;
 use crate::sheet::{Area, Sheet};
+use crate::stage::has_pastes_as_keys;
 use crate::typing::wipe;
 
 /// How long nothing may happen before what another thread asked for is looked at.
@@ -267,7 +268,7 @@ impl Walk<'_> {
         source: &mut Source,
         painter: &Painter,
     ) -> Result<Ending, Refused> {
-        let mut arrivals = Arrivals::new(cfg!(windows));
+        let mut arrivals = Arrivals::new(has_pastes_as_keys());
         self.asked.change();
         let mut was_told = false;
         let mut drawn_at = None;

@@ -9,7 +9,9 @@ use std::time::Duration;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::{MoveUp, Show};
-use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
+#[cfg(unix)]
+use ratatui::crossterm::event;
+use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{
@@ -46,7 +48,7 @@ const UNDONE: &str = concat!(
     "\u{1b}7\u{1b}[r\u{1b}8",
     "\u{1b}[0m\u{1b}[?1l\u{1b}>",
     "\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?1016l",
-    "\u{1b}[?1004l\u{1b}[?2031l\u{1b}[?2004l",
+    "\u{1b}[?1004l\u{1b}[?2031l\u{1b}[?2004l\u{1b}[?9001l",
     "\u{1b}[<u\u{1b}[>4m\u{1b}[?7h\u{1b}[?25h",
 );
 
@@ -108,13 +110,24 @@ fn refused(error: std::io::Error) -> String {
 
 fn enter() -> Result<(), String> {
     enable_raw_mode().map_err(refused)?;
-    execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste).map_err(refused)
+    execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste).map_err(refused)?;
+    #[cfg(windows)]
+    crate::console::begin().map_err(refused)?;
+    Ok(())
+}
+
+/// Whether what is pasted comes as keys, which only an older Windows console does.
+pub fn has_pastes_as_keys() -> bool {
+    #[cfg(windows)]
+    return !crate::console::are_pastes_marked();
+    #[cfg(unix)]
+    false
 }
 
 /// The next thing the user did, none when nothing came within `wait`.
 #[cfg(windows)]
 pub fn next_event(wait: Duration) -> io::Result<Option<Event>> {
-    event::poll(wait)?.then(event::read).transpose()
+    crate::console::next_event(wait)
 }
 
 /// The next thing the user did, none when nothing came within `wait`.
@@ -248,6 +261,8 @@ pub fn put_back() {
         return;
     };
     let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
+    #[cfg(windows)]
+    crate::console::stop_marking();
     let _ = disable_raw_mode();
     modes.put_back();
 }

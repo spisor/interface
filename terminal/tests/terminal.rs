@@ -1431,6 +1431,33 @@ fn the_frame_is_drawn_before_a_slow_page_says_anything() {
     assert_eq!(line(&report, "told"), "told");
 }
 
+/// What was chosen, in its order.
+fn chosen_of(report: &[String]) -> Vec<&str> {
+    let lines = report.iter().map(String::as_str);
+    lines.filter(|line| line.starts_with("chosen")).collect()
+}
+
+#[test]
+fn keys_typed_while_a_page_is_busy_stay_keys() {
+    let mut pseudo = Pseudo::start(PROGRAM, "slow", 80, &[]);
+    pseudo.wait_for("Orchard");
+    pseudo.press(&["\rs"]);
+    let (_, report) = pseudo.ended();
+    assert_eq!(
+        chosen_of(&report),
+        ["chosen home start enter", "chosen home start s"]
+    );
+}
+
+#[test]
+fn a_paste_among_keys_typed_while_a_page_is_busy_chooses_nothing() {
+    let mut pseudo = Pseudo::start(PROGRAM, "slow", 80, &[]);
+    pseudo.wait_for("Orchard");
+    pseudo.press(&["\r\u{1b}[200~\rs\r\nstart\r\u{1b}[201~\u{1b}"]);
+    let (_, report) = pseudo.ended();
+    assert_eq!(chosen_of(&report), ["chosen home start enter"]);
+}
+
 #[test]
 fn a_panic_in_any_operation_becomes_a_refusal_and_the_terminal_is_put_back() {
     let forced = |operation: &str| [("TERMINAL_PAGES_FAULT", operation.to_owned())];

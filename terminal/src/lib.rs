@@ -6,6 +6,8 @@
 compile_error!("a panic must become a refusal, so this library is built with panic = \"unwind\"");
 
 pub mod canvas;
+#[cfg(windows)]
+mod console;
 #[cfg(feature = "contract")]
 pub mod contract;
 pub mod draw;
@@ -15,6 +17,8 @@ pub mod keys;
 pub mod open;
 pub mod paint;
 pub mod paste;
+#[cfg(any(windows, test))]
+mod records;
 pub mod refused;
 pub mod sheet;
 pub mod signals;

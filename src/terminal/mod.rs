@@ -169,7 +169,7 @@ fn event_loop(
     let depth = ColourDepth::of_terminal(model.session().no_color, |name| std::env::var_os(name));
     let system = terminal_scheme(|name| std::env::var_os(name));
     let mut cursor = Cursor::default();
-    let mut arrivals = Arrivals::new(cfg!(windows));
+    let mut arrivals = Arrivals::new(stage::has_pastes_as_keys());
     let mut themed: Option<(Tree, Themed)> = None;
     loop {
         if themed
