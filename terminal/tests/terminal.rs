@@ -640,6 +640,21 @@ fn read_a_line() {
     note(format!("other read {}", line.trim()));
 }
 
+/// What stands in the console's input without any help of the library.
+#[cfg(windows)]
+fn read_what_was_typed() {
+    use ratatui::crossterm::event::{self, Event};
+    ratatui::crossterm::terminal::enable_raw_mode().expect("it is raw");
+    while event::poll(Duration::from_millis(500)).expect("it is looked at") {
+        if let Event::Key(key) = event::read().expect("it is read")
+            && key.is_press()
+        {
+            note(format!("other hears {:?} {:?}", key.code, key.modifiers));
+        }
+    }
+    ratatui::crossterm::terminal::disable_raw_mode().expect("it is as it was");
+}
+
 /// Not a test of its own: a program that takes the terminal for itself and leaves it as no program should.
 #[test]
 fn another_program() {
@@ -657,6 +672,17 @@ fn another_program() {
             print!("\u{1b}[14A");
             std::io::Write::flush(&mut std::io::stdout()).unwrap();
         }
+        std::process::exit(0);
+    }
+    if mode == "asks-the-terminal-and-reads-no-answer" {
+        print!("{}", "\u{1b}[c".repeat(5));
+        std::io::Write::flush(&mut std::io::stdout()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        std::process::exit(0);
+    }
+    #[cfg(windows)]
+    if mode == "reads-what-was-typed" {
+        read_what_was_typed();
         std::process::exit(0);
     }
     #[cfg(unix)]
@@ -1456,6 +1482,62 @@ fn a_paste_among_keys_typed_while_a_page_is_busy_chooses_nothing() {
     pseudo.press(&["\r\u{1b}[200~\rs\r\nstart\r\u{1b}[201~\u{1b}"]);
     let (_, report) = pseudo.ended();
     assert_eq!(chosen_of(&report), ["chosen home start enter"]);
+}
+
+/// The console reads 4096 bytes at a time and spoils a mark that crosses that border.
+#[cfg(windows)]
+#[test]
+fn a_paste_whose_end_the_console_spoiled_swallows_no_later_key() {
+    for length in [4085, 4086, 4089] {
+        let mut pseudo = Pseudo::start(PROGRAM, "home", 80, &[]);
+        pseudo.wait_for("Trees");
+        let text = "\rs".repeat(length / 2) + &"s".repeat(length % 2);
+        pseudo.press(&[&format!("\u{1b}[200~{text}\u{1b}[201~")]);
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(chosen_of(&pseudo.report()), [""; 0], "{length}");
+        pseudo.press(&["\r", "s"]);
+        let (_, report) = pseudo.ended();
+        assert_eq!(
+            chosen_of(&report),
+            ["chosen home start enter", "chosen home start s"],
+            "{length}"
+        );
+    }
+}
+
+#[test]
+fn a_paste_stays_one_after_a_program_that_left_answers_of_the_terminal_unread() {
+    let mode = "hands-over-to-one-that-asks-the-terminal-and-reads-no-answer";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    pseudo.wait_for("told 2 times");
+    std::thread::sleep(Duration::from_millis(300));
+    pseudo.press(&["\u{1b}[200~s\u{1b}[201~", "\u{1b}"]);
+    let (_, report) = pseudo.ended();
+    assert_eq!(chosen_of(&report), ["chosen home start s"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn keys_typed_ahead_are_for_the_program_the_terminal_is_handed_to_and_a_paste_is_not() {
+    let mode = "hands-over-to-one-that-reads-what-was-typed";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["sx\u{1b}[B\u{1b}[200~quit\r\u{1b}[201~Y\r"]);
+    pseudo.wait_for("told 2 times");
+    pseudo.press(&["\u{1b}"]);
+    let (_, report) = pseudo.ended();
+    let heard = report
+        .iter()
+        .filter_map(|line| line.strip_prefix("other hears "));
+    let expected = [
+        "Char('x') KeyModifiers(0x0)",
+        "Down KeyModifiers(0x0)",
+        "Char('Y') KeyModifiers(SHIFT)",
+        "Enter KeyModifiers(0x0)",
+    ];
+    assert_eq!(heard.collect::<Vec<_>>(), expected);
 }
 
 #[test]

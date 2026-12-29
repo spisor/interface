@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use crate::typing::make_room;
+use crate::typing::{make_room, wipe};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 /// Longer than anything a console says of itself or of a key.
@@ -17,6 +17,13 @@ const ALT_PRESSED: u32 = 0x0001 | 0x0002;
 const CONTROL_PRESSED: u32 = 0x0004 | 0x0008;
 const SHIFT_PRESSED: u32 = 0x0010;
 const CAPS_LOCK_ON: u32 = 0x0080;
+const STATES: [(u32, KeyModifiers); 3] = [
+    (SHIFT_PRESSED, KeyModifiers::SHIFT),
+    (CONTROL_PRESSED, KeyModifiers::CONTROL),
+    (ALT_PRESSED, KeyModifiers::ALT),
+];
+
+const PASTE_ENDS: &str = "\u{1b}[201~";
 
 const ESCAPE: u16 = 0x1b;
 const SHIFT_KEY: u16 = 0x10;
@@ -28,6 +35,7 @@ const ALT_KEY: u16 = 0x12;
 pub struct Record {
     pub is_down: bool,
     pub key: u16,
+    pub scan_code: u16,
     /// The UTF-16 unit it gives, 0 for none.
     pub unit: u16,
     pub state: u32,
@@ -40,14 +48,49 @@ impl Record {
         let mut numbers = parameters.split(';').map(|one| one.parse::<u32>().ok());
         let mut next = || numbers.next().flatten();
         let key = next().unwrap_or(0) as u16;
-        let _scan_code = next();
+        let scan_code = next().unwrap_or(0) as u16;
         Record {
             key,
+            scan_code,
             unit: next().unwrap_or(0) as u16,
             is_down: next().unwrap_or(0) != 0,
             state: next().unwrap_or(0),
             repeats: next().unwrap_or(1) as u16,
         }
+    }
+
+    /// One that is read as `key`, which came without a record.
+    fn of_key(key: &KeyEvent) -> Record {
+        let mut unit = [0; 2];
+        let character = match key.code {
+            KeyCode::Char(character) => character,
+            KeyCode::Enter => '\r',
+            KeyCode::Tab => '\t',
+            KeyCode::Backspace => '\u{8}',
+            KeyCode::Esc => '\u{1b}',
+            _ => '\0',
+        };
+        character.encode_utf16(&mut unit);
+        let state = STATES
+            .iter()
+            .filter(|(_, held)| key.modifiers.contains(*held))
+            .fold(0, |state, (keys, _)| state | (keys & keys.wrapping_neg()));
+        let mut record = Record {
+            is_down: true,
+            unit: unit[0],
+            state,
+            repeats: 1,
+            ..Record::default()
+        };
+        let is_it = |number: &u16| {
+            let named = Record {
+                key: *number,
+                ..record
+            };
+            named.named() == Some(key.code)
+        };
+        record.key = (1..=0xff).find(is_it).unwrap_or(0);
+        record
     }
 
     /// Whether it ends a character typed by its number while Alt was held.
@@ -60,13 +103,9 @@ impl Record {
     }
 
     fn modifiers(&self) -> KeyModifiers {
-        let held = [
-            (SHIFT_PRESSED, KeyModifiers::SHIFT),
-            (CONTROL_PRESSED, KeyModifiers::CONTROL),
-            (ALT_PRESSED, KeyModifiers::ALT),
-        ];
         let is_held = |(keys, _): &(u32, KeyModifiers)| self.state & keys != 0;
-        held.into_iter()
+        STATES
+            .into_iter()
             .filter(is_held)
             .map(|(_, modifier)| modifier)
             .collect()
@@ -223,33 +262,45 @@ impl Sequences {
     }
 }
 
-/// What a console said when it was asked what it can do.
+/// What a console said when it was asked what it can do, each none until it answered.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Answered {
-    marks_pastes: bool,
-    writes_records: bool,
-    /// Every console answers the last question, also one that knows none of the others.
-    pub is_whole: bool,
+    marks_pastes: Option<bool>,
+    writes_records: Option<bool>,
 }
 
 impl Answered {
-    pub fn can_tell_a_paste(&self) -> bool {
-        self.marks_pastes && self.writes_records
+    pub fn is_whole(&self) -> bool {
+        self.marks_pastes.is_some() && self.writes_records.is_some()
     }
 
+    pub fn can_tell_a_paste(&self) -> bool {
+        self.marks_pastes == Some(true) && self.writes_records == Some(true)
+    }
+
+    /// Hears one answer. What another program asked and left unread may stand before it.
     fn hear(&mut self, parameters: &str, last: char) {
-        let knows = |mode: &str| {
-            let state = parameters.strip_prefix(mode);
-            last == 'y' && state.is_some_and(|state| [";1$", ";2$", ";3$"].contains(&state))
+        let known = |mode: &str| {
+            let state = parameters.strip_prefix(mode).filter(|_| last == 'y')?;
+            Some([";1$", ";2$", ";3$"].contains(&state))
         };
-        self.marks_pastes |= knows("?2004");
-        self.writes_records |= knows("?9001");
-        self.is_whole |= last == 'c' && parameters.starts_with('?');
+        self.marks_pastes = known("?2004").or(self.marks_pastes);
+        self.writes_records = known("?9001").or(self.writes_records);
     }
 }
 
 /// What stands on a key by its number, none for one that gives no character.
 pub type Written = fn(u16) -> Option<char>;
+
+/// What the user did, in its order.
+#[derive(Debug)]
+pub struct Came {
+    pub event: Event,
+    /// The record a key came as, none for one a terminal wrote as text.
+    record: Option<Record>,
+    /// Whether it came behind a paste whose end was never marked, so that it may be the rest of it.
+    pub may_be_pasted: bool,
+}
 
 /// Makes events of a console's records, in their order.
 #[derive(Debug)]
@@ -263,7 +314,8 @@ pub struct Records {
     inner: Sequences,
     pasted: Option<String>,
     half: Option<u16>,
-    pub events: VecDeque<Event>,
+    may_be_pasted: bool,
+    pub came: VecDeque<Came>,
 }
 
 impl Records {
@@ -276,13 +328,66 @@ impl Records {
             inner: Sequences::default(),
             pasted: None,
             half: None,
-            events: VecDeque::new(),
+            may_be_pasted: false,
+            came: VecDeque::new(),
         }
     }
 
     /// Whether a paste has begun whose end did not come yet.
     pub fn is_in_a_paste(&self) -> bool {
         self.pasted.is_some()
+    }
+
+    /// Whether a paste or a sequence has begun and is not at its end.
+    pub fn is_half_told(&self) -> bool {
+        self.is_in_a_paste() || self.outer.is_begun || self.inner.is_begun
+    }
+
+    /// Ends what was begun, since nothing came for so long that its end is lost. A paste is handed over as far as it
+    /// came, and what comes next may be the rest of it.
+    pub fn end_what_was_begun(&mut self) {
+        self.outer = Sequences::default();
+        self.inner = Sequences::default();
+        self.half = None;
+        if let Some(mut text) = self.pasted.take() {
+            let tail = PASTE_ENDS
+                .char_indices()
+                .map(|(place, _)| &PASTE_ENDS[place..]);
+            let spoiled = tail
+                .map(str::len)
+                .find(|length| text.ends_with(&PASTE_ENDS[PASTE_ENDS.len() - length..]));
+            text.truncate(text.len() - spoiled.unwrap_or(0));
+            self.push(Event::Paste(text), None);
+            self.may_be_pasted = true;
+        }
+    }
+
+    pub fn trust_the_keys_again(&mut self) {
+        self.may_be_pasted = false;
+    }
+
+    pub fn push(&mut self, event: Event, record: Option<Record>) {
+        self.came.push_back(Came {
+            event,
+            record,
+            may_be_pasted: self.may_be_pasted,
+        });
+    }
+
+    /// The keys nobody read, as a program without marks reads them. A paste is not among them: it was meant for what
+    /// was on the screen then, and would act as keys.
+    pub fn take_unread_keys(&mut self) -> Vec<Record> {
+        let mut keys = Vec::new();
+        for came in self.came.drain(..) {
+            match came.event {
+                Event::Key(key) if !came.may_be_pasted => {
+                    keys.push(came.record.unwrap_or_else(|| Record::of_key(&key)));
+                }
+                Event::Paste(mut text) => wipe(&mut text),
+                _ => {}
+            }
+        }
+        keys
     }
 
     pub fn take(&mut self, record: &Record) {
@@ -309,17 +414,22 @@ impl Records {
                 }
             }
             Said::Sequence(parameters, '~') if parameters == "200" => {
-                self.pasted = Some(String::new());
+                self.may_be_pasted = false;
+                self.pasted.get_or_insert_default();
             }
             Said::Sequence(parameters, '~') if parameters == "201" => {
-                self.events.extend(self.pasted.take().map(Event::Paste));
+                self.may_be_pasted = false;
+                if let Some(text) = self.pasted.take() {
+                    self.push(Event::Paste(text), None);
+                }
             }
             Said::Sequence(parameters, last) if parameters.starts_with('?') => {
                 self.answered.hear(&parameters, last);
             }
             Said::Sequence(parameters, last) if self.pasted.is_none() => {
-                let key = key_of_sequence(&parameters, last);
-                self.events.extend(key.map(Event::Key));
+                if let Some(key) = key_of_sequence(&parameters, last) {
+                    self.push(Event::Key(key), None);
+                }
             }
             Said::Sequence(..) => {}
         }
@@ -333,7 +443,7 @@ impl Records {
         if self.pasted.is_some() {
             self.paste(character);
         } else {
-            self.events.push_back(Event::Key(typed(character)));
+            self.push(Event::Key(typed(character)), None);
         }
     }
 
@@ -356,14 +466,20 @@ impl Records {
             KeyEventKind::Release
         };
         let key = KeyEvent::new_with_kind(code, record.modifiers(), kind);
-        // Without marks a key held down would look like a paste.
-        let count = if self.are_pastes_marked && record.is_down {
+        // Where it is guessed what a paste is, a key held down would look like one.
+        let count = if self.are_pastes_marked && !self.may_be_pasted && record.is_down {
             record.repeats.max(1)
         } else {
             1
         };
         for _ in 0..count {
-            self.events.push_back(Event::Key(key));
+            self.push(
+                Event::Key(key),
+                Some(Record {
+                    repeats: 1,
+                    ..*record
+                }),
+            );
         }
     }
 
@@ -412,7 +528,12 @@ impl Records {
 impl Drop for Records {
     fn drop(&mut self) {
         if let Some(text) = self.pasted.as_mut() {
-            crate::typing::wipe(text);
+            wipe(text);
+        }
+        for came in &mut self.came {
+            if let Event::Paste(text) = &mut came.event {
+                wipe(text);
+            }
         }
     }
 }
@@ -461,6 +582,7 @@ mod tests {
                     unit,
                     state,
                     repeats: 1,
+                    ..Record::default()
                 })
             })
             .concat()
@@ -481,8 +603,9 @@ mod tests {
         }
         let is_let_go = |event: &Event| matches!(event, Event::Key(key) if key.is_release());
         records
-            .events
+            .came
             .drain(..)
+            .map(|came| came.event)
             .filter(|event| !is_let_go(event))
             .collect()
     }
@@ -535,6 +658,13 @@ mod tests {
     fn a_paste_right_behind_an_escape_is_still_marked() {
         let sent = "\u{1b}\u{1b}[200~\r\u{1b}[201~";
         let expected = [plain(KeyCode::Esc), Event::Paste("\n".to_owned())];
+        assert_eq!(events_of(&mut records(), sent), expected);
+    }
+
+    #[test]
+    fn a_begin_inside_a_paste_takes_nothing_of_it() {
+        let sent = "\u{1b}[200~first\u{1b}[200~second\u{1b}[201~";
+        let expected = [Event::Paste("firstsecond".to_owned())];
         assert_eq!(events_of(&mut records(), sent), expected);
     }
 
@@ -623,12 +753,67 @@ mod tests {
             assert!(events_of(&mut records, text).is_empty());
             records.answered
         };
-        let knows_both = answered("\u{1b}[?2004;2$y\u{1b}[?9001;1$y\u{1b}[?61;6c");
-        assert!(knows_both.is_whole && knows_both.can_tell_a_paste());
-        let knows_one = answered("\u{1b}[?2004;0$y\u{1b}[?9001;2$y\u{1b}[?61;6c");
-        assert!(knows_one.is_whole && !knows_one.can_tell_a_paste());
-        let knows_none = answered("\u{1b}[?1;0c");
-        assert!(knows_none.is_whole && !knows_none.can_tell_a_paste());
+        let knows_both = answered("\u{1b}[?2004;2$y\u{1b}[?9001;1$y");
+        assert!(knows_both.is_whole() && knows_both.can_tell_a_paste());
+        let knows_one = answered("\u{1b}[?2004;0$y\u{1b}[?9001;2$y");
+        assert!(knows_one.is_whole() && !knows_one.can_tell_a_paste());
+        let anothers = answered("\u{1b}[?61;6c\u{1b}[?25;1$y\u{1b}[?2004;2$y\u{1b}[?61;6c");
+        assert!(!anothers.is_whole() && !anothers.can_tell_a_paste());
+    }
+
+    #[test]
+    fn a_paste_without_its_end_is_handed_over_and_its_rest_is_no_key_for_certain() {
+        let mut records = records();
+        assert!(events_of(&mut records, "\u{1b}[200~ab").is_empty());
+        assert!(events_of(&mut records, "1~").is_empty());
+        records.end_what_was_begun();
+        for record in character_records("c") {
+            records.take(&record);
+        }
+        let came: Vec<_> = records.came.drain(..).collect();
+        assert_eq!(came[0].event, Event::Paste("ab".to_owned()));
+        assert_eq!(came[1].event, plain(KeyCode::Char('c')));
+        assert!(came[1].may_be_pasted);
+        records.trust_the_keys_again();
+        records.take(&character_records("t")[0]);
+        assert!(!records.came.pop_front().expect("a key").may_be_pasted);
+        assert!(events_of(&mut records, "\u{1b}[201~").is_empty());
+        for record in character_records("d") {
+            records.take(&record);
+        }
+        assert!(!records.came[0].may_be_pasted);
+    }
+
+    #[test]
+    fn a_mark_that_was_cut_off_takes_no_later_key_with_it() {
+        let mut records = records();
+        assert!(events_of(&mut records, "\u{1b}[20").is_empty());
+        assert!(records.is_half_told());
+        records.end_what_was_begun();
+        assert_eq!(events_of(&mut records, "k"), [plain(KeyCode::Char('k'))]);
+    }
+
+    #[test]
+    fn unread_keys_are_told_as_their_records_and_a_paste_is_not() {
+        let mut records = records();
+        let sent = [
+            typed_with(0x43, 3, 0x0008),
+            "\u{1b}[200~q\u{1b}[201~\u{1b}[1;5B".to_owned(),
+        ];
+        for record in character_records(&sent.concat()) {
+            records.take(&record);
+        }
+        let expected = [
+            (0x43, true, 3, 0x0008),
+            (0x43, false, 3, 0x0008),
+            (DOWN, true, 0, 0x0004),
+        ];
+        let keys = records.take_unread_keys();
+        let told = keys
+            .iter()
+            .map(|one| (one.key, one.is_down, one.unit, one.state));
+        assert_eq!(told.collect::<Vec<_>>(), expected);
+        assert_eq!(keys[0].scan_code, 7);
     }
 
     #[test]
@@ -645,6 +830,7 @@ mod tests {
         }
         let code = KeyCode::Char('a');
         let let_go = KeyEvent::new_with_kind(code, KeyModifiers::NONE, KeyEventKind::Release);
-        assert_eq!(records.events, [plain(code), Event::Key(let_go)]);
+        let came = records.came.drain(..).map(|came| came.event);
+        assert_eq!(came.collect::<Vec<_>>(), [plain(code), Event::Key(let_go)]);
     }
 }

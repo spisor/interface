@@ -268,7 +268,7 @@ impl Walk<'_> {
         source: &mut Source,
         painter: &Painter,
     ) -> Result<Ending, Refused> {
-        let mut arrivals = Arrivals::new(has_pastes_as_keys());
+        let mut arrivals = Arrivals::new(has_pastes_as_keys);
         self.asked.change();
         let mut was_told = false;
         let mut drawn_at = None;

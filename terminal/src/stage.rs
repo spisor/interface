@@ -116,10 +116,11 @@ fn enter() -> Result<(), String> {
     Ok(())
 }
 
-/// Whether what is pasted comes as keys, which only an older Windows console does.
+/// Whether the key handed over last may be pasted: every key of a Windows console that marks no paste, and what comes
+/// behind a paste whose end was lost.
 pub fn has_pastes_as_keys() -> bool {
     #[cfg(windows)]
-    return !crate::console::are_pastes_marked();
+    return crate::console::may_be_pasted();
     #[cfg(unix)]
     false
 }
@@ -197,6 +198,10 @@ pub fn is_gone() -> bool {
 /// Puts the terminal back for another program, until [`take_back`].
 pub fn hand_over() {
     let modes = before().clone();
+    #[cfg(windows)]
+    if modes.is_some() {
+        crate::console::hand_over();
+    }
     put_back();
     if modes.is_some() {
         *handed_over() = modes;

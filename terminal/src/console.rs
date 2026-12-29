@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, stdout};
 use std::os::windows::io::AsRawHandle;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,8 @@ use ratatui::crossterm::style::Print;
 use windows_sys::Win32::Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Console::{
     ENABLE_VIRTUAL_TERMINAL_INPUT, FlushConsoleInputBuffer, GetConsoleMode, INPUT_RECORD,
-    KEY_EVENT, ReadConsoleInputW, SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT,
+    INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0, ReadConsoleInputW,
+    SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT, WriteConsoleInputW,
 };
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -22,10 +24,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow
 
 use crate::records::{Answered, Record, Records};
 
-/// How long a console may take to say what it can do. Every console says something, and mostly at once.
+/// How long a console may take to say what it can do. One that knows neither says nothing, and is waited for in vain.
 const LONGEST_ANSWER: Duration = Duration::from_millis(500);
-/// Asks for marks around a paste, for whole records, and for the answer every console gives.
-const QUESTIONS: &str = "\u{1b}[?2004$p\u{1b}[?9001$p\u{1b}[c";
+/// How long nothing may come before a paste counts as over whose end the console spoiled. The rest of one that only comes
+/// slowly is no longer known for a paste.
+const END_IS_LOST: Duration = Duration::from_secs(2);
+/// How long nothing may come before the keys behind such a paste are typed ones for sure.
+const REST_IS_OVER: Duration = Duration::from_secs(7);
+/// Asks for marks around a paste and for whole records.
+const QUESTIONS: &str = "\u{1b}[?2004$p\u{1b}[?9001$p";
 const RECORDS_AT_ONCE: usize = 128;
 const WRITE_WHOLE_RECORDS: &str = "\u{1b}[?9001h";
 const WRITE_RECORDS_NO_MORE: &str = "\u{1b}[?9001l";
@@ -34,7 +41,11 @@ const WRITE_RECORDS_NO_MORE: &str = "\u{1b}[?9001l";
 struct Reading {
     input: File,
     records: Records,
+    last_came: Instant,
 }
+
+/// Whether the event handed over last may be the rest of a paste whose end was lost.
+static MAY_BE_PASTED: AtomicBool = AtomicBool::new(false);
 
 static READING: Mutex<Option<Reading>> = Mutex::new(None);
 
@@ -67,6 +78,7 @@ impl Reading {
         Ok(Reading {
             input: open_input()?,
             records: Records::new(written_on),
+            last_came: Instant::now(),
         })
     }
 
@@ -109,9 +121,11 @@ impl Reading {
             KEY_EVENT => {
                 // SAFETY: its type says which of them it is.
                 let key = unsafe { record.Event.KeyEvent };
+                self.last_came = Instant::now();
                 self.records.take(&Record {
                     is_down: key.bKeyDown != 0,
                     key: key.wVirtualKeyCode,
+                    scan_code: key.wVirtualScanCode,
                     // SAFETY: the console is read by its wide function.
                     unit: unsafe { key.uChar.UnicodeChar },
                     state: key.dwControlKeyState,
@@ -122,7 +136,7 @@ impl Reading {
                 // SAFETY: as above.
                 let size = unsafe { record.Event.WindowBufferSizeEvent.dwSize };
                 let [columns, lines] = [size.X, size.Y].map(|one| one.try_into().unwrap_or(0));
-                self.records.events.push_back(Event::Resize(columns, lines));
+                self.records.push(Event::Resize(columns, lines), None);
             }
             _ => {}
         }
@@ -132,7 +146,7 @@ impl Reading {
     fn ask(&mut self) -> io::Result<Answered> {
         execute!(stdout(), Print(QUESTIONS))?;
         let began = Instant::now();
-        while !self.records.answered.is_whole && began.elapsed() < LONGEST_ANSWER {
+        while !self.records.answered.is_whole() && began.elapsed() < LONGEST_ANSWER {
             self.take(LONGEST_ANSWER.saturating_sub(began.elapsed()))?;
         }
         Ok(self.records.answered)
@@ -156,6 +170,53 @@ impl Reading {
         self.records.are_pastes_marked = true;
         Ok(())
     }
+
+    /// Looks at how long nothing came, once nothing waits to be read.
+    fn hear_the_silence(&mut self) {
+        let silence = self.last_came.elapsed();
+        if self.records.is_half_told() && silence >= END_IS_LOST {
+            self.records.end_what_was_begun();
+        }
+        if silence >= REST_IS_OVER {
+            self.records.trust_the_keys_again();
+        }
+    }
+
+    /// How long to wait at most, as something begun may have lost its end.
+    fn patience(&self, left: Duration) -> Duration {
+        if self.records.is_half_told() {
+            left.min(END_IS_LOST.saturating_sub(self.last_came.elapsed()))
+        } else {
+            left
+        }
+    }
+
+    /// Puts keys back into the input for whoever reads next.
+    fn put_in(&self, keys: &[Record]) {
+        let records: Vec<INPUT_RECORD> = keys.iter().map(input_record).collect();
+        let count = u32::try_from(records.len()).unwrap_or(u32::MAX);
+        let mut written = 0;
+        // SAFETY: the handle is open, and as many are read as there are.
+        unsafe { WriteConsoleInputW(self.handle(), records.as_ptr(), count, &raw mut written) };
+    }
+}
+
+fn input_record(key: &Record) -> INPUT_RECORD {
+    INPUT_RECORD {
+        EventType: KEY_EVENT as u16,
+        Event: INPUT_RECORD_0 {
+            KeyEvent: KEY_EVENT_RECORD {
+                bKeyDown: key.is_down.into(),
+                wRepeatCount: key.repeats,
+                wVirtualKeyCode: key.key,
+                wVirtualScanCode: key.scan_code,
+                uChar: KEY_EVENT_RECORD_0 {
+                    UnicodeChar: key.unit,
+                },
+                dwControlKeyState: key.state,
+            },
+        },
+    }
 }
 
 /// Begins to read the console, which is raw and was asked for marks around a paste. One that cannot mark a paste is
@@ -173,19 +234,43 @@ pub fn are_pastes_marked() -> bool {
     held(&MODE_BEFORE).is_some()
 }
 
+/// Whether the event handed over last may be pasted without a mark.
+pub fn may_be_pasted() -> bool {
+    !are_pastes_marked() || MAY_BE_PASTED.load(Ordering::Acquire)
+}
+
+/// Has the console tell its keys as before; whether it had been asked for more.
+fn unmark(input: HANDLE) -> bool {
+    let Some(mode) = held(&MODE_BEFORE).take() else {
+        return false;
+    };
+    let _ = execute!(stdout(), Print(WRITE_RECORDS_NO_MORE));
+    // SAFETY: the handle is open.
+    unsafe { SetConsoleMode(input, mode) };
+    true
+}
+
 /// Puts the input back as it was. A key that came since the last look would be text for whoever reads next, so it is
 /// dropped.
 pub fn stop_marking() {
-    let Some(mode) = held(&MODE_BEFORE).take() else {
+    if let Ok(input) = open_input()
+        && unmark(input.as_raw_handle())
+    {
+        // SAFETY: the handle is open.
+        unsafe { FlushConsoleInputBuffer(input.as_raw_handle()) };
+    }
+}
+
+/// Puts the input back as it was for another program, with the keys that were typed ahead for it.
+pub fn hand_over() {
+    let Some(mut reading) = held(&READING).take() else {
         return;
     };
-    let _ = execute!(stdout(), Print(WRITE_RECORDS_NO_MORE));
-    if let Ok(input) = open_input() {
-        // SAFETY: the handle is open.
-        unsafe {
-            SetConsoleMode(input.as_raw_handle(), mode);
-            FlushConsoleInputBuffer(input.as_raw_handle());
-        }
+    unmark(reading.handle());
+    while matches!(reading.take(Duration::ZERO), Ok(true)) {}
+    let keys = reading.records.take_unread_keys();
+    if !keys.is_empty() {
+        reading.put_in(&keys);
     }
 }
 
@@ -202,14 +287,20 @@ pub fn next_event(wait: Duration) -> io::Result<Option<Event>> {
     };
     let mut began = Instant::now();
     loop {
-        if let Some(event) = reading.records.events.pop_front() {
-            return Ok(Some(event));
+        if let Some(came) = reading.records.came.pop_front() {
+            MAY_BE_PASTED.store(came.may_be_pasted, Ordering::Release);
+            return Ok(Some(came.event));
         }
-        if !reading.take(wait.saturating_sub(began.elapsed()))? {
+        let left = wait.saturating_sub(began.elapsed());
+        if reading.take(reading.patience(left))? {
+            if reading.records.is_in_a_paste() {
+                began = Instant::now();
+            }
+            continue;
+        }
+        reading.hear_the_silence();
+        if reading.records.came.is_empty() && began.elapsed() >= wait {
             return Ok(None);
-        }
-        if reading.records.is_in_a_paste() {
-            began = Instant::now();
         }
     }
 }

@@ -253,6 +253,14 @@ what the system told the program already, so repeated hangups count as one.
   they send it SIGCONT from another window. Start the program itself, or let the script end in `exec`.
 - A Windows console is asked whether it marks a paste. Nothing tells a paste from typed keys on one that does not: there, keys
   read within 20 milliseconds of each other are taken for a paste, so keys typed while a page is busy can be lost.
+- A pseudo console of Windows reads its input 4096 bytes at a time and spoils a mark that crosses that border. Where the end of
+  a paste is spoiled, the paste counts as over once nothing came for 2 seconds, and what is typed before that goes into it,
+  Ctrl+C too. Keys behind it are then told from a paste by their pace, as above, until the next mark or 7 seconds of silence.
+  **Where the beginning is spoiled, nothing tells the paste, and its text acts as keys.** So does the rest of a paste that
+  paused for longer than those 7 seconds.
+- On Windows a paste nobody read yet when the terminal is handed over is dropped. Keys typed ahead go to the other program.
+- A program that is killed outright on Windows leaves the console telling keys as text (`ESC [ ? 9001 h` and the input's own
+  mode), so what is typed next in that window may be unreadable. A new window ends it.
 - A window closed in the very moment a key is read may leave the program running without a window, on one processor:
   crossterm 0.29 never returns from reading a terminal that is gone. The library looks before it lets it read, so the
   moment is short.

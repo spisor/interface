@@ -52,9 +52,10 @@ impl Pasted {
 }
 
 /// The terminal's events in their order.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Arrivals {
-    has_pastes_as_keys: bool,
+    /// Asked for every key, since a terminal may be another one once it was handed over and taken back.
+    has_pastes_as_keys: fn() -> bool,
     left_over: VecDeque<Event>,
     pressed: Vec<char>,
 }
@@ -148,10 +149,11 @@ fn without_marks(text: &str) -> &str {
 }
 
 impl Arrivals {
-    pub fn new(has_pastes_as_keys: bool) -> Arrivals {
+    pub fn new(has_pastes_as_keys: fn() -> bool) -> Arrivals {
         Arrivals {
             has_pastes_as_keys,
-            ..Arrivals::default()
+            left_over: VecDeque::new(),
+            pressed: Vec::new(),
         }
     }
 
@@ -164,7 +166,7 @@ impl Arrivals {
         Ok(Some(match arrived {
             None => return Ok(None),
             Some(Event::Paste(text)) => Arrived::Paste(text),
-            Some(Event::Key(key)) if self.has_pastes_as_keys => {
+            Some(Event::Key(key)) if (self.has_pastes_as_keys)() => {
                 self.pasted_or_typed(key, source)?
             }
             Some(Event::Key(key)) if key.kind == KeyEventKind::Press => Arrived::Key(key),
@@ -232,6 +234,10 @@ impl Arrivals {
                     }
                     None => {}
                 },
+                Some(paste @ Event::Paste(_)) => {
+                    self.left_over.push_back(paste);
+                    return Ok(None);
+                }
                 Some(_) => {}
             }
         }
@@ -283,7 +289,7 @@ mod tests {
             waiting.extend(part.into_iter().map(Some));
             waiting.push_back(None);
         }
-        let mut arrivals = Arrivals::new(true);
+        let mut arrivals = Arrivals::new(|| true);
         let mut all = Vec::new();
         while !waiting.is_empty() || !arrivals.left_over.is_empty() {
             let mut source = |_: Duration| Ok(waiting.pop_front().flatten());
@@ -362,12 +368,41 @@ mod tests {
     #[test]
     fn a_terminal_that_marks_its_pastes_hands_its_keys_over_as_they_come() {
         let mut waiting: VecDeque<Event> = as_keys("jq").into();
-        let mut arrivals = Arrivals::new(false);
+        let mut arrivals = Arrivals::new(|| false);
         let mut source = |_: Duration| Ok(waiting.pop_front());
         let first = arrivals
             .next(Duration::ZERO, &mut source)
             .expect("it reads");
         assert_eq!(first, Some(pressed(KeyCode::Char('j'))));
+    }
+
+    #[test]
+    fn a_marked_paste_behind_what_may_be_pasted_is_not_lost() {
+        let mut came = as_keys("ab");
+        came.push(Event::Paste("c\n".to_owned()));
+        assert_eq!(arrived(vec![came]), [pasted("ab"), pasted("c\n")]);
+    }
+
+    #[test]
+    fn whether_a_paste_comes_as_keys_is_asked_for_every_key() {
+        thread_local!(static IS_SO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        let mut arrivals = Arrivals::new(|| IS_SO.get());
+        let mut waiting: VecDeque<Event> = as_keys("s\n").into();
+        let mut source = |_: Duration| Ok(waiting.pop_front());
+        let mut next = || {
+            arrivals
+                .next(Duration::ZERO, &mut source)
+                .expect("it reads")
+        };
+        assert_eq!(next(), Some(pressed(KeyCode::Char('s'))));
+        assert_eq!(next(), Some(Arrived::Other));
+        IS_SO.set(true);
+        waiting.extend(as_keys("s\n"));
+        let mut source = |_: Duration| Ok(waiting.pop_front());
+        let all = arrivals
+            .next(Duration::ZERO, &mut source)
+            .expect("it reads");
+        assert_eq!(all, Some(pasted("\ns\n")));
     }
 
     #[test]
