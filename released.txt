@@ -1,8 +1,17 @@
 # What the last release holds of this repo: each program with its number, the commit it was built from, and where the
 # number stands. CI refuses a program that changed since and kept its number. The release writes the numbers and commits.
 program spisor-interface 0.5.0 0144f4a7465552196cd0940939fb1d1223791a3a Cargo.toml version =
+program terminal_pages - - terminal/library.json "version":
 
 # No program is built from these.
 without * .github
 without * CONTENT.md
 without * tests
+without * terminal/tests
+
+# The library that draws is a crate of its own, which uses neither the program's code nor a sibling.
+without terminal_pages build.rs
+without terminal_pages src
+without terminal_pages theme
+without terminal_pages siblings/library
+without terminal_pages siblings/rust
