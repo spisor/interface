@@ -37,7 +37,7 @@
       "at": [
         "github:1471393328"
       ],
-      "commit": "dba9450b358dd650a7b424cbfd4211d74bd35ce6",
+      "commit": "18858667cea9b9c9a254b5f69ec5e52cbe9d843c",
       "path": "siblings/rust"
     },
     {
@@ -45,7 +45,7 @@
       "at": [
         "github:1434914426"
       ],
-      "commit": "78dec3998a8eee8d90fa2ea3ea3d7e665d3bfe2b",
+      "commit": "4efb1931224335e521769518fe0471af9828ea19",
       "path": "siblings/library",
       "nested": [
         "core",

@@ -51,8 +51,11 @@ with the session, and what can be done with an account comes from what the plugi
 - A plugin's settings that its manifest calls `advanced` stand below the others.
 
 **A paste is one text on every page** and goes into a field alone, as one line: line breaks at its end are dropped, one
-within is refused. A Windows console hands a paste over as keys, so there `src/terminal/paste.rs` takes keys that come
-sooner after each other than a hand types them as one paste, with the marks a terminal puts around it or without. What
+within is refused. A Windows console records a pasted key just as a typed one, so there `terminal/src/console.rs` asks it to
+mark its pastes and to write every key out as its whole record, which `terminal/src/records.rs` reads: keys that queued up
+while a page was busy stay keys, and a paste is never taken for keys. A console is read as it is
+until it says that it can do that, and there `terminal/src/paste.rs` still takes keys that come sooner after each other than
+a hand types them as one paste. What
 still comes when the interface is left is dropped, so no part of it reaches the shell. Control with Alt is a character,
 since that is how a Windows console tells of AltGr.
 
@@ -66,6 +69,14 @@ running action was stopped: a POSIX action leads a process group of its own, so 
 component enum is generated at build time from `runtime`'s `ui.h` at the commit `repo.json` pins, and the drawing
 matches it without a wildcard, so a component C adds fails the build until it is drawn. Every colour comes from one token file, `theme/tokens.json`, through a role, in
 truecolour, the 256 or the 16 colour palette, or none at all when the session C answers says `NO_COLOR` asks for none.
+
+**The terminal library** is a crate of its own in `terminal/`, and knows nothing of spisor. It draws pages for a program in
+any language, as a shared library whose contract `terminal.pages.0` the pinned library offers in
+`include/terminal/pages.contracts`; what each operation does is in `terminal/CONTRACT.md`. This program is built from the
+same crate in Rust: rows, frame, wrapping, typing, paste, colours by role, signals and putting the terminal back are the library's, while the pages, the model and the
+token file are this program's. The library is built with `--profile smallest-library`, since a panic must end in a refusal
+there and not end the program. `terminal/library.json` states the `libraryForm` the pinned library knows, without which a
+catalog leaves the library out.
 
 ## What it is not
 
@@ -82,6 +93,8 @@ them out there, and locally each is a clone of, or a link to, a checkout at the 
 `weivel-rust` from `siblings/rust`, so the commit `repo.json` pins is the one compiled, and the `install_pins` test runs
 the library's `cmake/check_install_pins.cmake` over these pins, the one check every install answers to.
 
-With `CARGO_TARGET_DIR=build/cargo`, `cargo run -p native` builds the library's `runtime`, `runtime-testing` and action
-fixture and the core and standard they link, in Release, into `build/native`, and `cargo test --workspace --locked` then runs every
-test. `cargo test --profile smallest --test size` prints the size of the binary an interface item ships.
+With `CARGO_TARGET_DIR=build/cargo`, `cargo run -p native` builds the library's `runtime`, `runtime-testing`, action
+fixture and `spisor-host` and the core and standard they link, in Release, into `build/native`, beside weivel's tool for the authors of
+libraries, which it fetches at the commit it names, and `cargo test --workspace --locked` then runs every
+test. `cargo test --profile smallest --test size` prints the size of the binary an interface item ships and of the terminal
+library. Its tests run the finished library in a pseudo terminal, called through what it says of itself.

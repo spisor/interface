@@ -134,7 +134,7 @@ fn services_of(
         config: service("config")?,
         places: service("places")?,
         install: service("install")?,
-        processes: service("processes")?,
+        processes: service("processes.2")?,
         settings: service("settings")?,
     })
 }

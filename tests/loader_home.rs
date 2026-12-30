@@ -22,7 +22,8 @@ use spisor_interface::runtime_client::{
 };
 use spisor_interface::terminal::keys::{self, Outcome};
 use spisor_interface::terminal::{Cursor, draw};
-use spisor_interface::theme::{ColourDepth, Scheme, Theme};
+use spisor_interface::theme::themed;
+use terminal_pages::theme::{ColourDepth, Scheme};
 use weivel_rust::host::Tree;
 
 const CAPABILITY: &str = "fixture:models";
@@ -256,7 +257,7 @@ impl Home {
         self.cursor.settle(&self.model);
         let mut terminal =
             Terminal::new(TestBackend::new(width, height)).expect("the test terminal is made");
-        let theme = Theme::new(Scheme::Dark, None);
+        let theme = themed(Scheme::Dark, None);
         terminal
             .draw(|frame| draw(frame, &self.model, &self.cursor, &theme, depth))
             .expect("the frame draws");

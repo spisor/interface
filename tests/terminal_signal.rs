@@ -7,7 +7,7 @@ use std::sync::mpsc::channel;
 
 use fixture_home::{FixtureHome, HANG_ACTION, PATIENCE, client};
 use spisor_interface::model::{ActionResult, Message};
-use spisor_interface::signals::stop_actions_on_signal;
+use spisor_interface::terminal::stop_actions_on_signal;
 use spisor_interface::work::Actions;
 
 #[cfg(unix)]
@@ -25,7 +25,7 @@ fn signal_this_process() {
     use windows_sys::Win32::System::Console::CTRL_CLOSE_EVENT;
     let (sender, handled) = channel();
     std::thread::spawn(move || {
-        let _ = sender.send(spisor_interface::signals::console_event(CTRL_CLOSE_EVENT));
+        let _ = sender.send(terminal_pages::signals::console_event(CTRL_CLOSE_EVENT));
     });
     assert_eq!(
         handled
@@ -45,7 +45,7 @@ fn a_terminal_signal_stops_every_running_action_before_the_interface_ends() {
     let run = home.run_on_a_worker(&request, &actions);
     let hung = home.hung_processes();
     let (ended, signalled) = channel();
-    stop_actions_on_signal(actions.clone(), move |_signal| {
+    let _signals = stop_actions_on_signal(actions.clone(), move |_signal| {
         let _ = ended.send(());
     })
     .expect("the signals are taken");

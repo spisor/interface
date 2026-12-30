@@ -495,61 +495,56 @@ fn write_scales(source: &mut String, colours: &Colours) {
     );
 }
 
+/// The background of the interface's own that the library has no role for.
+const SURFACE: &str = "surface";
+
+fn steps_of(role: &Role, colours: &Colours) -> String {
+    let mut steps = "[".to_owned();
+    for step in &role.steps {
+        let _ = write!(
+            steps,
+            "RoleStep {{ scale: {}, step: {}, ansi16: {} }}, ",
+            scale_of(&step.scale, colours),
+            step.step,
+            ansi16_of(&step.ansi16)
+        );
+    }
+    steps + "]"
+}
+
+/// A role the library knows and the file does not name, or the other way round, does not compile.
 fn write_roles(source: &mut String, roles: &[Role], colours: &Colours) {
-    source.push_str(
-        "/// Every role the token file names, the only colours the interface draws with.\n\
-         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum Role {\n",
-    );
-    for role in roles {
-        let _ = writeln!(source, "    {},", variant_name(&role.name));
+    let (own, known): (Vec<&Role>, Vec<&Role>) =
+        roles.iter().partition(|role| role.name == SURFACE);
+    let [surface] = own.as_slice() else {
+        refuse("role", "names no surface");
+    };
+    if surface.use_variant != "Background" {
+        refuse("role.light.surface", "is no background");
     }
     let _ = writeln!(
         source,
-        "}}\n\nimpl Role {{\n    /// Every role, by name.\n    pub const ALL: [Role; {}] = [",
-        roles.len()
+        "const SURFACE_STEPS: [RoleStep; 2] = {};\n",
+        steps_of(surface, colours)
     );
-    for role in roles {
-        let _ = writeln!(source, "        Role::{},", variant_name(&role.name));
-    }
-    source.push_str("    ];\n\n    /// The role's name in the token file.\n    pub fn name(self) -> &'static str {\n        match self {\n");
-    for role in roles {
+    source.push_str("fn role_steps(role: Role) -> [RoleStep; 2] {\n    match role {\n");
+    for role in &known {
+        let steps = steps_of(role, colours);
         let _ = writeln!(
             source,
-            "            Role::{} => \"{}\",",
-            variant_name(&role.name),
-            role.name
+            "        Role::{} => {steps},",
+            variant_name(&role.name)
         );
     }
-    source.push_str("        }\n    }\n\n    /// What the role colours.\n    pub fn role_use(self) -> RoleUse {\n        match self {\n");
-    for role in roles {
+    source.push_str("    }\n}\n\n");
+    for role in known {
         let _ = writeln!(
             source,
-            "            Role::{} => RoleUse::{},",
+            "const _: () = assert!(matches!(Role::{}.role_use(), RoleUse::{}));",
             variant_name(&role.name),
             role.use_variant
         );
     }
-    source.push_str(
-        "        }\n    }\n\n    fn steps(self) -> [RoleStep; 2] {\n        match self {\n",
-    );
-    for role in roles {
-        let _ = write!(
-            source,
-            "            Role::{} => [",
-            variant_name(&role.name)
-        );
-        for step in &role.steps {
-            let _ = write!(
-                source,
-                "RoleStep {{ scale: {}, step: {}, ansi16: {} }}, ",
-                scale_of(&step.scale, colours),
-                step.step,
-                ansi16_of(&step.ansi16)
-            );
-        }
-        source.push_str("],\n");
-    }
-    source.push_str("        }\n    }\n}\n\n");
 }
 
 /// The Rust the token file at `path` turns into, for `$OUT_DIR/theme.rs`.
@@ -605,7 +600,7 @@ mod tests {
 
     #[test]
     fn the_committed_token_file_is_read() {
-        assert!(generated_from(&tokens().to_string()).contains("pub enum Role"));
+        assert!(generated_from(&tokens().to_string()).contains("fn role_steps"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "spisor-interface"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.100"
 description = "spisor's terminal interface: it draws runtime's ui service and decides nothing itself."
@@ -23,14 +23,14 @@ harness = false
 
 [dependencies]
 weivel-rust.workspace = true
-ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
+ratatui.workspace = true
+terminal-pages = { path = "terminal", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
-signal-hook = "=0.3.18"
-libc = "=0.2.191"
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Time"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Time"] }
 
 [build-dependencies]
 serde_json.workspace = true
@@ -46,10 +46,19 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# A library must catch its own panics, which it cannot once they end the program.
+[profile.smallest-library]
+inherits = "smallest"
+panic = "unwind"
+
 [workspace]
-members = ["scripts/native"]
+members = ["scripts/native", "terminal"]
 exclude = ["siblings"]
 
 [workspace.dependencies]
 weivel-rust = { path = "siblings/rust" }
 serde_json = "=1.0.154"
+ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
+signal-hook = "=0.3.18"
+libc = "=0.2.191"
+windows-sys = "=0.61.2"
