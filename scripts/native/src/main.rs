@@ -1,10 +1,11 @@
 //! Builds the native siblings the tests load from the library's own CMake project in Release, so the core and the
 //! standard are the very checkouts runtime links, and gathers them into `build/native`: the core's and the standard's
 //! shared libraries at its root, runtime and runtime-testing each with its declaration beside it in a folder of its
-//! own, and the library's action fixture, the native language host entry a test runs an action through. Beside them
-//! stands weivel's own tool for the authors of libraries. It is no part of an install, whose pins are one tested set, so
-//! it is fetched here at a commit of its own. With it, the C header of the terminal library is made as somebody else would
-//! make it, and an invented library of theirs is built against that.
+//! own, the library's action fixture, the native language host entry a test runs an action through, and `spisor-host`,
+//! whose builder of catalogs a test hands the terminal library to. Beside them stands weivel's own tool for the authors
+//! of libraries. It is no part of an install, whose pins are one tested set, so it is fetched here at a commit of its
+//! own. With it, the C header of the terminal library is made as somebody else would make it, and an invented library of
+//! theirs is built against that.
 
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
 use std::fs;
@@ -28,7 +29,7 @@ struct BuiltLibrary {
     declaration: Option<&'static str>,
 }
 
-const LIBRARIES: [BuiltLibrary; 5] = [
+const LIBRARIES: [BuiltLibrary; 6] = [
     BuiltLibrary {
         target: "weivel_core_shared",
         built: Built::SharedLibrary,
@@ -67,6 +68,14 @@ const LIBRARIES: [BuiltLibrary; 5] = [
         file_stem: "action_fixture",
         built_under: "bin",
         gathered_under: "action-fixture",
+        declaration: None,
+    },
+    BuiltLibrary {
+        target: "spisor_host",
+        built: Built::Program,
+        file_stem: "spisor-host",
+        built_under: "bin",
+        gathered_under: "",
         declaration: None,
     },
 ];

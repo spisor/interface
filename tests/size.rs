@@ -3,9 +3,11 @@
 //!
 //! A target without the standard harness, so its lines reach the log of a run that passes.
 
-use std::env::consts::{ARCH, DLL_PREFIX, DLL_SUFFIX, OS};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+#[path = "support/terminal_library.rs"]
+mod terminal_library;
+
+use std::env::consts::{ARCH, OS};
+use std::path::Path;
 
 const LIBRARY_PROFILE: &str = "smallest-library";
 
@@ -21,26 +23,14 @@ fn print_size(name: &str, file: &Path) {
     );
 }
 
-fn built_library() -> PathBuf {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("library");
-    let built = Command::new(env!("CARGO"))
-        .args(["build", "--locked", "--package", "terminal-pages"])
-        .args(["--profile", LIBRARY_PROFILE, "--target-dir"])
-        .arg(&folder)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .status()
-        .expect("cargo starts");
-    assert!(built.success(), "the library is not built");
-    folder
-        .join(LIBRARY_PROFILE)
-        .join(format!("{DLL_PREFIX}terminal_pages{DLL_SUFFIX}"))
-}
-
 fn main() {
     let program = Path::new(env!("CARGO_BIN_EXE_spisor-interface"));
     print_size("spisor-interface", program);
     let profile = program.parent().and_then(Path::file_name);
     if profile.is_some_and(|profile| profile == "smallest") {
-        print_size("terminal-pages", &built_library());
+        print_size(
+            "terminal-pages",
+            &terminal_library::build(LIBRARY_PROFILE, LIBRARY_PROFILE),
+        );
     }
 }

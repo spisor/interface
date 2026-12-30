@@ -75,7 +75,8 @@ any language, as a shared library whose contract `terminal.pages.0` stands in `t
 operation does is in `terminal/CONTRACT.md`. This program is built from the same crate in Rust: rows, frame, wrapping, typing,
 paste, colours by role, signals and putting the terminal back are the library's, while the pages, the model and the
 token file are this program's. The library is built with `--profile smallest-library`, since a panic must end in a refusal
-there and not end the program.
+there and not end the program. `terminal/library.json` states the `libraryForm` the pinned library knows, without which a
+catalog leaves the library out.
 
 ## What it is not
 
@@ -92,8 +93,8 @@ them out there, and locally each is a clone of, or a link to, a checkout at the 
 `weivel-rust` from `siblings/rust`, so the commit `repo.json` pins is the one compiled, and the `install_pins` test runs
 the library's `cmake/check_install_pins.cmake` over these pins, the one check every install answers to.
 
-With `CARGO_TARGET_DIR=build/cargo`, `cargo run -p native` builds the library's `runtime`, `runtime-testing` and action
-fixture and the core and standard they link, in Release, into `build/native`, beside weivel's tool for the authors of
+With `CARGO_TARGET_DIR=build/cargo`, `cargo run -p native` builds the library's `runtime`, `runtime-testing`, action
+fixture and `spisor-host` and the core and standard they link, in Release, into `build/native`, beside weivel's tool for the authors of
 libraries, which it fetches at the commit it names, and `cargo test --workspace --locked` then runs every
 test. `cargo test --profile smallest --test size` prints the size of the binary an interface item ships and of the terminal
 library. Its tests run the finished library in a pseudo terminal, called through what it says of itself.
