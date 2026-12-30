@@ -14,7 +14,7 @@ use crate::sent::{AT_ONCE, Sent};
 use crate::stage::{modes_of, on_the_terminal};
 use crate::typing::overwrite;
 
-/// After how long a silence the rest of something begun is lost.
+/// After how long a silence the rest of a key is lost.
 const REST_IS_LOST: Duration = Duration::from_secs(2);
 /// What comes after this pause was typed by a hand, also in the midst of a paste.
 const PAUSE_OF_A_HAND: Duration = Duration::from_millis(300);
@@ -413,17 +413,31 @@ mod tests {
     }
 
     #[test]
-    fn a_paste_whose_end_is_lost_is_over_after_a_silence() {
+    fn a_key_whose_rest_is_lost_takes_no_later_one_with_it() {
+        let mut window = Window::raw();
+        let terminal = window.terminal.try_clone().expect("the same terminal");
+        let mut reading = reading();
+        window.types(b"\x1b[");
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(REST_IS_LOST * 3 / 2);
+            window.types(b"q");
+            window
+        });
+        let event = reading.next_event(terminal.as_raw_fd(), REST_IS_LOST * 3);
+        assert_eq!(event.unwrap(), key(KeyCode::Char('q')));
+        later.join().expect("it was typed");
+    }
+
+    #[test]
+    fn a_paste_over_a_line_that_stalls_is_one() {
         let mut window = Window::raw();
         let mut reading = reading();
-        window.types(b"\x1b[200~half");
-        let event = reading.next_event(window.fd(), REST_IS_LOST / 2).unwrap();
-        assert_eq!(event, None);
-        let began = Instant::now();
-        let event = reading.next_event(window.fd(), REST_IS_LOST * 2).unwrap();
-        assert!(began.elapsed() < REST_IS_LOST, "it is woken for");
-        assert_eq!(event, Some(Event::Paste("half".to_owned())));
-        assert!(!reading.sent.is_half_told());
+        window.types(b"\x1b[200~abc");
+        let stall = REST_IS_LOST + AT_ONCE_OR_NEVER;
+        assert_eq!(reading.next_event(window.fd(), stall).unwrap(), None);
+        window.types(b"def\rd\r\x1b[201~");
+        let event = reading.next_event(window.fd(), AT_ONCE_OR_NEVER).unwrap();
+        assert_eq!(event, Some(Event::Paste("abcdef\rd\r".to_owned())));
     }
 
     #[test]
@@ -445,10 +459,24 @@ mod tests {
     #[test]
     fn control_c_right_behind_a_part_of_a_paste_belongs_to_it() {
         let mut reading = reading();
-        for part in [&b"\x1b[200~half"[..], b"\x03", b"\x1b[201~"] {
+        reading.take(b"\x1b[200~");
+        std::thread::sleep(PAUSE_OF_A_HAND);
+        for part in [&b"half"[..], b"\x03", b"\x1b[201~"] {
             reading.take(part);
         }
         let expected = Event::Paste("half\u{3}".to_owned());
+        assert_eq!(reading.sent.next(), Some(expected));
+    }
+
+    #[test]
+    fn control_c_among_what_comes_after_a_pause_belongs_to_the_paste() {
+        let mut reading = reading();
+        reading.take(b"\x1b[200~");
+        std::thread::sleep(PAUSE_OF_A_HAND);
+        for part in [&b"x\x03y"[..], b"\x1b[201~"] {
+            reading.take(part);
+        }
+        let expected = Event::Paste("x\u{3}y".to_owned());
         assert_eq!(reading.sent.next(), Some(expected));
     }
 }

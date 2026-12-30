@@ -261,8 +261,8 @@ what the system told the program already, so repeated hangups count as one.
   milliseconds of each other count as its rest, and so does a key right before a late mark. A paste that pauses longer is
   told no more. An arrow among characters that came at once in those 7 seconds is told after them. **Where the
   beginning is spoiled, nothing tells the paste, and its text acts as keys.**
-- Elsewhere a paste whose end is lost is over too once nothing came for 2 seconds, or with Ctrl+C after a pause of 300
-  milliseconds; any other key typed before that goes into it. What still comes of it then acts as keys.
+- Elsewhere a paste may pause as long as it likes. One whose end is lost takes every key into it, until Ctrl+C is pressed
+  after a pause of 300 milliseconds or the terminal changes hands. What still comes of it then acts as keys.
 - On macOS standard input is the terminal, or `run` is refused: the system cannot wait for one that is opened as `/dev/tty`.
 - Keys typed ahead on Windows go to the program the terminal is handed to. A paste nobody read yet is dropped, but on a console
   that marks none it goes there as keys.

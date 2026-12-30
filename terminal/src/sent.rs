@@ -6,8 +6,9 @@ use std::collections::VecDeque;
 
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::paste::wipe_a_paste;
 use crate::sequence::{LONGEST_SEQUENCE, key_of_sequence, modifiers_of};
-use crate::typing::{make_room, make_room_for_bytes, overwrite, wipe, wipe_bytes};
+use crate::typing::{make_room, make_room_for_bytes, overwrite, wipe_bytes};
 
 /// How many bytes are read at once.
 pub const AT_ONCE: usize = 1024;
@@ -83,9 +84,10 @@ impl Sent {
         }
     }
 
-    /// Whether something has begun and is not at its end.
+    /// Whether a key has begun whose rest a silence shows to be lost. A paste is none: over a line that stalls its rest
+    /// still comes, and would be typed.
     pub fn is_half_told(&self) -> bool {
-        self.looked_through.is_some() || !self.rest.is_empty()
+        self.looked_through.is_none() && !self.rest.is_empty()
     }
 
     /// Whether `bytes` are the user's way out of a paste that does not end.
@@ -108,9 +110,7 @@ impl Sent {
         wipe_bytes(&mut self.rest);
         self.looked_through = None;
         while let Some(event) = self.next() {
-            if let Event::Paste(mut text) = event {
-                wipe(&mut text);
-            }
+            wipe_a_paste(event);
         }
     }
 
@@ -470,27 +470,46 @@ mod tests {
     fn what_was_begun_is_ended_without_its_end_and_nothing_of_it_stays() {
         let mut sent = Sent::new();
         sent.take(b"\x1b[200~half\x1b[20");
-        assert!(sent.is_half_told());
+        assert!(!sent.is_half_told(), "a silence ends no paste");
         sent.end_what_was_begun();
         sent.take(b"q");
         let expected = [Event::Paste("half".to_owned()), plain(KeyCode::Char('q'))];
         assert_eq!(all(&mut sent), expected);
         sent.take(b"q\x1b[200~half");
         sent.forget();
-        assert!(!sent.is_half_told() && !sent.has_something());
+        assert_eq!(all(&mut sent), []);
+        sent.take(b"q");
+        assert_eq!(all(&mut sent), [plain(KeyCode::Char('q'))]);
+    }
+
+    fn with_wiped_memory() -> Sent {
+        let mut sent = Sent::new();
+        make_room_for_bytes(&mut sent.rest, 64);
+        wipe_bytes(&mut sent.rest);
+        sent
+    }
+
+    /// What stands in the memory behind what is kept.
+    fn memory_behind(sent: &Sent) -> &[u8] {
+        let kept = sent.rest.len();
+        // SAFETY: that much memory is there, and wiping wrote all of it.
+        unsafe {
+            std::slice::from_raw_parts(sent.rest.as_ptr().add(kept), sent.rest.capacity() - kept)
+        }
     }
 
     #[test]
     fn nothing_of_a_paste_stays_where_it_was_read() {
-        let mut sent = Sent::new();
-        make_room_for_bytes(&mut sent.rest, 64);
-        wipe_bytes(&mut sent.rest);
+        let mut sent = with_wiped_memory();
         let place = sent.rest.as_ptr();
         sent.take(b"\x1b[200~a secret\x1b[201~\x1b[");
-        assert_eq!(sent.rest.as_ptr(), place, "the memory it had");
         assert_eq!(sent.rest, b"\x1b[");
-        // SAFETY: that much memory is there, and wiping wrote all of it.
-        let behind = unsafe { std::slice::from_raw_parts(sent.rest.as_ptr().add(2), 62) };
-        assert_eq!(behind, [0; 62]);
+        assert!(memory_behind(&sent).iter().all(|byte| *byte == 0));
+        sent.forget();
+        sent.take(b"\x1b[200~a secret");
+        sent.forget();
+        assert_eq!(sent.rest.as_ptr(), place, "the memory it had");
+        assert_eq!(sent.rest, b"");
+        assert!(memory_behind(&sent).iter().all(|byte| *byte == 0));
     }
 }

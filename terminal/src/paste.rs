@@ -252,7 +252,18 @@ impl Arrivals {
 /// Drops what still comes, so that no part of a paste reaches the program the terminal goes back to.
 pub fn drop_the_rest(source: &mut Source) {
     let began = Instant::now();
-    while began.elapsed() < LONGEST_LEAVING && matches!(source(LEAVING_PAUSE), Ok(Some(_))) {}
+    while began.elapsed() < LONGEST_LEAVING
+        && let Ok(Some(event)) = source(LEAVING_PAUSE)
+    {
+        wipe_a_paste(event);
+    }
+}
+
+/// Drops an event nobody takes, whose text may be a secret.
+pub fn wipe_a_paste(event: Event) {
+    if let Event::Paste(mut text) = event {
+        wipe(&mut text);
+    }
 }
 
 #[cfg(test)]

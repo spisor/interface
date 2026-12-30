@@ -19,7 +19,7 @@ use ratatui::crossterm::terminal::{
     enable_raw_mode,
 };
 
-use crate::paste::drop_the_rest;
+use crate::paste::{drop_the_rest, wipe_a_paste};
 #[cfg(unix)]
 use crate::reading::forget;
 #[cfg(unix)]
@@ -189,7 +189,8 @@ pub fn await_key(words: &str, is_ending: &dyn Fn() -> bool) {
     while !is_ending() {
         match next_event(LOOKED_FOR_AN_END_EVERY) {
             Ok(Some(Event::Key(key))) if key.is_press() => break,
-            Ok(_) => {}
+            Ok(Some(event)) => wipe_a_paste(event),
+            Ok(None) => {}
             Err(_) => break,
         }
     }
