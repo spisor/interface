@@ -2,6 +2,8 @@
 
 use std::io::{Read, Write};
 use std::num::NonZero;
+#[cfg(unix)]
+use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -103,7 +105,7 @@ impl Pseudo {
             .spawn_command(command)
             .expect("the program starts");
         drop(pair.slave);
-        let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("a writer")));
+        let writer = Arc::new(Mutex::new(typing_side(pair.master.as_ref())));
         let seen = Arc::new(Mutex::new(Seen {
             screen: vt100::Parser::new(
                 NonZero::new(24).unwrap(),
@@ -256,6 +258,22 @@ impl Drop for Pseudo {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// What is typed goes in here. The writer portable-pty hands out types a line and Ctrl+D when it goes, which no window does
+/// that is closed.
+#[cfg(unix)]
+fn typing_side(master: &dyn MasterPty) -> Box<dyn Write + Send> {
+    let terminal = master.as_raw_fd().expect("the terminal's own side");
+    // SAFETY: the terminal is open as long as it is borrowed.
+    let terminal = unsafe { BorrowedFd::borrow_raw(terminal) };
+    let typing = terminal.try_clone_to_owned().expect("a writer");
+    Box::new(std::fs::File::from(typing))
+}
+
+#[cfg(windows)]
+fn typing_side(master: &dyn MasterPty) -> Box<dyn Write + Send> {
+    master.take_writer().expect("a writer")
 }
 
 /// Writes a line down for the test that started this program.

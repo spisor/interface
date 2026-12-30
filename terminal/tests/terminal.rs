@@ -1260,16 +1260,62 @@ fn a_window_closed_under_a_shell_ends_the_run_and_leaves_the_program_its_time() 
             pseudo.press(&["s"]);
             pseudo.wait_until("other waits", |pseudo| is_noted(pseudo, "other waits"));
         }
-        pseudo.close_the_window();
-        pseudo.wait_until("ended its work", |pseudo| {
-            is_noted(pseudo, "ended its work")
-        });
-        let report = pseudo.report();
-        assert!(
-            line(&report, "run (").starts_with("run (0, [3, 0, 1]"),
-            "{mode}: {report:?}"
-        );
+        assert_the_run_ends_with_the_window(&mut pseudo);
     }
+}
+
+#[cfg(unix)]
+fn assert_the_run_ends_with_the_window(pseudo: &mut Pseudo) {
+    pseudo.close_the_window();
+    wait_until_noted(pseudo, "ended its work");
+    let report = pseudo.report();
+    assert!(
+        line(&report, "run (").starts_with("run (0, [3, 0, 1]"),
+        "{report:?}"
+    );
+}
+
+/// What a terminal sends of Alt+[, and of a key or a paste whose rest is still to come.
+#[cfg(unix)]
+const HALF_TOLD: [&str; 2] = ["\u{1b}[", "\u{1b}[200~half a paste"];
+
+#[test]
+#[cfg(unix)]
+fn a_window_closed_in_the_midst_of_a_key_or_a_paste_ends_the_run() {
+    for half in HALF_TOLD {
+        let mut pseudo = Pseudo::start_in_a_shell(PROGRAM, "hung-up", false);
+        pseudo.wait_for("Trees");
+        pseudo.press(&[half]);
+        assert_the_run_ends_with_the_window(&mut pseudo);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_window_closed_in_the_midst_of_the_key_that_is_waited_for_ends_the_run() {
+    let mode = "hands-over-to-one-that-says-why-and-waits-until-it-is-hung-up";
+    let mut pseudo = Pseudo::start_in_a_shell(PROGRAM, mode, false);
+    pseudo.wait_for("Trees");
+    pseudo.press(&["s"]);
+    pseudo.wait_for("Press a key");
+    pseudo.press(&[HALF_TOLD[0]]);
+    assert_the_run_ends_with_the_window(&mut pseudo);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_signal_in_the_midst_of_a_key_ends_the_run() {
+    let mut pseudo = Pseudo::start(PROGRAM, "idle", 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&[HALF_TOLD[0]]);
+    let program = libc::pid_t::try_from(pseudo.process_id()).expect("a process's number");
+    // SAFETY: it takes numbers alone, and the program was not waited for yet.
+    assert_eq!(unsafe { libc::kill(program, libc::SIGTERM) }, 0);
+    let (_, report) = pseudo.ended();
+    assert!(
+        line(&report, "run (").starts_with("run (0, [3, 0, 15]"),
+        "{report:?}"
+    );
 }
 
 #[cfg(unix)]

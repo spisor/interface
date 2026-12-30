@@ -18,9 +18,13 @@ pub mod keys;
 pub mod open;
 pub mod paint;
 pub mod paste;
+#[cfg(unix)]
+mod reading;
 #[cfg(any(windows, test))]
 mod records;
 pub mod refused;
+#[cfg(any(unix, test))]
+mod sent;
 pub mod sheet;
 pub mod signals;
 pub mod stage;

@@ -265,8 +265,5 @@ what the system told the program already, so repeated hangups count as one.
   that marks none it goes there as keys.
 - A program that is killed outright on Windows leaves the console telling keys as text (`ESC [ ? 9001 h` and the input's own
   mode), so what is typed next in that window may be unreadable. A new window ends it.
-- A window closed in the very moment a key is read may leave the program running without a window, on one processor:
-  crossterm 0.29 never returns from reading a terminal that is gone. The library looks before it lets it read, so the
-  moment is short.
 - The library's own words are English: "esc leave", "esc back", "esc show all", "esc drop what you changed", "enter done", "space change", "? all keys" and what stands in that list, "on", "off",
   "This is not a number.", "What you pasted has several lines, and this takes one.", "Nothing here has that in it.".
