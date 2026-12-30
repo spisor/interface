@@ -270,6 +270,14 @@ mod tests {
             self.window.write_all(keys).expect("it is typed");
             std::thread::sleep(Duration::from_millis(20));
         }
+
+        /// Types beside the reader: macOS lets a write to a terminal wait once about 1,024 bytes are unread.
+        fn types_more_than_a_mac_holds(&self, keys: Vec<u8>) -> std::thread::JoinHandle<()> {
+            let mut window = self.window.try_clone().expect("the same window");
+            let typing = std::thread::spawn(move || window.write_all(&keys).expect("it is typed"));
+            std::thread::sleep(Duration::from_millis(20));
+            typing
+        }
     }
 
     fn key(code: KeyCode) -> Option<Event> {
@@ -398,11 +406,13 @@ mod tests {
     fn an_escape_that_ends_a_full_read_is_a_key_once_nothing_follows() {
         let mut window = Window::raw();
         let mut reading = reading();
-        window.types(&[&[b'k'; AT_ONCE - 1][..], b"\x1b"].concat());
+        let typing =
+            window.types_more_than_a_mac_holds([&[b'k'; AT_ONCE - 1][..], b"\x1b"].concat());
         for _ in 1..AT_ONCE {
             let event = reading.next_event(window.fd(), AT_ONCE_OR_NEVER).unwrap();
             assert_eq!(event, key(KeyCode::Char('k')));
         }
+        typing.join().expect("it was typed");
         let began = Instant::now();
         let escape = reading.next_event(window.fd(), REST_IS_LOST).unwrap();
         assert_eq!(escape, key(KeyCode::Esc));
