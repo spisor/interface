@@ -13,24 +13,39 @@ const FIRST_ROOM: usize = 64;
 /// Overwrites all the memory `text` has, what was taken out of it before too, so that nothing of a secret stays where
 /// it is used no more.
 pub fn wipe(text: &mut String) {
-    text.clear();
-    // SAFETY: the text is empty, and only the memory it has is written.
-    unsafe {
-        let bytes = text.as_mut_vec();
-        for place in 0..bytes.capacity() {
-            std::ptr::write_volatile(bytes.as_mut_ptr().add(place), 0);
-        }
+    // SAFETY: nothing is left of the text, which is a text too.
+    wipe_bytes(unsafe { text.as_mut_vec() });
+}
+
+/// Overwrites `bytes` in a way no compiler leaves out.
+pub fn overwrite(bytes: &mut [u8]) {
+    for byte in bytes {
+        // SAFETY: a byte that is borrowed to be written.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+}
+
+pub fn wipe_bytes(bytes: &mut Vec<u8>) {
+    bytes.clear();
+    for place in 0..bytes.capacity() {
+        // SAFETY: only the memory the bytes have is written.
+        unsafe { std::ptr::write_volatile(bytes.as_mut_ptr().add(place), 0) };
     }
 }
 
 /// Makes room for `more` bytes by hand, since a text that grows by itself leaves what it held behind.
 pub fn make_room(text: &mut String, more: usize) {
-    let needed = text.len() + more;
-    if needed > text.capacity() {
-        let mut grown = String::with_capacity((needed * 2).max(FIRST_ROOM));
-        grown.push_str(text);
-        wipe(text);
-        *text = grown;
+    // SAFETY: the bytes stay the same.
+    make_room_for_bytes(unsafe { text.as_mut_vec() }, more);
+}
+
+pub fn make_room_for_bytes(bytes: &mut Vec<u8>, more: usize) {
+    let needed = bytes.len() + more;
+    if needed > bytes.capacity() {
+        let mut grown = Vec::with_capacity((needed * 2).max(FIRST_ROOM));
+        grown.extend_from_slice(bytes);
+        wipe_bytes(bytes);
+        *bytes = grown;
     }
 }
 

@@ -221,6 +221,18 @@ impl Pseudo {
         *self.writer.lock().unwrap() = Box::new(std::io::sink());
     }
 
+    #[cfg(unix)]
+    pub fn resize(&self, columns: u16) {
+        let size = PtySize {
+            rows: 24,
+            cols: columns,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let master = self.master.as_ref().expect("the window is open");
+        master.resize(size).expect("the window has another size");
+    }
+
     /// How much was written to the terminal so far.
     pub fn written(&self) -> usize {
         self.seen.lock().unwrap().raw.len()

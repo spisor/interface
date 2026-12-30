@@ -21,6 +21,8 @@ use ratatui::crossterm::terminal::{
 
 use crate::paste::drop_the_rest;
 #[cfg(unix)]
+use crate::reading::forget;
+#[cfg(unix)]
 pub use crate::reading::{is_gone, next_event};
 use crate::wrap::wrapped;
 
@@ -29,7 +31,7 @@ pub const NO_TERMINAL: &str =
 
 use modes::Modes;
 #[cfg(unix)]
-pub(crate) use modes::{from_the_background, on_the_terminal};
+pub(crate) use modes::{from_the_background, modes_of, on_the_terminal};
 
 pub type Drawing = Terminal<CrosstermBackend<Stdout>>;
 
@@ -91,6 +93,7 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         put_back();
+        forget();
         *handed_over() = None;
         // ratatui's own drop shows the cursor once more and prints where it cannot, which panics when the terminal that
         // is printed to is gone. Its memory is left then, for the program is about to end.
@@ -111,6 +114,7 @@ fn refused(error: std::io::Error) -> String {
 }
 
 fn enter() -> Result<(), String> {
+    forget();
     enable_raw_mode().map_err(refused)?;
     execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste).map_err(refused)?;
     #[cfg(windows)]
@@ -132,6 +136,10 @@ pub fn next_event(wait: Duration) -> io::Result<Option<Event>> {
     crate::console::next_event(wait)
 }
 
+/// What a console said and nobody took is seen to by the console itself.
+#[cfg(windows)]
+fn forget() {}
+
 /// Whether the window was closed, which a console tells by its event alone.
 #[cfg(windows)]
 pub fn is_gone() -> bool {
@@ -145,6 +153,7 @@ pub fn hand_over() {
     if modes.is_some() {
         crate::console::hand_over();
     }
+    forget();
     put_back();
     if modes.is_some() {
         *handed_over() = modes;
@@ -308,17 +317,16 @@ mod modes {
         }
     }
 
+    /// None for a terminal that is gone.
+    pub fn modes_of(terminal: RawFd) -> Option<libc::termios> {
+        let mut modes = MaybeUninit::<libc::termios>::zeroed();
+        // SAFETY: the modes are written into the local, which is read only then.
+        unsafe { (libc::tcgetattr(terminal, modes.as_mut_ptr()) == 0).then(|| modes.assume_init()) }
+    }
+
     impl Modes {
         pub fn now() -> Modes {
-            let read = |terminal| {
-                let mut modes = MaybeUninit::<libc::termios>::zeroed();
-                // SAFETY: the modes are written into the local, which is read only then.
-                unsafe {
-                    (libc::tcgetattr(terminal, modes.as_mut_ptr()) == 0)
-                        .then(|| modes.assume_init())
-                }
-            };
-            Modes(on_the_terminal(read).flatten())
+            Modes(on_the_terminal(modes_of).flatten())
         }
 
         /// A program with jobs of its own puts itself in the terminal's foreground, and killed it stays there. The shell's

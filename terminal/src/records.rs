@@ -8,11 +8,9 @@
 use std::collections::VecDeque;
 
 use crate::paste::typed;
+use crate::sequence::{LONGEST_SEQUENCE, key_of_sequence};
 use crate::typing::{make_room, wipe};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-
-/// Longer than anything a console says of itself or of a key.
-const LONGEST_SEQUENCE: usize = 96;
 
 const ALT_PRESSED: u32 = 0x0001 | 0x0002;
 const CONTROL_PRESSED: u32 = 0x0004 | 0x0008;
@@ -171,47 +169,6 @@ enum Said {
     Escaped(u16),
     /// What stands between `ESC [` or `ESC O` and the character that ends it, and that character.
     Sequence(String, char),
-}
-
-/// The key a terminal sends as a sequence.
-fn key_of_sequence(parameters: &str, last: char) -> Option<KeyEvent> {
-    let (first, held) = parameters.split_once(';').unwrap_or((parameters, "1"));
-    let code = match last {
-        'A' => KeyCode::Up,
-        'B' => KeyCode::Down,
-        'C' => KeyCode::Right,
-        'D' => KeyCode::Left,
-        'F' => KeyCode::End,
-        'H' => KeyCode::Home,
-        'P'..='S' => KeyCode::F(last as u8 - b'P' + 1),
-        'Z' => KeyCode::BackTab,
-        '~' => match first.parse().ok()? {
-            1 | 7 => KeyCode::Home,
-            2 => KeyCode::Insert,
-            3 => KeyCode::Delete,
-            4 | 8 => KeyCode::End,
-            5 => KeyCode::PageUp,
-            6 => KeyCode::PageDown,
-            number @ 11..=15 => KeyCode::F(number - 10),
-            number @ 17..=21 => KeyCode::F(number - 11),
-            number @ 23..=24 => KeyCode::F(number - 12),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let bits = held.parse::<u8>().ok()?.checked_sub(1)?;
-    let modifiers = [
-        KeyModifiers::SHIFT,
-        KeyModifiers::ALT,
-        KeyModifiers::CONTROL,
-    ];
-    let is_held = |(place, _): &(usize, KeyModifiers)| bits & (1 << place) != 0;
-    let modifiers = modifiers.into_iter().enumerate().filter(is_held);
-    let mut modifiers: KeyModifiers = modifiers.map(|(_, one)| one).collect();
-    if code == KeyCode::BackTab {
-        modifiers |= KeyModifiers::SHIFT;
-    }
-    Some(KeyEvent::new(code, modifiers))
 }
 
 fn key_of(character: char) -> KeyEvent {
@@ -551,7 +508,8 @@ impl Records {
                 self.answered.hear(&parameters, last);
             }
             Said::Sequence(parameters, last) if self.pasted.is_none() => {
-                if let Some(key) = key_of_sequence(&parameters, last) {
+                let (first, held) = parameters.split_once(';').unwrap_or((&parameters, "1"));
+                if let Some(key) = key_of_sequence(first, held, last) {
                     self.push(Event::Key(key), Vec::new());
                 }
             }

@@ -727,6 +727,11 @@ fn the_program_in_the_terminal() {
     let Ok(mode) = std::env::var(MODE) else {
         return;
     };
+    #[cfg(unix)]
+    if mode == UNHEARD {
+        // SAFETY: nothing listens to the signal yet.
+        unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+    }
     let orchard = Orchard {
         described: Described::load(),
         mode,
@@ -1093,6 +1098,22 @@ fn the_last_words_of_the_other_program_stand_until_a_key_is_pressed() {
 }
 
 #[test]
+#[cfg(unix)]
+fn half_a_paste_does_not_outlast_the_terminal_changing_hands() {
+    let mode = "hands-over-to-one-that-says-why-and-waits";
+    let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
+    pseudo.wait_for("Trees");
+    pseudo.press(&[&format!("s{}", HALF_TOLD[1])]);
+    pseudo.wait_for("Press a key");
+    std::thread::sleep(Duration::from_millis(500));
+    pseudo.press(&[&format!("x{}", HALF_TOLD[1])]);
+    pseudo.wait_for("told 2 times");
+    pseudo.press(&["\u{1b}"]);
+    let (status, report) = pseudo.ended();
+    assert!(status.success(), "{status:?} {report:?}");
+}
+
+#[test]
 fn words_wider_than_the_window_are_taken_away_whole() {
     let mode = "hands-over-to-one-that-says-why-and-waits-with-many-words";
     let mut pseudo = Pseudo::start(PROGRAM, mode, 80, &[]);
@@ -1250,6 +1271,68 @@ fn nothing_is_written_while_nothing_happens() {
 
 #[test]
 #[cfg(unix)]
+fn a_window_of_another_size_is_drawn_once() {
+    let pseudo = Pseudo::start(PROGRAM, "idle", 80, &[]);
+    pseudo.wait_for("Trees");
+    std::thread::sleep(Duration::from_millis(500));
+    let before = pseudo.written();
+    pseudo.resize(60);
+    pseudo.wait_until("a new frame", |pseudo| pseudo.written() > before);
+    std::thread::sleep(Duration::from_millis(500));
+    let written = pseudo.written();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(pseudo.written(), written);
+}
+
+/// Not a test of its own: what reads a terminal where there may be none, or where the system refuses to wait.
+#[test]
+#[cfg(unix)]
+fn the_reader_in_its_own_process() {
+    let Ok(mode) = std::env::var(MODE) else {
+        return;
+    };
+    // SAFETY: each changes this process alone, which ends with this test.
+    unsafe {
+        if mode == "without-a-terminal" {
+            libc::setsid();
+        } else {
+            let none = libc::rlimit {
+                rlim_cur: 1,
+                rlim_max: 1,
+            };
+            terminal_pages::stage::next_event(Duration::ZERO).expect("it is looked at");
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &raw const none), 0);
+        }
+    }
+    let error = terminal_pages::stage::next_event(Duration::from_secs(1)).unwrap_err();
+    println!("read as {:?}", error.kind());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_process_without_a_terminal_reads_one_that_is_gone() {
+    let itself = std::env::current_exe().expect("the test's path");
+    let read = std::process::Command::new(itself)
+        .args(["the_reader_in_its_own_process", "--exact", "--nocapture"])
+        .env(MODE, "without-a-terminal")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("it runs");
+    let said = String::from_utf8_lossy(&read.stdout);
+    assert!(said.contains("read as NotConnected"), "{said}");
+}
+
+/// Linux alone counts what is waited for against how many files a process may have open.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_wait_the_system_refuses_is_told() {
+    let mut pseudo = Pseudo::start("the_reader_in_its_own_process", "refused", 80, &[]);
+    pseudo.wait_for("read as InvalidInput");
+    pseudo.ended();
+}
+
+#[test]
+#[cfg(unix)]
 fn a_window_closed_under_a_shell_ends_the_run_and_leaves_the_program_its_time() {
     for mode in ["hung-up", "hands-over-to-one-that-is-hung-up"] {
         let mut pseudo = Pseudo::start_in_a_shell(PROGRAM, mode, false);
@@ -1278,6 +1361,27 @@ fn assert_the_run_ends_with_the_window(pseudo: &mut Pseudo) {
 /// What a terminal sends of Alt+[, and of a key or a paste whose rest is still to come.
 #[cfg(unix)]
 const HALF_TOLD: [&str; 2] = ["\u{1b}[", "\u{1b}[200~half a paste"];
+
+/// A program started by `nohup` ignores the signal of a closed window.
+#[cfg(unix)]
+const UNHEARD: &str = "unheard-and-hung-up";
+
+#[test]
+#[cfg(unix)]
+fn a_window_closed_unheard_ends_the_run_all_the_same() {
+    for typed in ["", HALF_TOLD[0], HALF_TOLD[1]] {
+        let mut pseudo = Pseudo::start(PROGRAM, UNHEARD, 80, &[]);
+        pseudo.wait_for("Trees");
+        pseudo.press(&[typed]);
+        pseudo.close_the_window();
+        wait_until_noted(&pseudo, "ended its work");
+        let report = pseudo.report();
+        assert!(
+            line(&report, "run (").starts_with(&format!("run ({REFUSED}, ")),
+            "{report:?}"
+        );
+    }
+}
 
 #[test]
 #[cfg(unix)]

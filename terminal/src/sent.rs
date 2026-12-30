@@ -1,15 +1,21 @@
 //! What a terminal sends, as the keys and pastes it stands for: the keys of xterm and those like it, and a paste between
-//! its marks. Whatever else a terminal tells, as an answer or the mouse, is taken out and dropped.
+//! its marks. An answer that begins with `ESC [`, and the mouse, are taken out and dropped. One of another form, as `ESC ]`
+//! (OSC) or `ESC P` (DCS), is not known here, and its characters are keys: nothing here asks for one.
 
 use std::collections::VecDeque;
 
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::sequence::{LONGEST_SEQUENCE, key_of_sequence, modifiers_of};
+use crate::typing::{make_room, make_room_for_bytes, overwrite, wipe, wipe_bytes};
+
+/// How many bytes are read at once.
+pub const AT_ONCE: usize = 1024;
 const ESCAPE: u8 = 0x1b;
+const CONTROL_C: u8 = 0x03;
 const PASTE_ENDS: &[u8] = b"\x1b[201~";
 
-/// What was sent so far and not taken yet.
-#[derive(Default)]
+/// What was sent so far and not taken yet. It is wiped as it goes, for a secret may be in it.
 pub struct Sent {
     /// The beginning of something whose rest is still to come.
     rest: Vec<u8>,
@@ -32,23 +38,87 @@ impl From<Option<KeyEvent>> for Said {
 }
 
 impl Sent {
-    pub fn is_empty(&self) -> bool {
-        self.came.is_empty()
+    pub fn new() -> Sent {
+        Sent {
+            rest: Vec::new(),
+            looked_through: None,
+            // As many as one read can bring, since one that grows leaves what it held behind.
+            came: VecDeque::with_capacity(AT_ONCE + LONGEST_SEQUENCE),
+        }
+    }
+
+    /// Whether something can be told at once, an escape too once it is known that nothing follows it.
+    pub fn has_something(&self) -> bool {
+        !self.came.is_empty() || self.is_an_escape()
+    }
+
+    fn is_an_escape(&self) -> bool {
+        self.looked_through.is_none() && self.rest == [ESCAPE]
     }
 
     pub fn next(&mut self) -> Option<Event> {
-        self.came.pop_front()
+        let place: *mut Event = self.came.front_mut()?;
+        let nothing = Event::Key(KeyCode::Null.into());
+        // SAFETY: the event is moved out, and what takes its place needs no drop.
+        let event = unsafe {
+            let event = place.read();
+            place.write_volatile(nothing);
+            event
+        };
+        self.came.pop_front();
+        Some(event)
     }
 
-    /// Takes `bytes`, after which more were sent already when `has_more`. Only then an escape at their end may begin
-    /// something, and is no key of its own.
-    pub fn take(&mut self, bytes: &[u8], has_more: bool) {
+    pub fn take(&mut self, bytes: &[u8]) {
+        make_room_for_bytes(&mut self.rest, bytes.len());
         self.rest.extend_from_slice(bytes);
         while self.take_one() {}
-        if self.rest == [ESCAPE] && self.looked_through.is_none() && !has_more {
-            self.rest.clear();
+    }
+
+    /// An escape nothing followed is a key of its own.
+    pub fn hear_the_quiet(&mut self) {
+        if self.is_an_escape() {
+            self.take_out(1);
             self.came.push_back(Event::Key(KeyCode::Esc.into()));
         }
+    }
+
+    /// Whether something has begun and is not at its end.
+    pub fn is_half_told(&self) -> bool {
+        self.looked_through.is_some() || !self.rest.is_empty()
+    }
+
+    /// Whether `bytes` are the user's way out of a paste that does not end.
+    pub fn is_the_way_out(&self, bytes: &[u8]) -> bool {
+        self.looked_through.is_some() && bytes == [CONTROL_C]
+    }
+
+    /// Ends what was begun, since its end is lost. A paste is handed over as far as it came.
+    pub fn end_what_was_begun(&mut self) {
+        if self.looked_through.take().is_some() {
+            let is_spoiled = |length: &usize| self.rest.ends_with(&PASTE_ENDS[..*length]);
+            let spoiled = (1..PASTE_ENDS.len()).rev().find(is_spoiled).unwrap_or(0);
+            self.tell_the_paste(self.rest.len() - spoiled);
+        }
+        wipe_bytes(&mut self.rest);
+    }
+
+    /// Drops all that was read, since the terminal goes to somebody else or comes back.
+    pub fn forget(&mut self) {
+        wipe_bytes(&mut self.rest);
+        self.looked_through = None;
+        while let Some(event) = self.next() {
+            if let Event::Paste(mut text) = event {
+                wipe(&mut text);
+            }
+        }
+    }
+
+    fn take_out(&mut self, length: usize) {
+        let left = self.rest.len() - length;
+        self.rest.copy_within(length.., 0);
+        overwrite(&mut self.rest[left..]);
+        self.rest.truncate(left);
     }
 
     /// Whether something whole was there to take.
@@ -59,7 +129,7 @@ impl Sent {
         let Some((length, said)) = first_of(&self.rest) else {
             return false;
         };
-        self.rest.drain(..length);
+        self.take_out(length);
         match said {
             Said::Key(key) => self.came.push_back(Event::Key(key)),
             Said::PasteBegins => self.looked_through = Some(0),
@@ -76,11 +146,25 @@ impl Sent {
             return false;
         };
         let length = looked_through + place;
-        let text = String::from_utf8_lossy(&self.rest[..length]).into_owned();
-        self.came.push_back(Event::Paste(text));
-        self.rest.drain(..length + PASTE_ENDS.len());
+        self.tell_the_paste(length);
+        self.take_out(length + PASTE_ENDS.len());
         self.looked_through = None;
         true
+    }
+
+    fn tell_the_paste(&mut self, length: usize) {
+        let mut text = String::new();
+        for part in self.rest[..length].utf8_chunks() {
+            let unknown = if part.invalid().is_empty() {
+                ""
+            } else {
+                "\u{fffd}"
+            };
+            make_room(&mut text, part.valid().len() + unknown.len());
+            text.push_str(part.valid());
+            text.push_str(unknown);
+        }
+        self.came.push_back(Event::Paste(text));
     }
 }
 
@@ -89,7 +173,7 @@ fn first_of(bytes: &[u8]) -> Option<(usize, Said)> {
     match bytes {
         [] | [ESCAPE] | [ESCAPE, b'O'] => None,
         [ESCAPE, ESCAPE, ..] => Some((2, Said::Key(KeyCode::Esc.into()))),
-        [ESCAPE, b'O', last, ..] => Some((3, key_of(b"", *last).into())),
+        [ESCAPE, b'O', last, ..] => Some((3, key_of("", char::from(*last)).into())),
         [ESCAPE, b'[', sequence @ ..] => {
             let (length, said) = control_sequence(sequence)?;
             Some((2 + length, said))
@@ -145,112 +229,72 @@ fn control_sequence(sequence: &[u8]) -> Option<(usize, Said)> {
     match sequence {
         // The mouse as the oldest terminals tell it, in three bytes that may be any.
         [b'M', ..] => return (sequence.len() >= 4).then_some((4, Said::Nothing)),
-        // F1 to F5 of the Linux console.
-        [b'[', rest @ ..] => {
-            let last = *rest.first()?;
-            let key = (b'A'..=b'E').contains(&last).then(|| last - b'A' + 1);
-            return Some((2, key.map(|number| KeyCode::F(number).into()).into()));
-        }
+        // F1 to F5 of the Linux console, which no page has a use for.
+        [b'[', ..] => return (sequence.len() >= 2).then_some((2, Said::Nothing)),
         _ => {}
     }
+    let is_inside = |byte: &&u8| (b' '..=b'?').contains(byte);
     let length = sequence
         .iter()
-        .position(|byte| !(b' '..=b'?').contains(byte))?;
-    let (parameters, last) = (&sequence[..length], sequence[length]);
+        .take(LONGEST_SEQUENCE)
+        .take_while(is_inside)
+        .count();
+    if length == LONGEST_SEQUENCE {
+        return Some((length, Said::Nothing));
+    }
+    let last = *sequence.get(length)?;
     if !(b'@'..=b'~').contains(&last) {
         // Something else begins before this one ended.
         return Some((length, Said::Nothing));
     }
+    let parameters = std::str::from_utf8(&sequence[..length]).unwrap_or_default();
     let said = match (parameters, last) {
-        (b"200", b'~') => Said::PasteBegins,
-        _ => key_of(parameters, last).into(),
+        ("200", b'~') => Said::PasteBegins,
+        _ => key_of(parameters, char::from(last)).into(),
     };
     Some((length + 1, said))
 }
 
 /// The key a sequence of `parameters` that ends in `last` stands for: `number ; modifiers : kind`, each of which may be
 /// missing.
-fn key_of(parameters: &[u8], last: u8) -> Option<KeyEvent> {
-    let mut parameters = std::str::from_utf8(parameters).ok()?.split(';');
-    let first = parameters.next().filter(|first| !first.is_empty());
-    let number: u32 = first.unwrap_or("1").parse().ok()?;
+fn key_of(parameters: &str, last: char) -> Option<KeyEvent> {
     // An arrow with a single number has its modifiers there.
-    let alone = first.filter(|_| last.is_ascii_uppercase());
-    let held = parameters.next().or(alone).unwrap_or("1");
-    let (held, kind) = held.split_once(':').unwrap_or((held, "1"));
-    let mut modifiers = modifiers_of(held.parse().ok()?);
-    let code = match last {
-        b'A' => KeyCode::Up,
-        b'B' => KeyCode::Down,
-        b'C' => KeyCode::Right,
-        b'D' => KeyCode::Left,
-        b'F' => KeyCode::End,
-        b'H' => KeyCode::Home,
-        b'P' | b'Q' | b'S' => KeyCode::F(last - b'P' + 1),
-        // Behind `ESC [` it tells where the cursor is.
-        b'R' if first.is_none() => KeyCode::F(3),
-        b'Z' => KeyCode::BackTab,
-        b'~' => numbered(number)?,
-        b'u' => by_its_character(number, modifiers)?,
-        _ => return None,
+    let alone = match parameters {
+        "" => ("1", "1"),
+        modifiers if last.is_ascii_uppercase() => ("1", modifiers),
+        number => (number, "1"),
     };
-    if code == KeyCode::BackTab {
-        modifiers |= KeyModifiers::SHIFT;
-    }
+    let (first, held) = parameters.split_once(';').unwrap_or(alone);
+    let (held, kind) = held.split_once(':').unwrap_or((held, "1"));
+    let number: u32 = first.parse().ok()?;
+    let key = match last {
+        // With numbers it tells where the cursor is.
+        'R' if !parameters.is_empty() => return None,
+        'u' => by_its_character(number, modifiers_of(held)?)?,
+        _ => key_of_sequence(first, held, last)?,
+    };
     let kind = match kind {
         "2" => KeyEventKind::Repeat,
         "3" => KeyEventKind::Release,
         _ => KeyEventKind::Press,
     };
-    Some(KeyEvent::new_with_kind(code, modifiers, kind))
-}
-
-fn modifiers_of(held: u8) -> KeyModifiers {
-    const IN_THEIR_ORDER: [KeyModifiers; 6] = [
-        KeyModifiers::SHIFT,
-        KeyModifiers::ALT,
-        KeyModifiers::CONTROL,
-        KeyModifiers::SUPER,
-        KeyModifiers::HYPER,
-        KeyModifiers::META,
-    ];
-    let held = held.saturating_sub(1);
-    let is_held = |(place, _): &(usize, KeyModifiers)| held & (1 << place) != 0;
-    let held = IN_THEIR_ORDER.into_iter().enumerate().filter(is_held);
-    held.fold(KeyModifiers::NONE, |all, (_, one)| all | one)
-}
-
-fn numbered(number: u32) -> Option<KeyCode> {
-    let function = |before: u32| u8::try_from(number - before).ok().map(KeyCode::F);
-    match number {
-        1 | 7 => Some(KeyCode::Home),
-        2 => Some(KeyCode::Insert),
-        3 => Some(KeyCode::Delete),
-        4 | 8 => Some(KeyCode::End),
-        5 => Some(KeyCode::PageUp),
-        6 => Some(KeyCode::PageDown),
-        11..=15 => function(10),
-        17..=21 => function(11),
-        23..=26 => function(12),
-        28..=29 => function(15),
-        31..=34 => function(17),
-        _ => None,
-    }
+    Some(KeyEvent { kind, ..key })
 }
 
 /// The key a terminal tells by the number of its character, as one does that tells Ctrl+I from Tab.
-fn by_its_character(number: u32, modifiers: KeyModifiers) -> Option<KeyCode> {
+fn by_its_character(number: u32, modifiers: KeyModifiers) -> Option<KeyEvent> {
     /// Keys without a character have numbers of a terminal's own here.
     const NO_CHARACTERS: std::ops::RangeInclusive<char> = '\u{e000}'..='\u{f8ff}';
     let character = char::from_u32(number).filter(|one| !NO_CHARACTERS.contains(one))?;
-    Some(match character {
+    let code = match character {
         '\u{1b}' => KeyCode::Esc,
         '\r' => KeyCode::Enter,
         '\t' if modifiers.contains(KeyModifiers::SHIFT) => KeyCode::BackTab,
         '\t' => KeyCode::Tab,
         '\u{7f}' => KeyCode::Backspace,
         _ => KeyCode::Char(character),
-    })
+    };
+    Some(KeyEvent::new(code, modifiers))
 }
 
 #[cfg(test)]
@@ -262,8 +306,9 @@ mod tests {
     }
 
     fn told(bytes: &[u8]) -> Vec<Event> {
-        let mut sent = Sent::default();
-        sent.take(bytes, false);
+        let mut sent = Sent::new();
+        sent.take(bytes);
+        sent.hear_the_quiet();
         all(&mut sent)
     }
 
@@ -282,7 +327,14 @@ mod tests {
             KeyModifiers::CONTROL,
             KeyModifiers::SHIFT,
         );
-        let expected: [(&[u8], Event); 28] = [
+        let of_kind = |kind| {
+            Event::Key(KeyEvent::new_with_kind(
+                KeyCode::Up,
+                KeyModifiers::NONE,
+                kind,
+            ))
+        };
+        let expected: [(&[u8], Event); 35] = [
             (b"q", plain(KeyCode::Char('q'))),
             (b"Q", key(KeyCode::Char('Q'), shift)),
             ("\u{e9}".as_bytes(), plain(KeyCode::Char('\u{e9}'))),
@@ -307,10 +359,17 @@ mod tests {
             (b"\x1b[Z", key(KeyCode::BackTab, shift)),
             (b"\x1bOR", plain(KeyCode::F(3))),
             (b"\x1b[15~", plain(KeyCode::F(5))),
+            (b"\x1b[17~", plain(KeyCode::F(6))),
+            (b"\x1b[21~", plain(KeyCode::F(10))),
             (b"\x1b[24~", plain(KeyCode::F(12))),
-            (b"\x1b[[E", plain(KeyCode::F(5))),
+            (b"\x1b[2~", plain(KeyCode::Insert)),
+            (b"\x1b[5~", plain(KeyCode::PageUp)),
+            (b"\x1b\x1b", plain(KeyCode::Esc)),
+            (b"\x1b[1;1:2A", of_kind(KeyEventKind::Repeat)),
+            (b"\x1b[1;1:3A", of_kind(KeyEventKind::Release)),
             (b"\x1b[105;5u", key(KeyCode::Char('i'), control)),
             (b"\x1b[9;2u", key(KeyCode::BackTab, shift)),
+            (b"\x1b[127u", plain(KeyCode::Backspace)),
         ];
         for (bytes, event) in expected {
             assert_eq!(told(bytes), [event], "{}", bytes.escape_ascii());
@@ -319,12 +378,13 @@ mod tests {
 
     #[test]
     fn what_is_no_key_is_dropped_and_what_follows_it_is_not() {
-        let dropped: [&[u8]; 9] = [
+        let dropped: [&[u8]; 10] = [
             b"\x1b[12;40R",
             b"\x1b[?62;22c",
             b"\x1b[<0;10;5M",
             b"\x1b[M !\x1b",
             b"\x1b[I",
+            b"\x1b[[E",
             b"\x1b[57441;2u",
             b"\x1b[",
             b"\x1bOx",
@@ -352,9 +412,9 @@ mod tests {
         ];
         assert_eq!(told(whole), expected);
         for length in 1..whole.len() {
-            let mut sent = Sent::default();
+            let mut sent = Sent::new();
             for part in whole.chunks(length) {
-                sent.take(part, true);
+                sent.take(part);
             }
             assert_eq!(all(&mut sent), expected, "in parts of {length}");
         }
@@ -366,10 +426,71 @@ mod tests {
             &b"\x1b["[..],
             b"\x1bO",
             b"\x1b[1;5",
+            b"\x1b[M !",
             b"\xe2\x82",
             b"\x1b[200~\x1b",
         ] {
             assert_eq!(told(half), [], "{}", half.escape_ascii());
         }
+    }
+
+    #[test]
+    fn a_paste_keeps_what_is_no_text_as_a_mark() {
+        let sent = b"\x1b[200~a\xffb\xe2\x82\x1b[201~";
+        let expected = Event::Paste("a\u{fffd}b\u{fffd}".to_owned());
+        assert_eq!(told(sent), [expected]);
+    }
+
+    #[test]
+    fn a_sequence_without_an_end_is_given_up() {
+        let mut sent = Sent::new();
+        sent.take(b"\x1b[");
+        for _ in 0..LONGEST_SEQUENCE {
+            assert_eq!(all(&mut sent), []);
+            sent.take(b"1");
+        }
+        assert!(!sent.is_half_told());
+        sent.take(b"q");
+        assert_eq!(all(&mut sent), [plain(KeyCode::Char('q'))]);
+    }
+
+    #[test]
+    fn an_escape_waits_until_it_is_quiet() {
+        let mut sent = Sent::new();
+        sent.take(b"\x1b");
+        assert_eq!(all(&mut sent), []);
+        assert!(sent.has_something());
+        sent.hear_the_quiet();
+        assert_eq!(all(&mut sent), [plain(KeyCode::Esc)]);
+        sent.take(b"q");
+        assert_eq!(all(&mut sent), [plain(KeyCode::Char('q'))]);
+    }
+
+    #[test]
+    fn what_was_begun_is_ended_without_its_end_and_nothing_of_it_stays() {
+        let mut sent = Sent::new();
+        sent.take(b"\x1b[200~half\x1b[20");
+        assert!(sent.is_half_told());
+        sent.end_what_was_begun();
+        sent.take(b"q");
+        let expected = [Event::Paste("half".to_owned()), plain(KeyCode::Char('q'))];
+        assert_eq!(all(&mut sent), expected);
+        sent.take(b"q\x1b[200~half");
+        sent.forget();
+        assert!(!sent.is_half_told() && !sent.has_something());
+    }
+
+    #[test]
+    fn nothing_of_a_paste_stays_where_it_was_read() {
+        let mut sent = Sent::new();
+        make_room_for_bytes(&mut sent.rest, 64);
+        wipe_bytes(&mut sent.rest);
+        let place = sent.rest.as_ptr();
+        sent.take(b"\x1b[200~a secret\x1b[201~\x1b[");
+        assert_eq!(sent.rest.as_ptr(), place, "the memory it had");
+        assert_eq!(sent.rest, b"\x1b[");
+        // SAFETY: that much memory is there, and wiping wrote all of it.
+        let behind = unsafe { std::slice::from_raw_parts(sent.rest.as_ptr().add(2), 62) };
+        assert_eq!(behind, [0; 62]);
     }
 }

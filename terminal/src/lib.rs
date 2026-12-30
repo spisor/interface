@@ -25,6 +25,7 @@ mod records;
 pub mod refused;
 #[cfg(any(unix, test))]
 mod sent;
+mod sequence;
 pub mod sheet;
 pub mod signals;
 pub mod stage;
