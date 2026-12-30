@@ -91,13 +91,18 @@ fn the_text_is_the_one_the_pinned_library_offers() {
     );
 }
 
+fn size_of_member<S, M>(_: fn(&S) -> &M) -> usize {
+    size_of::<M>()
+}
+
 #[test]
 fn every_member_lies_where_the_text_says() {
     let mut ours = String::new();
     macro_rules! print_struct {
         ($type:ty, $name:literal, [$($member:ident)*], [$($operation:ident)*]) => {
             ours += &format!("struct {} {}\n", $name, size_of::<$type>());
-            $(ours += &format!("member {} {} {}\n", $name, stringify!($member), offset_of!($type, $member));)*
+            $(ours += &format!("member {} {} {} {}\n", $name, stringify!($member), offset_of!($type, $member),
+                size_of_member(|whole: &$type| &whole.$member));)*
             $(ours += &format!("operation {} {} {}\n", $name, stringify!($operation), offset_of!($type, $operation));)*
         };
     }
@@ -127,8 +132,8 @@ fn every_member_lies_where_the_text_says() {
             let words: Vec<&str> = line.split(' ').collect();
             match words.as_slice() {
                 ["struct", name, size, _] => Some(format!("struct {name} {size}\n")),
-                ["member", owner, name, _, offset, _] => {
-                    Some(format!("member {owner} {name} {offset}\n"))
+                ["member", owner, name, _, offset, size] => {
+                    Some(format!("member {owner} {name} {offset} {size}\n"))
                 }
                 ["operation", ..] => Some(format!("{line}\n")),
                 _ => None,
