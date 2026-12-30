@@ -1,6 +1,7 @@
 //! Pages in a terminal for a program in any language. The program says what stands on a page and is told what was
 //! chosen; drawing, keys, colours, signals and putting the terminal back are done here. It knows no program that uses
-//! it. `library.contracts` is what a program in another language calls; `CONTRACT.md` says what each part does.
+//! it. `terminal/pages.contracts` of the pinned library is what a program in another language calls; `CONTRACT.md` says
+//! what each part does.
 
 #[cfg(all(feature = "contract", panic = "abort"))]
 compile_error!("a panic must become a refusal, so this library is built with panic = \"unwind\"");

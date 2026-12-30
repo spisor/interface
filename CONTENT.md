@@ -71,9 +71,9 @@ matches it without a wildcard, so a component C adds fails the build until it is
 truecolour, the 256 or the 16 colour palette, or none at all when the session C answers says `NO_COLOR` asks for none.
 
 **The terminal library** is a crate of its own in `terminal/`, and knows nothing of spisor. It draws pages for a program in
-any language, as a shared library whose contract `terminal.pages.0` stands in `terminal/library.contracts`; what each
-operation does is in `terminal/CONTRACT.md`. This program is built from the same crate in Rust: rows, frame, wrapping, typing,
-paste, colours by role, signals and putting the terminal back are the library's, while the pages, the model and the
+any language, as a shared library whose contract `terminal.pages.0` the pinned library offers in
+`include/terminal/pages.contracts`; what each operation does is in `terminal/CONTRACT.md`. This program is built from the
+same crate in Rust: rows, frame, wrapping, typing, paste, colours by role, signals and putting the terminal back are the library's, while the pages, the model and the
 token file are this program's. The library is built with `--profile smallest-library`, since a panic must end in a refusal
 there and not end the program. `terminal/library.json` states the `libraryForm` the pinned library knows, without which a
 catalog leaves the library out.

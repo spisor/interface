@@ -1,4 +1,4 @@
-//! The structs of the contract, laid out as `library.contracts` says.
+//! The structs of the contract, laid out as `terminal/pages.contracts` of the pinned library says.
 
 use std::ffi::{c_char, c_void};
 

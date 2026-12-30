@@ -9,9 +9,9 @@ without * CONTENT.md
 without * tests
 without * terminal/tests
 
-# The library that draws is a crate of its own, which uses neither the program's code nor a sibling.
+# The library that draws is a crate of its own, which uses nothing of the program and, of the siblings, only the text of its
+# contract in siblings/library.
 without terminal_pages build.rs
 without terminal_pages src
 without terminal_pages theme
-without terminal_pages siblings/library
 without terminal_pages siblings/rust

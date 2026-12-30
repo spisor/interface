@@ -8,8 +8,8 @@ use std::mem::{offset_of, size_of};
 use std::path::Path;
 
 use support::described::{
-    Described, MALFORMED, REFUSED, Struct, built_library, crate_folder, layout, native_folder,
-    weivel_library, weivel_tool,
+    Described, MALFORMED, REFUSED, Struct, built_library, carried_contract, contract, crate_folder,
+    layout, native_folder, weivel_library, weivel_tool,
 };
 use terminal_pages::contract::table::{
     Area, Bar, Cell, Choice, Colour, Column, Ending, Field, Key, Options, Pages, Program, Put,
@@ -72,22 +72,23 @@ fn a_library_of_somebody_else_takes_the_writer_in_a_struct_of_its_own() {
     let theirs = std::fs::read_to_string(&described)
         .unwrap()
         .replace('\r', "");
-    let ours = include_str!("../library.contracts").replace('\r', "");
+    let ours = std::fs::read_to_string(contract())
+        .unwrap()
+        .replace('\r', "");
     for name in ["terminal_writer", "terminal_program"] {
         assert_eq!(definition(&theirs, name), definition(&ours, name));
         assert!(definition(&ours, name).len() > 1);
     }
 }
 
-/// Programs in C build against the header that library makes from its copy, so a change here has to arrive there too.
+/// The pinned library offers the contract and this one answers it, so it carries that very text.
 #[test]
 fn the_text_is_the_one_the_pinned_library_offers() {
-    let pinned = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../siblings/library/include/terminal/pages.contracts");
-    let theirs = std::fs::read_to_string(&pinned)
-        .unwrap_or_else(|error| panic!("{} could not be read: {error}", pinned.display()));
-    let ours = include_str!("../library.contracts");
-    assert_eq!(ours.replace('\r', ""), theirs.replace('\r', ""));
+    let pinned = std::fs::read_to_string(contract()).expect("the pinned library has the text");
+    assert_eq!(
+        carried_contract().replace('\r', ""),
+        pinned.replace('\r', "")
+    );
 }
 
 #[test]

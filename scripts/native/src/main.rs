@@ -333,7 +333,10 @@ fn write_the_header(root: &Path) -> Result<PathBuf, String> {
     let native = root.join("build").join("native");
     let ran = Command::new(native.join(file_name(&DESCRIBING[0])))
         .arg("header")
-        .arg(root.join("terminal").join("library.contracts"))
+        .arg(
+            root.join("siblings/library/include/terminal")
+                .join("pages.contracts"),
+        )
         .output()
         .map_err(|error| format!("weivel-library could not be started: {error}"))?;
     if !ran.status.success() {

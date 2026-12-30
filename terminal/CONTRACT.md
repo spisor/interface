@@ -1,11 +1,12 @@
 # The contract `terminal.pages.0`
 
-What a program in any language calls to have pages in a terminal. `library.contracts` holds every operation and struct
-with its kinds, and the library carries that text inside. This page says what they do, which the text has no words for.
+What a program in any language calls to have pages in a terminal. `include/terminal/pages.contracts` of spisor/library
+holds every operation and struct with its kinds, and this library carries that text inside. A change of the contract begins
+there and comes here with the pin. This page says what they do, which the text has no words for.
 The id ends in `.0`: the contract is unstable and may still break. Once two programs draw all their pages with it, it is
 frozen as revision 1 of `terminal.pages`.
 
-`weivel-library header library.contracts` writes a C header, `weivel-library layout library.contracts` every offset. That
+`weivel-library header pages.contracts` writes a C header, `weivel-library layout pages.contracts` every offset. That
 header defines `spisor_refusal` itself, so it cannot be included beside `spisor/status.h`, which defines it too. A program
 in C that uses spisor's headers takes `terminal/pages.h` from spisor/library, which has the refusal and the status from there.
 

@@ -1,4 +1,5 @@
-//! What a program in another language calls: the table `library.contracts` describes, and that text itself.
+//! What a program in another language calls: the table the pinned library's `terminal/pages.contracts`
+//! describes, and that text itself.
 
 mod given;
 mod guard;
@@ -21,7 +22,10 @@ use crate::stage;
 use crate::theme::{ColourDepth, terminal_scheme};
 use crate::walk::{Ending, Move};
 
-const CONTRACTS: &str = concat!(include_str!("../../library.contracts"), "\0");
+const CONTRACTS: &str = concat!(
+    include_str!("../../../siblings/library/include/terminal/pages.contracts"),
+    "\0"
+);
 
 unsafe extern "C" fn open(
     _: *mut c_void,

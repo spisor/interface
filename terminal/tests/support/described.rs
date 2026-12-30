@@ -75,11 +75,39 @@ pub fn weivel_tool(name: &str, arguments: &[impl AsRef<OsStr>]) -> (bool, String
     (answered.status.success(), printed.replace('\r', ""))
 }
 
+/// The contract, which the library that offers it keeps.
+pub fn contract() -> PathBuf {
+    crate_folder().join("../siblings/library/include/terminal/pages.contracts")
+}
+
 pub fn layout() -> String {
-    let text = crate_folder().join("library.contracts");
-    let (is_done, printed) = weivel_library(&[Path::new("layout"), &text]);
+    let (is_done, printed) = weivel_library(&[Path::new("layout"), &contract()]);
     assert!(is_done, "{printed}");
     printed
+}
+
+/// The text the library carries, as whoever loads it reads it.
+pub fn carried_contract() -> String {
+    // SAFETY: the library is the one just built, and the function has the type the contract's form gives it.
+    unsafe {
+        let library = Library::new(built_library()).expect("the library loads");
+        text_of(&library)
+    }
+}
+
+/// # Safety
+/// `library` is a build of the terminal library.
+unsafe fn text_of(library: &Library) -> String {
+    // SAFETY: as the caller says; the text lives as long as the library, and is copied.
+    unsafe {
+        let contracts = *library
+            .get::<unsafe extern "C" fn() -> *const c_char>(b"terminal_pages_contracts\0")
+            .expect("the text is exported");
+        CStr::from_ptr(contracts())
+            .to_str()
+            .expect("UTF-8")
+            .to_owned()
+    }
 }
 
 pub struct Described {
@@ -110,10 +138,7 @@ impl Described {
         // SAFETY: the library is the one just built, and its functions have the types the contract's form gives them.
         unsafe {
             let library = Library::new(built_library()).expect("the library loads");
-            let contracts = *library
-                .get::<unsafe extern "C" fn() -> *const c_char>(b"terminal_pages_contracts\0")
-                .expect("the text is exported");
-            let text = CStr::from_ptr(contracts()).to_str().expect("UTF-8");
+            let text = text_of(&library);
             let answered_by = text
                 .lines()
                 .find_map(|line| line.trim().strip_prefix("answered-by "))
@@ -131,7 +156,7 @@ impl Described {
                 sizes: HashMap::new(),
                 called: RefCell::default(),
             };
-            described.read(text);
+            described.read(&text);
             described
         }
     }
