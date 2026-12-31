@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "name": "interface",
   "description": "spisor's terminal interface: it draws runtime's ui service and decides nothing itself.",
   "topics": [
@@ -9,7 +9,10 @@
     {
       "id": "git:db22cf016187d41a7d0d0849c3f029b4f5151700",
       "at": [
-        "github:1497760831"
+        {
+          "url": "https://github.com/intisy/standards.git",
+          "number": "github:1497760831"
+        }
       ],
       "standards": [
         {
@@ -35,7 +38,10 @@
     {
       "id": "git:63d4352ca9ba392a0f8a7d84608d8d7a986eb1d2",
       "at": [
-        "github:1471393328"
+        {
+          "url": "https://github.com/weivel/rust.git",
+          "number": "github:1471393328"
+        }
       ],
       "commit": "18858667cea9b9c9a254b5f69ec5e52cbe9d843c",
       "path": "siblings/rust"
@@ -43,7 +49,10 @@
     {
       "id": "git:47990e995ce01f1ae67bc22efb0559e9542ee1f0",
       "at": [
-        "github:1434914426"
+        {
+          "url": "https://github.com/spisor/library.git",
+          "number": "github:1434914426"
+        }
       ],
       "commit": "4efb1931224335e521769518fe0471af9828ea19",
       "path": "siblings/library",
