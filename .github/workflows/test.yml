@@ -9,6 +9,7 @@ jobs:
   test:
     uses: naula/workflows/.github/workflows/test.yml@main
     with:
+      naula_ref: 57186c642e1a41d4199d86c18d9142c49a77291b
       toolchains: cmake cargo
       runners: '["ubuntu-latest","windows-latest","macos-latest","macos-15-intel"]'
       cmake_version: '4.4.4'
@@ -22,6 +23,7 @@ jobs:
   size:
     uses: naula/workflows/.github/workflows/test.yml@main
     with:
+      naula_ref: 57186c642e1a41d4199d86c18d9142c49a77291b
       toolchains: cmake cargo
       runners: '["ubuntu-latest","windows-latest","macos-latest","macos-15-intel"]'
       cmake_version: '4.4.4'
@@ -36,6 +38,7 @@ jobs:
   undefined-behaviour:
     uses: naula/workflows/.github/workflows/test.yml@main
     with:
+      naula_ref: 57186c642e1a41d4199d86c18d9142c49a77291b
       toolchains: cargo
       runners: '["ubuntu-24.04"]'
       cargo_test: ''
