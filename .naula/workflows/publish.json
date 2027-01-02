@@ -1,0 +1,22 @@
+{
+  "jobs": {
+    "promote": {
+      "on": {
+        "push": [
+          "development"
+        ]
+      },
+      "needs": [
+        "test",
+        "size",
+        "undefined-behaviour",
+        "neutral",
+        "numbers"
+      ],
+      "marks": [
+        "neutral"
+      ],
+      "does": "promote"
+    }
+  }
+}

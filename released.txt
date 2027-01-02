@@ -5,6 +5,7 @@ program terminal_pages - - terminal/library.json "version":
 
 # No program is built from these.
 without * .github
+without * .naula
 without * CONTENT.md
 without * tests
 without * terminal/tests

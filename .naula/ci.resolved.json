@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "from": "a20c6e51d646ece1aec280e74a786e2351ead6e2faac9e2f21ca9372bef66c41",
+  "jobs": {
+    "neutral": {
+      "run": [
+        ["cmake","-P",{"source":".github/actions/neutral/shared.cmake"},{"setting":"NEUTRAL_NAMES"}]
+      ],
+      "minutes": 15,
+      "tools": {
+        "cmake": "4.4.4"
+      }
+    },
+    "numbers": {
+      "run": [
+        ["cmake","-DREPOSITORY=.","-P",{"source":".github/actions/released-numbers/check.cmake"}]
+      ],
+      "minutes": 10,
+      "tools": {
+        "cmake": "4.4.4"
+      }
+    }
+  }
+}

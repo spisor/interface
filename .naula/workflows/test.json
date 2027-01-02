@@ -1,0 +1,160 @@
+{
+  "jobs": {
+    "change": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "does": "check"
+    },
+    "test": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "needs": [
+        "change"
+      ],
+      "systems": [
+        "linux-x64",
+        "windows-x64",
+        "macos-arm64",
+        "macos-x64"
+      ],
+      "minutes": 60,
+      "siblings": true,
+      "tools": {
+        "cmake": "4.4.4"
+      },
+      "run": [
+        [
+          "cargo",
+          "run",
+          "-p",
+          "native",
+          "--locked"
+        ],
+        [
+          "cargo",
+          "test",
+          "--workspace",
+          "--locked"
+        ]
+      ]
+    },
+    "size": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "needs": [
+        "change"
+      ],
+      "systems": [
+        "linux-x64",
+        "windows-x64",
+        "macos-arm64",
+        "macos-x64"
+      ],
+      "minutes": 60,
+      "siblings": true,
+      "tools": {
+        "cmake": "4.4.4"
+      },
+      "run": [
+        [
+          "cargo",
+          "build",
+          "--profile",
+          "smallest",
+          "--locked"
+        ],
+        [
+          "cargo",
+          "test",
+          "--profile",
+          "smallest",
+          "--test",
+          "size",
+          "--locked"
+        ]
+      ]
+    },
+    "undefined-behaviour": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "needs": [
+        "change"
+      ],
+      "systems": [
+        "linux-x64"
+      ],
+      "minutes": 60,
+      "siblings": true,
+      "run": [
+        [
+          "rustup",
+          "toolchain",
+          "install",
+          "nightly-2026-12-24",
+          "--profile",
+          "minimal",
+          "--component",
+          "miri",
+          "--component",
+          "rust-src"
+        ],
+        [
+          "cargo",
+          "+nightly-2026-12-24",
+          "miri",
+          "test",
+          "--locked",
+          "-p",
+          "terminal-pages",
+          "--lib"
+        ]
+      ]
+    },
+    "neutral": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "history": true,
+      "login": "read",
+      "use": "neutral"
+    },
+    "numbers": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "needs": [
+        "change"
+      ],
+      "history": true,
+      "use": "released-numbers"
+    }
+  }
+}
